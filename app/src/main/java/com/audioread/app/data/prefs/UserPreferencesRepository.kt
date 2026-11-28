@@ -9,6 +9,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.audioread.app.playback.VoiceAudioConfig
+import com.audioread.app.playback.VoiceEqConfig
+import com.audioread.app.playback.VoiceEqPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -44,22 +47,181 @@ enum class ReaderFlowMode(val id: String, val label: String) {
     }
 }
 
+enum class AppThemeMode(val id: String, val label: String) {
+    SYSTEM("system", "Follow System"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark");
+
+    companion object {
+        fun fromId(id: String?): AppThemeMode = entries.firstOrNull { it.id == id } ?: DARK
+    }
+}
+
+enum class AppSkin(
+    val id: String,
+    val label: String,
+    val darkPreviewBg: Long,
+    val darkPreviewCard: Long,
+    val darkDefaultAccent: Long
+) {
+    OBSIDIAN_OLED("obsidian_oled", "Obsidian OLED", 0xFF000000, 0xFF12141A, 0xFFF0A68B),
+    CLOTHBOUND_ESPRESSO("clothbound_espresso", "Clothbound Espresso", 0xFF161210, 0xFF241D19, 0xFFF2B8A2),
+    MIDNIGHT_INK("midnight_ink", "Midnight Ink", 0xFF0E1117, 0xFF181E2A, 0xFFE4BE74),
+    FOREST_FOLIO("forest_folio", "Forest Folio", 0xFF0D1512, 0xFF16231E, 0xFF94D3B6),
+    NORDIC_SLATE("nordic_slate", "Nordic Slate", 0xFF1E222A, 0xFF292F3B, 0xFF88C0D0),
+    TERRACOTTA_CLAY("terracotta_clay", "Terracotta Clay", 0xFF1B1412, 0xFF291F1C, 0xFFEE9B7B),
+    MATERIAL_YOU("material_you", "Material You", 0xFF1A1C1E, 0xFF272A2E, 0xFF9ECAFF);
+
+    companion object {
+        fun fromId(id: String?): AppSkin = entries.firstOrNull { it.id == id } ?: OBSIDIAN_OLED
+    }
+}
+
+enum class AccentSwatch(val id: String, val label: String, val colorArgb: Long?) {
+    SKIN_DEFAULT("skin_default", "Skin Default", null),
+    WARM_CORAL("warm_coral", "Warm Coral", 0xFFF0A68B),
+    AMBER_GOLD("amber_gold", "Amber Gold", 0xFFE6BE6A),
+    SAGE_MINT("sage_mint", "Sage Mint", 0xFF8FD1AD),
+    OCEAN_TEAL("ocean_teal", "Ocean Teal", 0xFF7AD0D6),
+    COBALT_SKY("cobalt_sky", "Cobalt Sky", 0xFF8CB4F8),
+    IRIS_VIOLET("iris_violet", "Iris Violet", 0xFFBFA8F6),
+    ROSE_CLAY("rose_clay", "Rose Clay", 0xFFE89EB8),
+    CRIMSON_INK("crimson_ink", "Crimson", 0xFFEB7D7D),
+    PURE_IVORY("pure_ivory", "Ivory", 0xFFF3EBDD);
+
+    companion object {
+        fun fromId(id: String?): AccentSwatch = entries.firstOrNull { it.id == id } ?: SKIN_DEFAULT
+    }
+}
+
+enum class LibraryLayoutMode(val id: String, val label: String) {
+    GRID("grid", "Grid layout"),
+    LIST("list", "List layout"),
+    FOLLOW_SYSTEM("follow_system", "Follow system");
+
+    companion object {
+        fun fromId(id: String?): LibraryLayoutMode = entries.firstOrNull { it.id == id } ?: GRID
+    }
+}
+
+enum class LibraryGroupBy(val id: String, val label: String) {
+    SERIES("series", "Series"),
+    AUTHORS("authors", "Authors"),
+    NONE("none", "Books"),
+    STATUS("status", "Status");
+
+    companion object {
+        fun fromId(id: String?): LibraryGroupBy = entries.firstOrNull { it.id == id } ?: SERIES
+    }
+}
+
+enum class LibrarySortBy(val id: String, val label: String) {
+    LAST_USED("last_used", "Last opened"),
+    NAME("name", "Title"),
+    AUTHOR("author", "Author"),
+    PROGRESS("progress", "Progress"),
+    DURATION("duration", "Length");
+
+    companion object {
+        fun fromId(id: String?): LibrarySortBy = entries.firstOrNull { it.id == id } ?: LAST_USED
+    }
+}
+
+enum class MiniPlayerStyle(val id: String, val label: String) {
+    FLOATING("floating", "Floating player"),
+    DOCKED("docked", "Docked bar");
+
+    companion object {
+        fun fromId(id: String?): MiniPlayerStyle = entries.firstOrNull { it.id == id } ?: FLOATING
+    }
+}
+
+enum class PlayerBackgroundStyle(val id: String, val label: String) {
+    COVER_GLOW("cover_glow", "Cover Glow"),
+    COVER_BLUR("cover_blur", "Blurred Cover"),
+    APP_BACKGROUND("app_background", "App Background");
+
+    companion object {
+        fun fromId(id: String?): PlayerBackgroundStyle = entries.firstOrNull { it.id == id } ?: COVER_GLOW
+    }
+}
+
+enum class PlayButtonStyle(val id: String, val label: String) {
+    MORPHING("morphing", "Rounded / Square"),
+    CIRCLE("circle", "Circle"),
+    ROUNDED_SQUARE("rounded_square", "Rounded Square");
+
+    companion object {
+        fun fromId(id: String?): PlayButtonStyle = entries.firstOrNull { it.id == id } ?: MORPHING
+    }
+}
+
+enum class RewindButtonStyle(val id: String, val label: String) {
+    ROUNDED("rounded", "Rounded"),
+    CLASSIC("classic", "Classic");
+
+    companion object {
+        fun fromId(id: String?): RewindButtonStyle = entries.firstOrNull { it.id == id } ?: ROUNDED
+    }
+}
+
 data class UserPreferences(
     val rootFolderId: String? = null,
     val rootFolderName: String? = null,
+    // Reader
     val readerTheme: ReaderTheme = ReaderTheme.SEPIA,
     val fontSizeSp: Int = 18,
     val lineHeight: Float = 1.55f,
     val marginPx: Int = 28,
     val fontFamily: ReaderFontFamily = ReaderFontFamily.PUBLISHER,
     val flowMode: ReaderFlowMode = ReaderFlowMode.PAGINATED,
-    val defaultPlaybackSpeed: Float = 1.0f,
-    val skipBackSeconds: Int = 15,
-    val skipForwardSeconds: Int = 30,
     val keepScreenOn: Boolean = false,
+    // App Appearance
+    val appThemeMode: AppThemeMode = AppThemeMode.DARK,
+    val appSkin: AppSkin = AppSkin.OBSIDIAN_OLED,
+    val accentSwatch: AccentSwatch = AccentSwatch.SKIN_DEFAULT,
+    // Library UI Appearance
+    val libraryLayoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
+    val libraryGridColumns: Int = 0, // 0 = Auto
+    val libraryGroupBy: LibraryGroupBy = LibraryGroupBy.SERIES,
+    val librarySortBy: LibrarySortBy = LibrarySortBy.LAST_USED,
+    val libraryThenSortBy: LibrarySortBy = LibrarySortBy.NAME,
+    val miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.FLOATING,
+    val showSpeedAdjustedTime: Boolean = true,
+    // Player UI Appearance
+    val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.COVER_GLOW,
+    val playButtonStyle: PlayButtonStyle = PlayButtonStyle.MORPHING,
+    val rewindButtonStyle: RewindButtonStyle = RewindButtonStyle.ROUNDED,
+    val showPlayerVolumeControl: Boolean = true,
+    val showChapterNumbers: Boolean = false,
+    // Playback
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val skipBackSeconds: Int = 20,
+    val skipForwardSeconds: Int = 30,
+    val autoRewindSeconds: Int = 2,
+    val shakeToExtendSleep: Boolean = true,
+    // Voice EQ & DSP
+    val eqEnabled: Boolean = false,
+    val eqPreset: VoiceEqPreset = VoiceEqPreset.OFF,
+    val eqBandGainsDb: List<Float> = VoiceEqConfig.ZERO_GAINS,
+    val voiceLevelerEnabled: Boolean = false,
+    val volumeBoostDb: Float = 0f,
+    val skipSilenceEnabled: Boolean = false,
+    val monoMixdownEnabled: Boolean = false,
+    // Updates
     val githubUpdateToken: String = "",
     val skippedUpdateVersion: String = ""
-)
+) {
+    fun toVoiceAudioConfig(): VoiceAudioConfig = VoiceAudioConfig(
+        eqEnabled = eqEnabled,
+        preset = eqPreset,
+        bandGainsDb = eqBandGainsDb,
+        voiceLevelerEnabled = voiceLevelerEnabled,
+        volumeBoostDb = volumeBoostDb,
+        skipSilenceEnabled = skipSilenceEnabled,
+        monoMixdownEnabled = monoMixdownEnabled
+    )
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -75,9 +237,37 @@ class UserPreferencesRepository(private val context: Context) {
         val DEFAULT_SPEED = floatPreferencesKey("default_playback_speed")
         val SKIP_BACK_SEC = intPreferencesKey("skip_back_seconds")
         val SKIP_FORWARD_SEC = intPreferencesKey("skip_forward_seconds")
+        val AUTO_REWIND_SEC = intPreferencesKey("auto_rewind_seconds")
+        val SHAKE_EXTEND_SLEEP = booleanPreferencesKey("shake_to_extend_sleep")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val GITHUB_UPDATE_TOKEN = stringPreferencesKey("github_update_token")
         val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
+
+        val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val APP_SKIN = stringPreferencesKey("app_skin")
+        val ACCENT_SWATCH = stringPreferencesKey("accent_swatch")
+
+        val LIBRARY_LAYOUT_MODE = stringPreferencesKey("library_layout_mode")
+        val LIBRARY_GRID_COLUMNS = intPreferencesKey("library_grid_columns")
+        val LIBRARY_GROUP_BY = stringPreferencesKey("library_group_by")
+        val LIBRARY_SORT_BY = stringPreferencesKey("library_sort_by")
+        val LIBRARY_THEN_SORT_BY = stringPreferencesKey("library_then_sort_by")
+        val MINI_PLAYER_STYLE = stringPreferencesKey("mini_player_style")
+        val SHOW_SPEED_ADJUSTED_TIME = booleanPreferencesKey("show_speed_adjusted_time")
+
+        val PLAYER_BACKGROUND_STYLE = stringPreferencesKey("player_background_style")
+        val PLAY_BUTTON_STYLE = stringPreferencesKey("play_button_style")
+        val REWIND_BUTTON_STYLE = stringPreferencesKey("rewind_button_style")
+        val SHOW_PLAYER_VOLUME_CONTROL = booleanPreferencesKey("show_player_volume_control")
+        val SHOW_CHAPTER_NUMBERS = booleanPreferencesKey("show_chapter_numbers")
+
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_PRESET = stringPreferencesKey("eq_preset")
+        val EQ_BAND_GAINS = stringPreferencesKey("eq_band_gains")
+        val VOICE_LEVELER_ENABLED = booleanPreferencesKey("voice_leveler_enabled")
+        val VOLUME_BOOST_DB = floatPreferencesKey("volume_boost_db")
+        val SKIP_SILENCE_ENABLED = booleanPreferencesKey("skip_silence_enabled")
+        val MONO_MIXDOWN_ENABLED = booleanPreferencesKey("mono_mixdown_enabled")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -90,10 +280,34 @@ class UserPreferencesRepository(private val context: Context) {
             marginPx = prefs[Keys.MARGIN_PX] ?: 28,
             fontFamily = ReaderFontFamily.fromId(prefs[Keys.FONT_FAMILY]),
             flowMode = ReaderFlowMode.fromId(prefs[Keys.FLOW_MODE]),
-            defaultPlaybackSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
-            skipBackSeconds = prefs[Keys.SKIP_BACK_SEC] ?: 15,
-            skipForwardSeconds = prefs[Keys.SKIP_FORWARD_SEC] ?: 30,
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
+            appThemeMode = AppThemeMode.fromId(prefs[Keys.APP_THEME_MODE]),
+            appSkin = AppSkin.fromId(prefs[Keys.APP_SKIN]),
+            accentSwatch = AccentSwatch.fromId(prefs[Keys.ACCENT_SWATCH]),
+            libraryLayoutMode = LibraryLayoutMode.fromId(prefs[Keys.LIBRARY_LAYOUT_MODE]),
+            libraryGridColumns = (prefs[Keys.LIBRARY_GRID_COLUMNS] ?: 0).coerceIn(0, 5),
+            libraryGroupBy = LibraryGroupBy.fromId(prefs[Keys.LIBRARY_GROUP_BY]),
+            librarySortBy = LibrarySortBy.fromId(prefs[Keys.LIBRARY_SORT_BY]),
+            libraryThenSortBy = LibrarySortBy.fromId(prefs[Keys.LIBRARY_THEN_SORT_BY] ?: LibrarySortBy.NAME.id),
+            miniPlayerStyle = MiniPlayerStyle.fromId(prefs[Keys.MINI_PLAYER_STYLE]),
+            showSpeedAdjustedTime = prefs[Keys.SHOW_SPEED_ADJUSTED_TIME] ?: true,
+            playerBackgroundStyle = PlayerBackgroundStyle.fromId(prefs[Keys.PLAYER_BACKGROUND_STYLE]),
+            playButtonStyle = PlayButtonStyle.fromId(prefs[Keys.PLAY_BUTTON_STYLE]),
+            rewindButtonStyle = RewindButtonStyle.fromId(prefs[Keys.REWIND_BUTTON_STYLE]),
+            showPlayerVolumeControl = prefs[Keys.SHOW_PLAYER_VOLUME_CONTROL] ?: true,
+            showChapterNumbers = prefs[Keys.SHOW_CHAPTER_NUMBERS] ?: false,
+            defaultPlaybackSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
+            skipBackSeconds = (prefs[Keys.SKIP_BACK_SEC] ?: 20).coerceIn(5, 60),
+            skipForwardSeconds = (prefs[Keys.SKIP_FORWARD_SEC] ?: 30).coerceIn(5, 60),
+            autoRewindSeconds = (prefs[Keys.AUTO_REWIND_SEC] ?: 2).coerceIn(0, 30),
+            shakeToExtendSleep = prefs[Keys.SHAKE_EXTEND_SLEEP] ?: true,
+            eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
+            eqPreset = VoiceEqPreset.fromId(prefs[Keys.EQ_PRESET]),
+            eqBandGainsDb = VoiceEqConfig.parseBandGains(prefs[Keys.EQ_BAND_GAINS]),
+            voiceLevelerEnabled = prefs[Keys.VOICE_LEVELER_ENABLED] ?: false,
+            volumeBoostDb = VoiceEqConfig.clampBoostDb(prefs[Keys.VOLUME_BOOST_DB] ?: 0f),
+            skipSilenceEnabled = prefs[Keys.SKIP_SILENCE_ENABLED] ?: false,
+            monoMixdownEnabled = prefs[Keys.MONO_MIXDOWN_ENABLED] ?: false,
             githubUpdateToken = prefs[Keys.GITHUB_UPDATE_TOKEN].orEmpty(),
             skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION].orEmpty()
         )
@@ -133,12 +347,148 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.FLOW_MODE] = flowMode.id }
     }
 
+    suspend fun updateKeepScreenOn(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun updateAppThemeMode(mode: AppThemeMode) {
+        context.dataStore.edit { it[Keys.APP_THEME_MODE] = mode.id }
+    }
+
+    suspend fun updateAppSkin(skin: AppSkin) {
+        context.dataStore.edit { it[Keys.APP_SKIN] = skin.id }
+    }
+
+    suspend fun updateAccentSwatch(swatch: AccentSwatch) {
+        context.dataStore.edit { it[Keys.ACCENT_SWATCH] = swatch.id }
+    }
+
+    suspend fun updateLibraryLayoutMode(mode: LibraryLayoutMode) {
+        context.dataStore.edit { it[Keys.LIBRARY_LAYOUT_MODE] = mode.id }
+    }
+
+    suspend fun updateLibraryGridColumns(columns: Int) {
+        context.dataStore.edit { it[Keys.LIBRARY_GRID_COLUMNS] = if (columns <= 0) 0 else columns.coerceIn(2, 5) }
+    }
+
+    suspend fun updateLibraryGroupBy(groupBy: LibraryGroupBy) {
+        context.dataStore.edit { it[Keys.LIBRARY_GROUP_BY] = groupBy.id }
+    }
+
+    suspend fun updateLibrarySortBy(sortBy: LibrarySortBy) {
+        context.dataStore.edit { it[Keys.LIBRARY_SORT_BY] = sortBy.id }
+    }
+
+    suspend fun updateLibraryThenSortBy(sortBy: LibrarySortBy) {
+        context.dataStore.edit { it[Keys.LIBRARY_THEN_SORT_BY] = sortBy.id }
+    }
+
+    suspend fun updateMiniPlayerStyle(style: MiniPlayerStyle) {
+        context.dataStore.edit { it[Keys.MINI_PLAYER_STYLE] = style.id }
+    }
+
+    suspend fun updateShowSpeedAdjustedTime(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_SPEED_ADJUSTED_TIME] = enabled }
+    }
+
+    suspend fun updatePlayerBackgroundStyle(style: PlayerBackgroundStyle) {
+        context.dataStore.edit { it[Keys.PLAYER_BACKGROUND_STYLE] = style.id }
+    }
+
+    suspend fun updatePlayButtonStyle(style: PlayButtonStyle) {
+        context.dataStore.edit { it[Keys.PLAY_BUTTON_STYLE] = style.id }
+    }
+
+    suspend fun updateRewindButtonStyle(style: RewindButtonStyle) {
+        context.dataStore.edit { it[Keys.REWIND_BUTTON_STYLE] = style.id }
+    }
+
+    suspend fun updateShowPlayerVolumeControl(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_PLAYER_VOLUME_CONTROL] = enabled }
+    }
+
+    suspend fun updateShowChapterNumbers(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_CHAPTER_NUMBERS] = enabled }
+    }
+
     suspend fun updateDefaultSpeed(speed: Float) {
         context.dataStore.edit { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.5f, 3.0f) }
     }
 
-    suspend fun updateKeepScreenOn(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    suspend fun updateSkipBackSeconds(seconds: Int) {
+        context.dataStore.edit { it[Keys.SKIP_BACK_SEC] = seconds.coerceIn(5, 60) }
+    }
+
+    suspend fun updateSkipForwardSeconds(seconds: Int) {
+        context.dataStore.edit { it[Keys.SKIP_FORWARD_SEC] = seconds.coerceIn(5, 60) }
+    }
+
+    suspend fun updateAutoRewindSeconds(seconds: Int) {
+        context.dataStore.edit { it[Keys.AUTO_REWIND_SEC] = seconds.coerceIn(0, 30) }
+    }
+
+    suspend fun updateShakeToExtendSleep(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHAKE_EXTEND_SLEEP] = enabled }
+    }
+
+    suspend fun updateEqEnabled(enabled: Boolean) {
+        context.dataStore.edit {
+            it[Keys.EQ_ENABLED] = enabled
+            if (enabled && VoiceEqPreset.fromId(it[Keys.EQ_PRESET]) == VoiceEqPreset.OFF) {
+                val preset = VoiceEqPreset.VOICE_CLARITY
+                it[Keys.EQ_PRESET] = preset.id
+                it[Keys.EQ_BAND_GAINS] = VoiceEqConfig.serializeBandGains(preset.defaultGainsDb)
+                it[Keys.VOICE_LEVELER_ENABLED] = preset.defaultLeveler
+                it[Keys.VOLUME_BOOST_DB] = preset.defaultBoostDb
+            }
+        }
+    }
+
+    suspend fun applyVoiceEqPreset(preset: VoiceEqPreset) {
+        context.dataStore.edit {
+            it[Keys.EQ_PRESET] = preset.id
+            if (preset == VoiceEqPreset.OFF) {
+                it[Keys.EQ_ENABLED] = false
+                it[Keys.EQ_BAND_GAINS] = VoiceEqConfig.serializeBandGains(VoiceEqConfig.ZERO_GAINS)
+                it[Keys.VOICE_LEVELER_ENABLED] = false
+                it[Keys.VOLUME_BOOST_DB] = 0f
+            } else if (preset != VoiceEqPreset.CUSTOM) {
+                it[Keys.EQ_ENABLED] = true
+                it[Keys.EQ_BAND_GAINS] = VoiceEqConfig.serializeBandGains(preset.defaultGainsDb)
+                it[Keys.VOICE_LEVELER_ENABLED] = preset.defaultLeveler
+                it[Keys.VOLUME_BOOST_DB] = preset.defaultBoostDb
+            } else {
+                it[Keys.EQ_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun updateCustomEqBand(bandIndex: Int, gainDb: Float) {
+        if (bandIndex !in 0 until VoiceEqConfig.BAND_COUNT) return
+        val clamped = VoiceEqConfig.clampGainDb(gainDb)
+        context.dataStore.edit {
+            val current = VoiceEqConfig.parseBandGains(it[Keys.EQ_BAND_GAINS]).toMutableList()
+            current[bandIndex] = clamped
+            it[Keys.EQ_BAND_GAINS] = VoiceEqConfig.serializeBandGains(current)
+            it[Keys.EQ_PRESET] = VoiceEqPreset.CUSTOM.id
+            it[Keys.EQ_ENABLED] = true
+        }
+    }
+
+    suspend fun updateVoiceLevelerEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VOICE_LEVELER_ENABLED] = enabled }
+    }
+
+    suspend fun updateVolumeBoostDb(boostDb: Float) {
+        context.dataStore.edit { it[Keys.VOLUME_BOOST_DB] = VoiceEqConfig.clampBoostDb(boostDb) }
+    }
+
+    suspend fun updateSkipSilenceEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SKIP_SILENCE_ENABLED] = enabled }
+    }
+
+    suspend fun updateMonoMixdownEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.MONO_MIXDOWN_ENABLED] = enabled }
     }
 
     suspend fun updateGithubToken(token: String) {

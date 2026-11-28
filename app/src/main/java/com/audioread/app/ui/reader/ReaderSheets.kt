@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
@@ -98,7 +99,8 @@ fun ExpandedAudioPlayerSheet(
     onSetSleepEndOfChapter: () -> Unit,
     onCancelSleep: () -> Unit,
     onSyncAudioToText: () -> Unit,
-    onSyncTextToAudio: () -> Unit
+    onSyncTextToAudio: () -> Unit,
+    onOpenFullPlayer: (() -> Unit)? = null
 ) {
     val playback = state.playbackState
     val currentChapter = playback.currentChapter
@@ -158,6 +160,15 @@ fun ExpandedAudioPlayerSheet(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+                if (onOpenFullPlayer != null) {
+                    IconButton(onClick = onOpenFullPlayer) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = "Open full audiobook player",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }

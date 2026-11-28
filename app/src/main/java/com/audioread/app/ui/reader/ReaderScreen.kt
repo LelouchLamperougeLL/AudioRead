@@ -75,7 +75,8 @@ import kotlin.math.roundToInt
 @Composable
 fun ReaderScreen(
     viewModel: ReaderViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onOpenFullPlayer: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val foliateController = remember { FoliateController() }
@@ -328,7 +329,13 @@ fun ReaderScreen(
             onSyncTextToAudio = {
                 viewModel.syncTextToCurrentAudio(foliateController)
                 showExpandedAudio = false
-            }
+            },
+            onOpenFullPlayer = if (onOpenFullPlayer != null) {
+                {
+                    showExpandedAudio = false
+                    onOpenFullPlayer()
+                }
+            } else null
         )
     }
 

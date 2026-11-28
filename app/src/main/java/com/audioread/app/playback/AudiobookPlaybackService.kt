@@ -1,11 +1,14 @@
 package com.audioread.app.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -13,7 +16,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -40,22 +46,54 @@ class AudiobookPlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
 
+    private val monoProcessor = MonoDownmixAudioProcessor()
+    private val voiceEffectsEngine = VoiceAudioEffectsEngine()
+    private var shakeDetector: ShakeSleepDetector? = null
+
     private var activeBookId: String? = null
     private var activeAudioKey: String? = null
     private var activeChapters: List<AudioChapterEntity> = emptyList()
 
     private var progressJob: Job? = null
+    private var prefsJob: Job? = null
     private var sleepJob: Job? = null
     private var sleepRemainingMs: Long = 0L
     private var sleepEndOfChapter: Boolean = false
+
+    private var autoRewindSeconds: Int = 2
+    private var customSeekBackMs: Long = 20_000L
+    private var customSeekForwardMs: Long = 30_000L
+    private var shakeToExtendSleep: Boolean = true
+    private var lastPauseElapsedMs: Long = 0L
+    private var suppressAutoRewindOnce: Boolean = false
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         val container = (application as AudioReadApp).container
 
+        shakeDetector = ShakeSleepDetector(this) {
+            if (sleepRemainingMs > 0L || sleepEndOfChapter) {
+                extendSleepTimer(10)
+            }
+        }
+
         val dataSourceFactory = OkHttpDataSource.Factory(container.authOkHttpClient)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(monoProcessor))
+                    .build()
+            }
+        }
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -66,7 +104,7 @@ class AudiobookPlaybackService : MediaSessionService() {
             )
             .build()
 
-        val exoPlayer = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(
@@ -78,17 +116,23 @@ class AudiobookPlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setSeekBackIncrementMs(15_000L)
-            .setSeekForwardIncrementMs(30_000L)
+            .setSeekBackIncrementMs(customSeekBackMs)
+            .setSeekForwardIncrementMs(customSeekForwardMs)
             .build()
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    maybeApplyAutoRewindOnResume(exoPlayer)
                     startProgressPersistence()
                 } else {
+                    lastPauseElapsedMs = SystemClock.elapsedRealtime()
                     persistProgressNow()
                 }
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                voiceEffectsEngine.attachToSession(audioSessionId)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -115,6 +159,25 @@ class AudiobookPlaybackService : MediaSessionService() {
         })
 
         player = exoPlayer
+        if (exoPlayer.audioSessionId > 0) {
+            voiceEffectsEngine.attachToSession(exoPlayer.audioSessionId)
+        }
+
+        observePreferences(container)
+
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun getSeekBackIncrement(): Long = customSeekBackMs
+            override fun getSeekForwardIncrement(): Long = customSeekForwardMs
+            override fun seekBack() {
+                val target = (wrappedPlayer.currentPosition - customSeekBackMs).coerceAtLeast(0L)
+                wrappedPlayer.seekTo(target)
+            }
+            override fun seekForward() {
+                val dur = wrappedPlayer.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                val target = (wrappedPlayer.currentPosition + customSeekForwardMs).coerceAtMost(dur)
+                wrappedPlayer.seekTo(target)
+            }
+        }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -126,10 +189,50 @@ class AudiobookPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, exoPlayer)
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)
             .setCallback(SessionCallback())
             .build()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun observePreferences(container: com.audioread.app.AppContainer) {
+        prefsJob?.cancel()
+        prefsJob = serviceScope.launch {
+            container.preferencesRepository.preferences.collect { prefs ->
+                autoRewindSeconds = prefs.autoRewindSeconds
+                customSeekBackMs = prefs.skipBackSeconds * 1000L
+                customSeekForwardMs = prefs.skipForwardSeconds * 1000L
+                shakeToExtendSleep = prefs.shakeToExtendSleep
+                monoProcessor.enabled = prefs.monoMixdownEnabled
+                player?.skipSilenceEnabled = prefs.skipSilenceEnabled
+                voiceEffectsEngine.applyConfig(prefs.toVoiceAudioConfig())
+                updateShakeDetectorState()
+            }
+        }
+    }
+
+    private fun maybeApplyAutoRewindOnResume(exoPlayer: ExoPlayer) {
+        if (suppressAutoRewindOnce) {
+            suppressAutoRewindOnce = false
+            lastPauseElapsedMs = 0L
+            return
+        }
+        val pausedAt = lastPauseElapsedMs
+        lastPauseElapsedMs = 0L
+        if (pausedAt <= 0L || autoRewindSeconds <= 0) return
+
+        val elapsedSincePause = SystemClock.elapsedRealtime() - pausedAt
+        if (elapsedSincePause < 2_000L) return
+
+        val rewindMs = autoRewindSeconds * 1000L
+        val currentPos = exoPlayer.currentPosition
+        val currentChapter = findChapterAt(exoPlayer.currentMediaItemIndex, currentPos)
+        val floorMs = currentChapter?.startMs?.takeIf { it <= currentPos } ?: 0L
+        val target = (currentPos - rewindMs).coerceAtLeast(floorMs)
+        if (target < currentPos) {
+            exoPlayer.seekTo(target)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -137,12 +240,14 @@ class AudiobookPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         persistProgressNow()
         progressJob?.cancel()
+        prefsJob?.cancel()
         sleepJob?.cancel()
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        shakeDetector?.release()
+        shakeDetector = null
+        voiceEffectsEngine.release()
+        mediaSession?.release()
         mediaSession = null
+        player?.release()
         player = null
         serviceScope.cancel()
         super.onDestroy()
@@ -184,12 +289,15 @@ class AudiobookPlaybackService : MediaSessionService() {
     private fun startCountdownSleepTimer(minutes: Int) {
         sleepJob?.cancel()
         if (minutes <= 0) {
+            player?.volume = 1.0f
             clearSleepState()
             return
         }
+        player?.volume = 1.0f
         sleepEndOfChapter = false
         sleepRemainingMs = minutes * 60_000L
         broadcastSleepExtras()
+        updateShakeDetectorState()
 
         sleepJob = serviceScope.launch {
             while (isActive && sleepRemainingMs > 0L) {
@@ -203,6 +311,7 @@ class AudiobookPlaybackService : MediaSessionService() {
                 delay(1_000L)
                 sleepRemainingMs = (sleepRemainingMs - 1_000L).coerceAtLeast(0L)
                 broadcastSleepExtras()
+                updateShakeDetectorState()
             }
             triggerSleepPause()
         }
@@ -211,6 +320,7 @@ class AudiobookPlaybackService : MediaSessionService() {
     private fun startEndOfChapterSleepTimer() {
         sleepJob?.cancel()
         val p = player ?: return
+        p.volume = 1.0f
         val startTrack = p.currentMediaItemIndex
         val startPos = p.currentPosition
         val currentChapter = findChapterAt(startTrack, startPos)
@@ -223,6 +333,7 @@ class AudiobookPlaybackService : MediaSessionService() {
             (dur - startPos).coerceAtLeast(0L)
         }
         broadcastSleepExtras()
+        updateShakeDetectorState()
 
         sleepJob = serviceScope.launch {
             while (isActive) {
@@ -243,6 +354,7 @@ class AudiobookPlaybackService : MediaSessionService() {
                     val rem = (targetEnd - pos).coerceAtLeast(0L)
                     sleepRemainingMs = rem
                     broadcastSleepExtras()
+                    updateShakeDetectorState()
 
                     if (rem <= 5_000L && curPlayer.isPlaying) {
                         curPlayer.volume = (rem.toFloat() / 5_000f).coerceIn(0f, 1f)
@@ -257,10 +369,17 @@ class AudiobookPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun extendSleepTimer(addMinutes: Int) {
+        val currentMins = if (sleepEndOfChapter) 0 else ((sleepRemainingMs + 59_999L) / 60_000L).toInt()
+        val nextMins = (currentMins + addMinutes).coerceAtLeast(addMinutes)
+        startCountdownSleepTimer(nextMins)
+    }
+
     private fun triggerSleepPause() {
         val p = player
         if (p != null) {
             if (p.isPlaying) {
+                suppressAutoRewindOnce = true
                 p.pause()
                 val rewindTo = (p.currentPosition - 5_000L).coerceAtLeast(0L)
                 p.seekTo(rewindTo)
@@ -281,6 +400,12 @@ class AudiobookPlaybackService : MediaSessionService() {
         sleepRemainingMs = 0L
         sleepEndOfChapter = false
         broadcastSleepExtras()
+        updateShakeDetectorState()
+    }
+
+    private fun updateShakeDetectorState() {
+        val shouldMonitor = shakeToExtendSleep && (sleepRemainingMs in 1L..45_000L)
+        shakeDetector?.setMonitoring(shouldMonitor)
     }
 
     private fun broadcastSleepExtras() {
@@ -309,6 +434,7 @@ class AudiobookPlaybackService : MediaSessionService() {
                 .buildUpon()
                 .add(PlaybackCustomCommands.CMD_SET_SLEEP_TIMER)
                 .add(PlaybackCustomCommands.CMD_SET_SLEEP_END_OF_CHAPTER)
+                .add(PlaybackCustomCommands.CMD_EXTEND_SLEEP_TIMER)
                 .add(PlaybackCustomCommands.CMD_CANCEL_SLEEP_TIMER)
                 .add(PlaybackCustomCommands.CMD_LOAD_BOOK_CONTEXT)
                 .build()
@@ -345,6 +471,10 @@ class AudiobookPlaybackService : MediaSessionService() {
                 }
                 PlaybackCustomCommands.ACTION_SET_SLEEP_END_OF_CHAPTER -> {
                     startEndOfChapterSleepTimer()
+                }
+                PlaybackCustomCommands.ACTION_EXTEND_SLEEP_TIMER -> {
+                    val addMins = args.getInt(PlaybackCustomCommands.EXTRA_MINUTES, 10)
+                    extendSleepTimer(addMins)
                 }
                 PlaybackCustomCommands.ACTION_CANCEL_SLEEP_TIMER -> {
                     cancelSleepTimer()

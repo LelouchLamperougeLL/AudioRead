@@ -10,16 +10,16 @@ android {
     namespace = "com.audioread.app"
     compileSdk = 35
 
-    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.0.2").trim().removePrefix("v")
+    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.1.0").trim().removePrefix("v")
     val versionParts = rawVersionName.substringBefore("-").split(".")
         .mapNotNull { it.toIntOrNull() }
     val computedVersionCode = if (versionParts.isNotEmpty()) {
         val major = versionParts.getOrElse(0) { 1 }
-        val minor = versionParts.getOrElse(1) { 0 }
-        val patch = versionParts.getOrElse(2) { 2 }
+        val minor = versionParts.getOrElse(1) { 1 }
+        val patch = versionParts.getOrElse(2) { 0 }
         (major * 10_000 + minor * 100 + patch).coerceAtLeast(1)
     } else {
-        10_002
+        10_100
     }
     val escapedUpdateToken = (System.getenv("UPDATE_TOKEN") ?: "")
         .trim()
@@ -129,6 +129,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.auth)
     implementation(libs.coil.compose)
+    implementation(libs.androidx.palette.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

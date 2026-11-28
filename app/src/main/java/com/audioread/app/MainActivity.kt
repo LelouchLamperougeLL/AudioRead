@@ -37,6 +37,7 @@ import com.audioread.app.ui.auth.AuthScreen
 import com.audioread.app.ui.library.LibraryScreen
 import com.audioread.app.ui.library.LibraryViewModel
 import com.audioread.app.ui.picker.DriveFolderPickerScreen
+import com.audioread.app.ui.player.AudioPlayerScreen
 import com.audioread.app.ui.reader.ReaderScreen
 import com.audioread.app.ui.reader.ReaderViewModel
 import com.audioread.app.ui.settings.SettingsScreen
@@ -52,7 +53,9 @@ private object Routes {
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
     const val READER = "reader/{bookId}"
+    const val PLAYER = "player/{bookId}"
     fun reader(bookId: String): String = "reader/${Uri.encode(bookId)}"
+    fun player(bookId: String): String = "player/${Uri.encode(bookId)}"
 }
 
 class MainActivity : ComponentActivity() {
@@ -63,12 +66,10 @@ class MainActivity : ComponentActivity() {
         val container = (application as AudioReadApp).container
 
         setContent {
-            AudioReadTheme {
-                AudioReadRoot(
-                    activity = this,
-                    container = container
-                )
-            }
+            AudioReadRoot(
+                activity = this,
+                container = container
+            )
         }
     }
 }
@@ -168,97 +169,131 @@ private fun AudioReadRoot(
         }
     }
 
-    if (!startupChecked) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-
-    val startDestination = when {
-        !isSignedIn -> Routes.AUTH
-        prefs.rootFolderId.isNullOrBlank() -> Routes.PICKER
-        else -> Routes.LIBRARY
-    }
-
-    NavHost(
-        navController = navController,
-        startDestination = startDestination
+    AudioReadTheme(
+        appSkin = prefs.appSkin,
+        themeMode = prefs.appThemeMode,
+        accentSwatch = prefs.accentSwatch
     ) {
-        composable(Routes.AUTH) {
-            AuthScreen(
-                isAuthorizing = isAuthorizing,
-                errorMessage = authError,
-                onConnectDriveClick = startDriveAuthorization
-            )
-        }
+        if (!startupChecked) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            val startDestination = when {
+                !isSignedIn -> Routes.AUTH
+                prefs.rootFolderId.isNullOrBlank() -> Routes.PICKER
+                else -> Routes.LIBRARY
+            }
 
-        composable(Routes.PICKER) {
-            DriveFolderPickerScreen(
-                driveApi = container.driveApi,
-                canNavigateBack = !prefs.rootFolderId.isNullOrBlank(),
-                onNavigateBack = { navController.popBackStack() },
-                onFolderSelected = { folderId, folderName ->
-                    scope.launch {
-                        container.preferencesRepository.setRootFolder(folderId, folderName)
-                        navController.navigate(Routes.LIBRARY) {
-                            popUpTo(0) { inclusive = true }
+            NavHost(
+                navController = navController,
+                startDestination = startDestination
+            ) {
+                composable(Routes.AUTH) {
+                    AuthScreen(
+                        isAuthorizing = isAuthorizing,
+                        errorMessage = authError,
+                        onConnectDriveClick = startDriveAuthorization
+                    )
+                }
+
+                composable(Routes.PICKER) {
+                    DriveFolderPickerScreen(
+                        driveApi = container.driveApi,
+                        canNavigateBack = !prefs.rootFolderId.isNullOrBlank(),
+                        onNavigateBack = { navController.popBackStack() },
+                        onFolderSelected = { folderId, folderName ->
+                            scope.launch {
+                                container.preferencesRepository.setRootFolder(folderId, folderName)
+                                navController.navigate(Routes.LIBRARY) {
+                                    popUpTo(0) { inclusive = true }
+                                }
+                            }
                         }
-                    }
+                    )
                 }
-            )
-        }
 
-        composable(Routes.LIBRARY) {
-            val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(container))
-            val rootId = prefs.rootFolderId.orEmpty()
-            LibraryScreen(
-                viewModel = libraryVm,
-                rootFolderId = rootId,
-                onOpenBook = { bookId ->
-                    navController.navigate(Routes.reader(bookId))
-                },
-                onOpenSettings = {
-                    navController.navigate(Routes.SETTINGS)
-                },
-                onReauthorizeDrive = startDriveAuthorization
-            )
-        }
-
-        composable(
-            route = Routes.READER,
-            arguments = listOf(navArgument("bookId") { type = NavType.StringType })
-        ) { backStackEntry ->
-            val encodedId = backStackEntry.arguments?.getString("bookId").orEmpty()
-            val bookId = Uri.decode(encodedId)
-            val readerVm: ReaderViewModel = viewModel(
-                key = "reader_$bookId",
-                factory = ReaderViewModel.Factory(bookId, container)
-            )
-            ReaderScreen(
-                viewModel = readerVm,
-                onNavigateBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(Routes.SETTINGS) {
-            SettingsScreen(
-                container = container,
-                updateCoordinator = updateCoordinator,
-                onNavigateBack = { navController.popBackStack() },
-                onChangeFolder = { navController.navigate(Routes.PICKER) },
-                onSignedOut = {
-                    isSignedIn = false
-                    navController.navigate(Routes.AUTH) {
-                        popUpTo(0) { inclusive = true }
-                    }
+                composable(Routes.LIBRARY) {
+                    val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(container))
+                    val rootId = prefs.rootFolderId.orEmpty()
+                    LibraryScreen(
+                        viewModel = libraryVm,
+                        rootFolderId = rootId,
+                        onOpenBook = { bookId ->
+                            navController.navigate(Routes.reader(bookId))
+                        },
+                        onOpenPlayer = { bookId ->
+                            navController.navigate(Routes.player(bookId)) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenSettings = {
+                            navController.navigate(Routes.SETTINGS)
+                        },
+                        onReauthorizeDrive = startDriveAuthorization
+                    )
                 }
+
+                composable(
+                    route = Routes.READER,
+                    arguments = listOf(navArgument("bookId") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    val encodedId = backStackEntry.arguments?.getString("bookId").orEmpty()
+                    val bookId = Uri.decode(encodedId)
+                    val readerVm: ReaderViewModel = viewModel(
+                        key = "reader_$bookId",
+                        factory = ReaderViewModel.Factory(bookId, container)
+                    )
+                    ReaderScreen(
+                        viewModel = readerVm,
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenFullPlayer = {
+                            navController.navigate(Routes.player(bookId)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    )
+                }
+
+                composable(
+                    route = Routes.PLAYER,
+                    arguments = listOf(navArgument("bookId") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    val encodedId = backStackEntry.arguments?.getString("bookId").orEmpty()
+                    val bookId = Uri.decode(encodedId)
+                    AudioPlayerScreen(
+                        bookId = bookId,
+                        container = container,
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenSyncedReader = { targetBookId ->
+                            navController.navigate(Routes.reader(targetBookId)) {
+                                popUpTo(Routes.LIBRARY) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    )
+                }
+
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(
+                        container = container,
+                        updateCoordinator = updateCoordinator,
+                        onNavigateBack = { navController.popBackStack() },
+                        onChangeFolder = { navController.navigate(Routes.PICKER) },
+                        onSignedOut = {
+                            isSignedIn = false
+                            navController.navigate(Routes.AUTH) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        }
+                    )
+                }
+            }
+
+            AppUpdateDialogHost(
+                coordinator = updateCoordinator,
+                userToken = prefs.githubUpdateToken
             )
         }
     }
-
-    AppUpdateDialogHost(
-        coordinator = updateCoordinator,
-        userToken = prefs.githubUpdateToken
-    )
 }

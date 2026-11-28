@@ -3,9 +3,11 @@ package com.audioread.app.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -20,12 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewFeature
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFontFamily
 import com.audioread.app.data.prefs.ReaderFlowMode
@@ -239,17 +244,22 @@ fun FoliateWebView(
     val bgColorInt = remember(settings.background) {
         runCatching { Color.parseColor(settings.background) }.getOrDefault(Color.WHITE)
     }
+    var lastAppliedBg by remember { mutableIntStateOf(bgColorInt) }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
             createConfiguredWebView(ctx, bridge, bgColorInt).also { wv ->
+                lastAppliedBg = bgColorInt
                 controller.webView = wv
                 wv.loadUrl("https://appassets.androidplatform.net/assets/reader/index.html")
             }
         },
         update = { wv ->
-            wv.setBackgroundColor(bgColorInt)
+            if (lastAppliedBg != bgColorInt) {
+                lastAppliedBg = bgColorInt
+                wv.setBackgroundColor(bgColorInt)
+            }
         }
     )
 
@@ -283,7 +293,14 @@ private fun createConfiguredWebView(
         .build()
 
     return WebView(context).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
         setBackgroundColor(bgColorInt)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            isForceDarkAllowed = false
+        }
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -293,6 +310,13 @@ private fun createConfiguredWebView(
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, false)
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+                @Suppress("DEPRECATION")
+                WebSettingsCompat.setForceDark(this, WebSettingsCompat.FORCE_DARK_OFF)
+            }
         }
         isHorizontalScrollBarEnabled = false
         isVerticalScrollBarEnabled = false

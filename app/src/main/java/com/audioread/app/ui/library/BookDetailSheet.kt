@@ -22,6 +22,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,7 +48,8 @@ fun BookDetailSheet(
     book: BookEntity,
     mediaFiles: List<BookMediaFileEntity>,
     onDismiss: () -> Unit,
-    onSelectAndOpen: (epubFileId: String?, audioKey: String?) -> Unit
+    onSelectAndOpen: (epubFileId: String?, audioKey: String?) -> Unit,
+    onSelectAndListen: ((epubFileId: String?, audioKey: String?) -> Unit)? = null
 ) {
     val epubs = remember(mediaFiles) {
         mediaFiles.filter { it.role == BookMediaFileEntity.ROLE_EPUB }.sortedBy { it.sortOrder }
@@ -210,11 +212,28 @@ fun BookDetailSheet(
             }
 
             Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = { onSelectAndOpen(pickedEpubId, pickedAudioKey) },
-                modifier = Modifier.fillMaxWidth().height(50.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Open Reader & Player")
+                Button(
+                    onClick = { onSelectAndOpen(pickedEpubId, pickedAudioKey) },
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
+                    Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Read & Listen")
+                }
+                if (onSelectAndListen != null && (pickedAudioKey != null || multiTracks.isNotEmpty())) {
+                    OutlinedButton(
+                        onClick = { onSelectAndListen(pickedEpubId, pickedAudioKey) },
+                        modifier = Modifier.weight(1f).height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Audio Player")
+                    }
+                }
             }
         }
     }

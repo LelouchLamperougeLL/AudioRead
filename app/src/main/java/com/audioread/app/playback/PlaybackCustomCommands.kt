@@ -6,6 +6,7 @@ import androidx.media3.session.SessionCommand
 object PlaybackCustomCommands {
     const val ACTION_SET_SLEEP_TIMER = "com.audioread.app.action.SET_SLEEP_TIMER"
     const val ACTION_SET_SLEEP_END_OF_CHAPTER = "com.audioread.app.action.SET_SLEEP_END_OF_CHAPTER"
+    const val ACTION_EXTEND_SLEEP_TIMER = "com.audioread.app.action.EXTEND_SLEEP_TIMER"
     const val ACTION_CANCEL_SLEEP_TIMER = "com.audioread.app.action.CANCEL_SLEEP_TIMER"
     const val ACTION_LOAD_BOOK_CONTEXT = "com.audioread.app.action.LOAD_BOOK_CONTEXT"
 
@@ -17,6 +18,7 @@ object PlaybackCustomCommands {
 
     val CMD_SET_SLEEP_TIMER = SessionCommand(ACTION_SET_SLEEP_TIMER, Bundle.EMPTY)
     val CMD_SET_SLEEP_END_OF_CHAPTER = SessionCommand(ACTION_SET_SLEEP_END_OF_CHAPTER, Bundle.EMPTY)
+    val CMD_EXTEND_SLEEP_TIMER = SessionCommand(ACTION_EXTEND_SLEEP_TIMER, Bundle.EMPTY)
     val CMD_CANCEL_SLEEP_TIMER = SessionCommand(ACTION_CANCEL_SLEEP_TIMER, Bundle.EMPTY)
     val CMD_LOAD_BOOK_CONTEXT = SessionCommand(ACTION_LOAD_BOOK_CONTEXT, Bundle.EMPTY)
 }

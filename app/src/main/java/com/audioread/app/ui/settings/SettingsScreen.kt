@@ -1,24 +1,40 @@
 package com.audioread.app.ui.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,9 +42,13 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,20 +60,38 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audioread.app.AppContainer
 import com.audioread.app.BuildConfig
+import com.audioread.app.data.prefs.AccentSwatch
+import com.audioread.app.data.prefs.AppSkin
+import com.audioread.app.data.prefs.AppThemeMode
+import com.audioread.app.data.prefs.LibraryGroupBy
+import com.audioread.app.data.prefs.LibraryLayoutMode
+import com.audioread.app.data.prefs.LibrarySortBy
+import com.audioread.app.data.prefs.MiniPlayerStyle
+import com.audioread.app.data.prefs.PlayButtonStyle
+import com.audioread.app.data.prefs.PlayerBackgroundStyle
+import com.audioread.app.data.prefs.RewindButtonStyle
+import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.data.repository.EpubCacheStats
 import com.audioread.app.ui.common.formatBytes
+import com.audioread.app.ui.player.VoiceEqualizerSheet
 import com.audioread.app.ui.update.AppUpdateCoordinator
 import com.audioread.app.ui.update.UpdateUiState
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     container: AppContainer,
@@ -63,7 +101,7 @@ fun SettingsScreen(
     onSignedOut: () -> Unit
 ) {
     val prefs by container.preferencesRepository.preferences.collectAsStateWithLifecycle(
-        initialValue = com.audioread.app.data.prefs.UserPreferences()
+        initialValue = UserPreferences()
     )
     val updateState by updateCoordinator.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -71,6 +109,7 @@ fun SettingsScreen(
     var cacheStats by remember { mutableStateOf(EpubCacheStats(0, 0L)) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var showTokenDialog by remember { mutableStateOf(false) }
+    var showEqSheet by remember { mutableStateOf(false) }
     var tokenDraft by remember(prefs.githubUpdateToken) { mutableStateOf(prefs.githubUpdateToken) }
 
     LaunchedEffect(Unit) {
@@ -102,13 +141,375 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
+                .padding(bottom = 32.dp)
         ) {
-            Text(
-                text = "Google Drive Library",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            // 1. APPEARANCE
+            SettingsSectionTitle("Appearance")
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AppThemeMode.entries.forEachIndexed { idx, mode ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(idx, AppThemeMode.entries.size),
+                            selected = prefs.appThemeMode == mode,
+                            onClick = { scope.launch { container.preferencesRepository.updateAppThemeMode(mode) } }
+                        ) {
+                            Text(mode.label, maxLines = 1)
+                        }
+                    }
+                }
+
+                Text("App Skin", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AppSkin.entries.forEach { skin ->
+                        val selected = prefs.appSkin == skin
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(skin.darkPreviewBg),
+                            border = BorderStroke(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .width(126.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { scope.launch { container.preferencesRepository.updateAppSkin(skin) } }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(skin.darkDefaultAccent))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .height(14.dp)
+                                            .width(42.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(skin.darkPreviewCard))
+                                    )
+                                }
+                                Text(
+                                    text = skin.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFF0EDE7),
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text("Accent Color", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AccentSwatch.entries.forEach { swatch ->
+                        val selected = prefs.accentSwatch == swatch
+                        val swatchColor = swatch.colorArgb?.let { Color(it) } ?: Color(prefs.appSkin.darkDefaultAccent)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { scope.launch { container.preferencesRepository.updateAccentSwatch(swatch) } }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    val checkColor = if (swatchColor.luminance() > 0.35f) Color.Black else Color.White
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = swatch.label,
+                                        tint = checkColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (swatch == AccentSwatch.SKIN_DEFAULT) "Default" else swatch.label.substringBefore(" "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(top = 12.dp))
+
+            // 2. LIBRARY UI APPEARANCE
+            SettingsSectionTitle("Library UI Appearance")
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Layout Mode", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryLayoutMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = prefs.libraryLayoutMode == mode,
+                            onClick = { scope.launch { container.preferencesRepository.updateLibraryLayoutMode(mode) } },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+
+                Text("Group by", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryGroupBy.entries.forEach { groupBy ->
+                        FilterChip(
+                            selected = prefs.libraryGroupBy == groupBy,
+                            onClick = { scope.launch { container.preferencesRepository.updateLibraryGroupBy(groupBy) } },
+                            label = { Text(groupBy.label) }
+                        )
+                    }
+                }
+
+                Text("Sort by", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibrarySortBy.entries.forEach { sortBy ->
+                        FilterChip(
+                            selected = prefs.librarySortBy == sortBy,
+                            onClick = { scope.launch { container.preferencesRepository.updateLibrarySortBy(sortBy) } },
+                            label = { Text(sortBy.label) }
+                        )
+                    }
+                }
+
+                Text("Mini Player Style", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MiniPlayerStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = prefs.miniPlayerStyle == style,
+                            onClick = { scope.launch { container.preferencesRepository.updateMiniPlayerStyle(style) } },
+                            label = { Text(style.label) }
+                        )
+                    }
+                }
+            }
+            ListItem(
+                headlineContent = { Text("Speed-Adjusted Time Remaining") },
+                supportingContent = { Text("Adjusts remaining listening time based on your playback speed") },
+                trailingContent = {
+                    Switch(
+                        checked = prefs.showSpeedAdjustedTime,
+                        onCheckedChange = { enabled ->
+                            scope.launch { container.preferencesRepository.updateShowSpeedAdjustedTime(enabled) }
+                        }
+                    )
+                }
             )
+            HorizontalDivider()
+
+            // 3. PLAYER UI APPEARANCE
+            SettingsSectionTitle("Player UI Appearance")
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Player Background", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlayerBackgroundStyle.entries.forEach { bg ->
+                        FilterChip(
+                            selected = prefs.playerBackgroundStyle == bg,
+                            onClick = { scope.launch { container.preferencesRepository.updatePlayerBackgroundStyle(bg) } },
+                            label = { Text(bg.label) }
+                        )
+                    }
+                }
+
+                Text("Play Button Style", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlayButtonStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = prefs.playButtonStyle == style,
+                            onClick = { scope.launch { container.preferencesRepository.updatePlayButtonStyle(style) } },
+                            label = { Text(style.label) }
+                        )
+                    }
+                }
+
+                Text("Skip Button Shape", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RewindButtonStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = prefs.rewindButtonStyle == style,
+                            onClick = { scope.launch { container.preferencesRepository.updateRewindButtonStyle(style) } },
+                            label = { Text(style.label) }
+                        )
+                    }
+                }
+            }
+            ListItem(
+                headlineContent = { Text("Volume Control in Player") },
+                supportingContent = { Text("Show hardware media volume slider below transport controls") },
+                trailingContent = {
+                    Switch(
+                        checked = prefs.showPlayerVolumeControl,
+                        onCheckedChange = { enabled ->
+                            scope.launch { container.preferencesRepository.updateShowPlayerVolumeControl(enabled) }
+                        }
+                    )
+                }
+            )
+            ListItem(
+                headlineContent = { Text("Show Chapter Numbers") },
+                trailingContent = {
+                    Switch(
+                        checked = prefs.showChapterNumbers,
+                        onCheckedChange = { enabled ->
+                            scope.launch { container.preferencesRepository.updateShowChapterNumbers(enabled) }
+                        }
+                    )
+                }
+            )
+            HorizontalDivider()
+
+            // 4. AUDIO & VOICE PROCESSING
+            SettingsSectionTitle("Audio & Voice Processing")
+            ListItem(
+                headlineContent = { Text("Voice Equalizer & Clarity Boost") },
+                supportingContent = {
+                    val eqSummary = buildString {
+                        append(if (prefs.eqEnabled) prefs.eqPreset.label else "EQ Off")
+                        if (prefs.voiceLevelerEnabled) append(" · Leveler")
+                        if (prefs.volumeBoostDb > 0f) append(" · +${prefs.volumeBoostDb.roundToInt()}dB")
+                    }
+                    Text(eqSummary)
+                },
+                leadingContent = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+                modifier = Modifier.clickable { showEqSheet = true }
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Default Speed", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        String.format(Locale.US, "%.2fx", prefs.defaultPlaybackSpeed),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = prefs.defaultPlaybackSpeed,
+                    onValueChange = { raw ->
+                        val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.5f, 3.0f)
+                        scope.launch { container.preferencesRepository.updateDefaultSpeed(snapped) }
+                    },
+                    valueRange = 0.5f..3.0f
+                )
+
+                Text("Skip Forward", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(10, 15, 30, 45, 60).forEach { sec ->
+                        FilterChip(
+                            selected = prefs.skipForwardSeconds == sec,
+                            onClick = { scope.launch { container.preferencesRepository.updateSkipForwardSeconds(sec) } },
+                            label = { Text("${sec}s") }
+                        )
+                    }
+                }
+
+                Text("Skip Rewind", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5, 10, 15, 20, 30).forEach { sec ->
+                        FilterChip(
+                            selected = prefs.skipBackSeconds == sec,
+                            onClick = { scope.launch { container.preferencesRepository.updateSkipBackSeconds(sec) } },
+                            label = { Text("${sec}s") }
+                        )
+                    }
+                }
+
+                Text("Auto-Rewind on Resume", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 2, 5, 10, 15).forEach { sec ->
+                        FilterChip(
+                            selected = prefs.autoRewindSeconds == sec,
+                            onClick = { scope.launch { container.preferencesRepository.updateAutoRewindSeconds(sec) } },
+                            label = { Text(if (sec == 0) "Off" else "${sec}s") }
+                        )
+                    }
+                }
+            }
+            ListItem(
+                headlineContent = { Text("Skip Silence") },
+                supportingContent = { Text("Shortens silent gaps between spoken sentences") },
+                trailingContent = {
+                    Switch(
+                        checked = prefs.skipSilenceEnabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch { container.preferencesRepository.updateSkipSilenceEnabled(enabled) }
+                        }
+                    )
+                }
+            )
+            ListItem(
+                headlineContent = { Text("Mono Mixdown") },
+                supportingContent = { Text("Mix stereo audio to mono for single-earbud listening") },
+                trailingContent = {
+                    Switch(
+                        checked = prefs.monoMixdownEnabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch { container.preferencesRepository.updateMonoMixdownEnabled(enabled) }
+                        }
+                    )
+                }
+            )
+            ListItem(
+                headlineContent = { Text("Shake to Extend Sleep Timer") },
+                supportingContent = { Text("Shake gently during final 45s fade-out to add +10 min") },
+                trailingContent = {
+                    Switch(
+                        checked = prefs.shakeToExtendSleep,
+                        onCheckedChange = { enabled ->
+                            scope.launch { container.preferencesRepository.updateShakeToExtendSleep(enabled) }
+                        }
+                    )
+                }
+            )
+            HorizontalDivider()
+
+            // 5. GOOGLE DRIVE LIBRARY
+            SettingsSectionTitle("Google Drive Library")
             ListItem(
                 headlineContent = { Text("Root Folder") },
                 supportingContent = {
@@ -135,12 +536,8 @@ fun SettingsScreen(
             )
             HorizontalDivider()
 
-            Text(
-                text = "Reader & Storage",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+            // 6. READER & STORAGE
+            SettingsSectionTitle("Reader & Storage")
             ListItem(
                 headlineContent = { Text("Keep Screen On While Reading") },
                 supportingContent = { Text("Prevents screen timeout while reading along with audio") },
@@ -169,44 +566,8 @@ fun SettingsScreen(
             )
             HorizontalDivider()
 
-            Text(
-                text = "Playback Defaults",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Default Speed", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        String.format(Locale.US, "%.2fx", prefs.defaultPlaybackSpeed),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = prefs.defaultPlaybackSpeed,
-                    onValueChange = { raw ->
-                        val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.5f, 3.0f)
-                        scope.launch { container.preferencesRepository.updateDefaultSpeed(snapped) }
-                    },
-                    valueRange = 0.5f..3.0f
-                )
-            }
-            HorizontalDivider()
-
-            Text(
-                text = "App Updates",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+            // 7. APP UPDATES
+            SettingsSectionTitle("App Updates")
             ListItem(
                 headlineContent = { Text("Check for Updates") },
                 supportingContent = {
@@ -232,9 +593,9 @@ fun SettingsScreen(
                     val configured = prefs.githubUpdateToken.isNotBlank() || BuildConfig.GITHUB_UPDATE_TOKEN.isNotBlank()
                     Text(
                         if (configured) {
-                            "Configured (needed for private repositories)"
+                            "Configured (needed only for private repositories)"
                         } else {
-                            "Not set (required only if repository is private)"
+                            "Not set (not required for public repositories)"
                         }
                     )
                 },
@@ -246,12 +607,8 @@ fun SettingsScreen(
             )
             HorizontalDivider()
 
-            Text(
-                text = "Account",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+            // 8. ACCOUNT
+            SettingsSectionTitle("Account")
             ListItem(
                 headlineContent = { Text("Disconnect Google Drive") },
                 supportingContent = { Text("Revokes cached OAuth token for this app") },
@@ -261,6 +618,20 @@ fun SettingsScreen(
         }
     }
 
+    if (showEqSheet) {
+        VoiceEqualizerSheet(
+            preferences = prefs,
+            onDismiss = { showEqSheet = false },
+            onToggleEq = { enabled -> scope.launch { container.preferencesRepository.updateEqEnabled(enabled) } },
+            onSelectPreset = { preset -> scope.launch { container.preferencesRepository.applyVoiceEqPreset(preset) } },
+            onChangeBandGain = { band, gain -> scope.launch { container.preferencesRepository.updateCustomEqBand(band, gain) } },
+            onToggleVoiceLeveler = { enabled -> scope.launch { container.preferencesRepository.updateVoiceLevelerEnabled(enabled) } },
+            onChangeVolumeBoost = { boost -> scope.launch { container.preferencesRepository.updateVolumeBoostDb(boost) } },
+            onToggleSkipSilence = { enabled -> scope.launch { container.preferencesRepository.updateSkipSilenceEnabled(enabled) } },
+            onToggleMonoMixdown = { enabled -> scope.launch { container.preferencesRepository.updateMonoMixdownEnabled(enabled) } }
+        )
+    }
+
     if (showTokenDialog) {
         AlertDialog(
             onDismissRequest = { showTokenDialog = false },
@@ -268,7 +639,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Only required if your GitHub repo is private. Create a read-only fine-grained PAT with Contents: Read access for ${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}.",
+                        "Only required if your GitHub repo is private. Public repositories work without a token.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
@@ -320,4 +691,15 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun SettingsSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
+    )
 }

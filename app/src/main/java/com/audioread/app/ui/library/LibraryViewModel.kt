@@ -7,48 +7,42 @@ import com.audioread.app.AppContainer
 import com.audioread.app.data.db.BookEntity
 import com.audioread.app.data.db.BookMediaFileEntity
 import com.audioread.app.data.drive.ScanProgress
+import com.audioread.app.data.prefs.LibraryGroupBy
+import com.audioread.app.data.prefs.LibraryLayoutMode
+import com.audioread.app.data.prefs.LibrarySortBy
+import com.audioread.app.data.prefs.MiniPlayerStyle
+import com.audioread.app.data.prefs.UserPreferences
+import com.audioread.app.playback.PlaybackUiState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-enum class LibraryFilter(val label: String) {
-    ALL("All"),
-    IN_PROGRESS("In Progress"),
-    SERIES("Series"),
-    STANDALONE("Standalone")
-}
-
-data class SeriesGroup(
-    val seriesName: String,
-    val books: List<BookEntity>
-)
-
 data class LibraryUiState(
     val rootFolderName: String? = null,
+    val totalBookCount: Int = 0,
     val books: List<BookEntity> = emptyList(),
-    val mostRecentBook: BookEntity? = null,
-    val seriesGroups: List<SeriesGroup> = emptyList(),
-    val standaloneBooks: List<BookEntity> = emptyList(),
-    val filter: LibraryFilter = LibraryFilter.ALL,
+    val currentBooks: List<BookEntity> = emptyList(),
+    val fallbackAudioBook: BookEntity? = null,
+    val sections: List<LibrarySection> = emptyList(),
     val searchQuery: String = "",
     val isSyncing: Boolean = false,
     val scanProgress: ScanProgress? = null,
     val syncError: String? = null,
-    val authRequired: Boolean = false
+    val authRequired: Boolean = false,
+    val preferences: UserPreferences = UserPreferences(),
+    val playbackState: PlaybackUiState = PlaybackUiState()
 )
 
 class LibraryViewModel(
     private val container: AppContainer
 ) : ViewModel() {
 
-    private val _filter = MutableStateFlow(LibraryFilter.ALL)
     private val _searchQuery = MutableStateFlow("")
     private val _isSyncing = MutableStateFlow(false)
     private val _scanProgress = MutableStateFlow<ScanProgress?>(null)
@@ -60,25 +54,22 @@ class LibraryViewModel(
     val uiState: StateFlow<LibraryUiState> = combine(
         container.preferencesRepository.preferences,
         container.libraryRepository.observeAllBooks(),
-        container.libraryRepository.observeMostRecentBook(),
-        _filter,
+        container.playbackController.uiState,
         _searchQuery,
         _isSyncing,
         _scanProgress,
         _syncError,
         container.authManager.authRequiredEvent
     ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val prefs = values[0] as com.audioread.app.data.prefs.UserPreferences
+        val prefs = values[0] as UserPreferences
         @Suppress("UNCHECKED_CAST")
         val allBooks = values[1] as List<BookEntity>
-        val recent = values[2] as BookEntity?
-        val filter = values[3] as LibraryFilter
-        val query = values[4] as String
-        val syncing = values[5] as Boolean
-        val progress = values[6] as ScanProgress?
-        val error = values[7] as String?
-        val authReq = values[8] as Boolean
+        val playback = values[2] as PlaybackUiState
+        val query = values[3] as String
+        val syncing = values[4] as Boolean
+        val progress = values[5] as ScanProgress?
+        val error = values[6] as String?
+        val authReq = values[7] as Boolean
 
         val trimmedQuery = query.trim().lowercase()
         val queried = if (trimmedQuery.isEmpty()) {
@@ -91,35 +82,40 @@ class LibraryViewModel(
             }
         }
 
-        val filtered = when (filter) {
-            LibraryFilter.ALL -> queried
-            LibraryFilter.IN_PROGRESS -> queried.filter { it.lastOpenedEpochMs > 0L }
+        val currentBooks = if (trimmedQuery.isEmpty()) {
+            allBooks
+                .filter { it.lastOpenedEpochMs > 0L || computeBookProgressFraction(it) > 0f }
                 .sortedByDescending { it.lastOpenedEpochMs }
-            LibraryFilter.SERIES -> queried.filter { it.seriesPath.isNotEmpty() }
-            LibraryFilter.STANDALONE -> queried.filter { it.seriesPath.isEmpty() }
+                .take(8)
+        } else {
+            emptyList()
         }
 
-        val seriesBooks = filtered.filter { it.seriesPath.isNotEmpty() }
-            .sortedWith(compareBy<BookEntity>({ it.seriesSortKey }, { it.bookSortKey }, { it.title }))
-        val grouped = seriesBooks
-            .groupBy { it.seriesPath.substringBefore(" / ") }
-            .map { (name, list) -> SeriesGroup(name, list) }
+        val fallbackAudioBook = allBooks
+            .filter { !it.selectedAudioKey.isNullOrBlank() && (it.lastOpenedEpochMs > 0L || it.lastAudioPositionMs > 0L) }
+            .maxByOrNull { it.lastOpenedEpochMs }
 
-        val standalone = filtered.filter { it.seriesPath.isEmpty() }
-            .sortedWith(compareBy<BookEntity>({ it.bookSortKey }, { it.title }))
+        val sections = buildLibrarySections(
+            books = queried,
+            groupBy = prefs.libraryGroupBy,
+            sortBy = prefs.librarySortBy,
+            thenBy = prefs.libraryThenSortBy
+        )
 
         LibraryUiState(
             rootFolderName = prefs.rootFolderName,
-            books = filtered,
-            mostRecentBook = recent,
-            seriesGroups = grouped,
-            standaloneBooks = standalone,
-            filter = filter,
+            totalBookCount = allBooks.size,
+            books = queried,
+            currentBooks = currentBooks,
+            fallbackAudioBook = fallbackAudioBook,
+            sections = sections,
             searchQuery = query,
             isSyncing = syncing,
             scanProgress = progress,
             syncError = error,
-            authRequired = authReq
+            authRequired = authReq,
+            preferences = prefs,
+            playbackState = playback
         )
     }.stateIn(
         scope = viewModelScope,
@@ -166,10 +162,6 @@ class LibraryViewModel(
         }
     }
 
-    fun setFilter(filter: LibraryFilter) {
-        _filter.value = filter
-    }
-
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
     }
@@ -196,6 +188,41 @@ class LibraryViewModel(
     fun selectEditions(bookId: String, epubFileId: String?, audioKey: String?) {
         viewModelScope.launch {
             container.libraryRepository.selectBookEditions(bookId, epubFileId, audioKey)
+        }
+    }
+
+    fun updateLayoutMode(mode: LibraryLayoutMode) {
+        viewModelScope.launch { container.preferencesRepository.updateLibraryLayoutMode(mode) }
+    }
+
+    fun updateGridColumns(columns: Int) {
+        viewModelScope.launch { container.preferencesRepository.updateLibraryGridColumns(columns) }
+    }
+
+    fun updateGroupBy(groupBy: LibraryGroupBy) {
+        viewModelScope.launch { container.preferencesRepository.updateLibraryGroupBy(groupBy) }
+    }
+
+    fun updateSortBy(sortBy: LibrarySortBy) {
+        viewModelScope.launch { container.preferencesRepository.updateLibrarySortBy(sortBy) }
+    }
+
+    fun updateThenSortBy(sortBy: LibrarySortBy) {
+        viewModelScope.launch { container.preferencesRepository.updateLibraryThenSortBy(sortBy) }
+    }
+
+    fun updateMiniPlayerStyle(style: MiniPlayerStyle) {
+        viewModelScope.launch { container.preferencesRepository.updateMiniPlayerStyle(style) }
+    }
+
+    fun toggleMiniPlayerPlayPause(targetBookId: String) {
+        val activeId = uiState.value.playbackState.activeBookId
+        if (activeId == targetBookId) {
+            container.playbackController.togglePlayPause()
+        } else {
+            viewModelScope.launch {
+                container.playbackController.loadBookById(targetBookId, autoPlay = true)
+            }
         }
     }
 

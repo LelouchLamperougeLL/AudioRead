@@ -207,6 +207,13 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
             showTextStart: !targetCfi,
         })
 
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        if (view.renderer && (!view.renderer.size || !Number.isFinite(view.renderer.pages) || view.renderer.pages <= 0)) {
+            console.warn('Triggering post-init renderer layout recovery', view.renderer.size, view.renderer.pages)
+            view.renderer.render?.()
+        }
+        console.log(`Reader ready viewport=${window.innerWidth}x${window.innerHeight} pages=${view.renderer?.pages}`)
+
         window.AndroidBridge?.onBookReady?.()
     } catch (err) {
         console.error('openBook failed', err)

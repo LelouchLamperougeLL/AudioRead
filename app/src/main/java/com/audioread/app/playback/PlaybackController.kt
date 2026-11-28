@@ -36,6 +36,9 @@ data class PlaybackUiState(
     val activeBookId: String? = null,
     val activeAudioKey: String? = null,
     val activeTitle: String = "",
+    val activeAuthor: String? = null,
+    val activeCoverUrl: String? = null,
+    val activeHasEpub: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val currentTrackIndex: Int = 0,
@@ -46,6 +49,7 @@ data class PlaybackUiState(
     val currentChapter: AudioChapterEntity? = null,
     val sleepRemainingMs: Long = 0L,
     val sleepEndOfChapter: Boolean = false,
+    val seekHistory: List<SeekHistoryEntry> = emptyList(),
     val errorMessage: String? = null
 )
 
@@ -57,6 +61,7 @@ class PlaybackController(
 
     private var controller: MediaController? = null
     private var pollJob: Job? = null
+    private val seekHistoryTracker = SeekHistoryTracker()
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
@@ -116,6 +121,16 @@ class PlaybackController(
         if (mc.isPlaying) startPolling(mc)
     }
 
+    suspend fun loadBookById(bookId: String, autoPlay: Boolean = false) {
+        val book = libraryRepository.getBook(bookId) ?: return
+        val files = libraryRepository.getMediaFiles(book.bookId)
+        val chapters = libraryRepository.ensureAudioChaptersLoaded(book)
+        loadBookAudio(book, files, chapters)
+        if (autoPlay) {
+            play()
+        }
+    }
+
     suspend fun loadBookAudio(
         book: BookEntity,
         mediaFiles: List<BookMediaFileEntity>,
@@ -127,18 +142,24 @@ class PlaybackController(
         if (streamPairs.isEmpty()) return
 
         val current = _uiState.value
-        val alreadyLoaded = !forceReload &&
-            current.activeBookId == book.bookId &&
-            current.activeAudioKey == audioKey &&
-            controller?.mediaItemCount == streamPairs.size
+        val sameBookAndAudio = current.activeBookId == book.bookId && current.activeAudioKey == audioKey
+        val alreadyLoaded = !forceReload && sameBookAndAudio && controller?.mediaItemCount == streamPairs.size
+
+        if (!sameBookAndAudio) {
+            seekHistoryTracker.clear()
+        }
 
         _uiState.update {
             it.copy(
                 activeBookId = book.bookId,
                 activeAudioKey = audioKey,
                 activeTitle = book.title,
+                activeAuthor = book.author,
+                activeCoverUrl = book.coverThumbnailLink,
+                activeHasEpub = !book.selectedEpubFileId.isNullOrBlank(),
                 chapters = chapters,
                 playbackSpeed = book.playbackSpeed,
+                seekHistory = seekHistoryTracker.entries(),
                 errorMessage = null
             )
         }
@@ -203,11 +224,31 @@ class PlaybackController(
         }
     }
 
-    fun seekTo(trackIndex: Int, positionMs: Long, autoPlay: Boolean = false) {
+    fun seekTo(
+        trackIndex: Int,
+        positionMs: Long,
+        autoPlay: Boolean = false,
+        reason: String = "Seek",
+        recordHistory: Boolean = true
+    ) {
         scope.launch {
             val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
             val safeTrack = trackIndex.coerceIn(0, (mc.mediaItemCount - 1).coerceAtLeast(0))
-            mc.seekTo(safeTrack, positionMs.coerceAtLeast(0L))
+            val safeTarget = positionMs.coerceAtLeast(0L)
+            if (recordHistory) {
+                val fromTrack = mc.currentMediaItemIndex.coerceAtLeast(0)
+                val fromPos = mc.currentPosition.coerceAtLeast(0L)
+                val chapterTitle = findChapterAt(_uiState.value.chapters, fromTrack, fromPos)?.title
+                seekHistoryTracker.recordBeforeJump(
+                    fromTrackIndex = fromTrack,
+                    fromPositionMs = fromPos,
+                    chapterTitle = chapterTitle,
+                    toTrackIndex = safeTrack,
+                    toPositionMs = safeTarget,
+                    reason = reason
+                )
+            }
+            mc.seekTo(safeTrack, safeTarget)
             if (autoPlay && !mc.isPlaying) {
                 mc.play()
             }
@@ -216,35 +257,71 @@ class PlaybackController(
     }
 
     fun seekToChapter(chapter: AudioChapterEntity, autoPlay: Boolean = true) {
-        seekTo(chapter.trackIndex, chapter.startMs, autoPlay)
+        seekTo(
+            trackIndex = chapter.trackIndex,
+            positionMs = chapter.startMs,
+            autoPlay = autoPlay,
+            reason = "Chapter jump"
+        )
     }
 
     fun nextChapter() {
         val state = _uiState.value
         val curIdx = state.currentChapter?.chapterIndex ?: -1
         val next = state.chapters.firstOrNull { it.chapterIndex > curIdx } ?: return
-        seekToChapter(next, autoPlay = state.isPlaying)
+        seekTo(
+            trackIndex = next.trackIndex,
+            positionMs = next.startMs,
+            autoPlay = state.isPlaying,
+            reason = "Next chapter"
+        )
     }
 
     fun previousChapter() {
         val state = _uiState.value
         val cur = state.currentChapter
         if (cur != null && state.currentPositionMs - cur.startMs > 5_000L) {
-            seekToChapter(cur, autoPlay = state.isPlaying)
+            seekTo(
+                trackIndex = cur.trackIndex,
+                positionMs = cur.startMs,
+                autoPlay = state.isPlaying,
+                reason = "Restart chapter"
+            )
             return
         }
         val prev = state.chapters.lastOrNull { it.chapterIndex < (cur?.chapterIndex ?: Int.MAX_VALUE) }
         if (prev != null) {
-            seekToChapter(prev, autoPlay = state.isPlaying)
+            seekTo(
+                trackIndex = prev.trackIndex,
+                positionMs = prev.startMs,
+                autoPlay = state.isPlaying,
+                reason = "Previous chapter"
+            )
         } else if (cur != null) {
-            seekToChapter(cur, autoPlay = state.isPlaying)
+            seekTo(
+                trackIndex = cur.trackIndex,
+                positionMs = cur.startMs,
+                autoPlay = state.isPlaying,
+                reason = "Restart chapter"
+            )
         }
     }
 
-    fun skipBack(seconds: Int = 15) {
+    fun skipBack(seconds: Int = 20) {
         scope.launch {
             val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
-            val target = (mc.currentPosition - seconds * 1000L).coerceAtLeast(0L)
+            val fromTrack = mc.currentMediaItemIndex.coerceAtLeast(0)
+            val fromPos = mc.currentPosition.coerceAtLeast(0L)
+            val target = (fromPos - seconds * 1000L).coerceAtLeast(0L)
+            val chapterTitle = findChapterAt(_uiState.value.chapters, fromTrack, fromPos)?.title
+            seekHistoryTracker.recordBeforeJump(
+                fromTrackIndex = fromTrack,
+                fromPositionMs = fromPos,
+                chapterTitle = chapterTitle,
+                toTrackIndex = fromTrack,
+                toPositionMs = target,
+                reason = "Skip back ${seconds}s"
+            )
             mc.seekTo(target)
             refreshStateFromPlayer(mc)
         }
@@ -253,11 +330,43 @@ class PlaybackController(
     fun skipForward(seconds: Int = 30) {
         scope.launch {
             val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            val fromTrack = mc.currentMediaItemIndex.coerceAtLeast(0)
+            val fromPos = mc.currentPosition.coerceAtLeast(0L)
             val dur = mc.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
-            val target = (mc.currentPosition + seconds * 1000L).coerceAtMost(dur)
+            val target = (fromPos + seconds * 1000L).coerceAtMost(dur)
+            val chapterTitle = findChapterAt(_uiState.value.chapters, fromTrack, fromPos)?.title
+            seekHistoryTracker.recordBeforeJump(
+                fromTrackIndex = fromTrack,
+                fromPositionMs = fromPos,
+                chapterTitle = chapterTitle,
+                toTrackIndex = fromTrack,
+                toPositionMs = target,
+                reason = "Skip forward ${seconds}s"
+            )
             mc.seekTo(target)
             refreshStateFromPlayer(mc)
         }
+    }
+
+    fun undoLastSeek(): SeekHistoryEntry? {
+        val entry = seekHistoryTracker.popLatest() ?: return null
+        seekTo(
+            trackIndex = entry.trackIndex,
+            positionMs = entry.positionMs,
+            autoPlay = _uiState.value.isPlaying,
+            recordHistory = false
+        )
+        return entry
+    }
+
+    fun restoreSeekEntry(entry: SeekHistoryEntry) {
+        seekHistoryTracker.takeEntry(entry.id)
+        seekTo(
+            trackIndex = entry.trackIndex,
+            positionMs = entry.positionMs,
+            autoPlay = _uiState.value.isPlaying,
+            recordHistory = false
+        )
     }
 
     fun setSpeed(speed: Float) {
@@ -297,6 +406,16 @@ class PlaybackController(
         }
     }
 
+    fun extendSleepTimer(addMinutes: Int = 10) {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            mc.sendCustomCommand(
+                PlaybackCustomCommands.CMD_EXTEND_SLEEP_TIMER,
+                Bundle().apply { putInt(PlaybackCustomCommands.EXTRA_MINUTES, addMinutes) }
+            )
+        }
+    }
+
     fun cancelSleepTimer() {
         scope.launch {
             val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
@@ -331,6 +450,7 @@ class PlaybackController(
         val extras = mc.sessionExtras
         val sleepRem = extras.getLong(PlaybackCustomCommands.EXTRA_SLEEP_REMAINING_MS, _uiState.value.sleepRemainingMs)
         val sleepEoc = extras.getBoolean(PlaybackCustomCommands.EXTRA_SLEEP_END_OF_CHAPTER, _uiState.value.sleepEndOfChapter)
+        val historySnapshot = seekHistoryTracker.entries()
 
         _uiState.update { state ->
             val currentCh = findChapterAt(state.chapters, trackIdx, posMs)
@@ -343,7 +463,8 @@ class PlaybackController(
                 playbackSpeed = mc.playbackParameters.speed,
                 currentChapter = currentCh,
                 sleepRemainingMs = sleepRem,
-                sleepEndOfChapter = sleepEoc
+                sleepEndOfChapter = sleepEoc,
+                seekHistory = historySnapshot
             )
         }
     }

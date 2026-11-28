@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Open left page leaf for Material You monochrome themed icons -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,33.6C42.6,31.2 35.2,31.6 30,34V70.4C35.4,68.2 42.6,68.2 50,72.2Z" />
+    <!-- Radiating acoustic soundwaves -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M56.2,45.5A10.5,10.5 0,0 1,56.2 62.5"
+        android:strokeWidth="4.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M61.2,38.6A19,19 0,0 1,61.2 69.4"
+        android:strokeWidth="4.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M66.2,31.8A27.5,27.5 0,0 1,66.2 76.2"
+        android:strokeWidth="4.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+</vector>
