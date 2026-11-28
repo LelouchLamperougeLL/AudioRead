@@ -17,24 +17,58 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "audioread_prefs")
 
-enum class ReaderTheme(val id: String, val label: String, val backgroundHex: String, val foregroundHex: String) {
-    LIGHT("light", "Light", "#FAF8F5", "#1C1B1A"),
-    SEPIA("sepia", "Sepia", "#F4ECD8", "#3B2F23"),
-    DARK("dark", "Dark", "#1C1D20", "#E4E1DA"),
-    AMOLED("amoled", "AMOLED", "#000000", "#D6D3CB");
+enum class ReaderTheme(
+    val id: String,
+    val label: String,
+    val backgroundHex: String,
+    val foregroundHex: String,
+    val isDark: Boolean
+) {
+    // 6 Light Themes
+    LIGHT("light", "Paper White", "#FAF8F5", "#1C1B1A", false),
+    SEPIA("sepia", "Warm Sepia", "#F4ECD8", "#3B2F23", false),
+    CREAM("cream", "Soft Cream", "#F8F3E8", "#2B2621", false),
+    SOLARIZED_LIGHT("solarized_light", "Solarized", "#FDF6E3", "#3D4E54", false),
+    SAGE_PAPER("sage_paper", "Mint Paper", "#EDF3EE", "#1E2D24", false),
+    EINK("eink", "High Contrast", "#FFFFFF", "#000000", false),
+
+    // 6 Dark Themes
+    DARK("dark", "Charcoal", "#1C1D20", "#E4E1DA", true),
+    AMOLED("amoled", "AMOLED", "#000000", "#D6D3CB", true),
+    NORD("nord", "Nord Dusk", "#242933", "#D8DEE9", true),
+    SUNSET("sunset", "Sunset", "#241918", "#EAD8CC", true),
+    GRUVBOX("gruvbox", "Gruvbox", "#282828", "#EBDBB2", true),
+    MIDNIGHT("midnight", "Midnight", "#0F141D", "#D6DFED", true);
 
     companion object {
         fun fromId(id: String?): ReaderTheme = entries.firstOrNull { it.id == id } ?: SEPIA
+
+        fun fromIdOr(id: String?, fallback: ReaderTheme): ReaderTheme =
+            entries.firstOrNull { it.id == id } ?: fallback
+
+        fun lightThemes(): List<ReaderTheme> = entries.filter { !it.isDark }
+        fun darkThemes(): List<ReaderTheme> = entries.filter { it.isDark }
     }
 }
 
 enum class ReaderFontFamily(val id: String, val label: String, val cssValue: String) {
     PUBLISHER("publisher", "Publisher", "inherit"),
     SERIF("serif", "Serif", "Georgia, 'Noto Serif', serif"),
-    SANS("sans", "Sans-Serif", "system-ui, -apple-system, 'Roboto', sans-serif");
+    SANS("sans", "Sans-Serif", "system-ui, -apple-system, 'Roboto', sans-serif"),
+    MONO("mono", "Monospace", "'JetBrains Mono', 'Roboto Mono', monospace");
 
     companion object {
         fun fromId(id: String?): ReaderFontFamily = entries.firstOrNull { it.id == id } ?: PUBLISHER
+    }
+}
+
+enum class ReaderTextAlign(val id: String, val label: String, val cssValue: String) {
+    PUBLISHER("publisher", "Publisher", "initial"),
+    LEFT("left", "Left", "left"),
+    JUSTIFY("justify", "Justified", "justify");
+
+    companion object {
+        fun fromId(id: String?): ReaderTextAlign = entries.firstOrNull { it.id == id } ?: PUBLISHER
     }
 }
 
@@ -170,11 +204,19 @@ data class UserPreferences(
     val rootFolderName: String? = null,
     // Reader
     val readerTheme: ReaderTheme = ReaderTheme.SEPIA,
+    val readerAutoDayNight: Boolean = false,
+    val readerDayTheme: ReaderTheme = ReaderTheme.SEPIA,
+    val readerNightTheme: ReaderTheme = ReaderTheme.DARK,
+    val readerBrightness: Float = -1f, // < 0f = follow system brightness
     val fontSizeSp: Int = 18,
     val lineHeight: Float = 1.55f,
+    val paragraphSpacingEm: Float = 0.65f,
     val marginPx: Int = 28,
     val fontFamily: ReaderFontFamily = ReaderFontFamily.PUBLISHER,
+    val readerTextAlign: ReaderTextAlign = ReaderTextAlign.PUBLISHER,
+    val readerHyphenation: Boolean = true,
     val flowMode: ReaderFlowMode = ReaderFlowMode.PAGINATED,
+    val autoScrollSpeedPxPerSec: Int = 45,
     val keepScreenOn: Boolean = false,
     // App Appearance
     val appThemeMode: AppThemeMode = AppThemeMode.DARK,
@@ -229,11 +271,19 @@ class UserPreferencesRepository(private val context: Context) {
         val ROOT_FOLDER_ID = stringPreferencesKey("root_folder_id")
         val ROOT_FOLDER_NAME = stringPreferencesKey("root_folder_name")
         val READER_THEME = stringPreferencesKey("reader_theme")
+        val READER_AUTO_DAY_NIGHT = booleanPreferencesKey("reader_auto_day_night")
+        val READER_DAY_THEME = stringPreferencesKey("reader_day_theme")
+        val READER_NIGHT_THEME = stringPreferencesKey("reader_night_theme")
+        val READER_BRIGHTNESS = floatPreferencesKey("reader_brightness")
         val FONT_SIZE_SP = intPreferencesKey("font_size_sp")
         val LINE_HEIGHT = floatPreferencesKey("line_height")
+        val PARAGRAPH_SPACING_EM = floatPreferencesKey("paragraph_spacing_em")
         val MARGIN_PX = intPreferencesKey("margin_px")
         val FONT_FAMILY = stringPreferencesKey("font_family")
+        val READER_TEXT_ALIGN = stringPreferencesKey("reader_text_align")
+        val READER_HYPHENATION = booleanPreferencesKey("reader_hyphenation")
         val FLOW_MODE = stringPreferencesKey("flow_mode")
+        val AUTO_SCROLL_SPEED_PX = intPreferencesKey("auto_scroll_speed_px")
         val DEFAULT_SPEED = floatPreferencesKey("default_playback_speed")
         val SKIP_BACK_SEC = intPreferencesKey("skip_back_seconds")
         val SKIP_FORWARD_SEC = intPreferencesKey("skip_forward_seconds")
@@ -275,11 +325,21 @@ class UserPreferencesRepository(private val context: Context) {
             rootFolderId = prefs[Keys.ROOT_FOLDER_ID],
             rootFolderName = prefs[Keys.ROOT_FOLDER_NAME],
             readerTheme = ReaderTheme.fromId(prefs[Keys.READER_THEME]),
+            readerAutoDayNight = prefs[Keys.READER_AUTO_DAY_NIGHT] ?: false,
+            readerDayTheme = ReaderTheme.fromIdOr(prefs[Keys.READER_DAY_THEME], ReaderTheme.SEPIA),
+            readerNightTheme = ReaderTheme.fromIdOr(prefs[Keys.READER_NIGHT_THEME], ReaderTheme.DARK),
+            readerBrightness = (prefs[Keys.READER_BRIGHTNESS] ?: -1f).let {
+                if (it < 0f) -1f else it.coerceIn(0.02f, 1.0f)
+            },
             fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 18,
-            lineHeight = prefs[Keys.LINE_HEIGHT] ?: 1.55f,
-            marginPx = prefs[Keys.MARGIN_PX] ?: 28,
+            lineHeight = (prefs[Keys.LINE_HEIGHT] ?: 1.55f).coerceIn(1.1f, 2.4f),
+            paragraphSpacingEm = (prefs[Keys.PARAGRAPH_SPACING_EM] ?: 0.65f).coerceIn(0.0f, 2.0f),
+            marginPx = (prefs[Keys.MARGIN_PX] ?: 28).coerceIn(8, 64),
             fontFamily = ReaderFontFamily.fromId(prefs[Keys.FONT_FAMILY]),
+            readerTextAlign = ReaderTextAlign.fromId(prefs[Keys.READER_TEXT_ALIGN]),
+            readerHyphenation = prefs[Keys.READER_HYPHENATION] ?: true,
             flowMode = ReaderFlowMode.fromId(prefs[Keys.FLOW_MODE]),
+            autoScrollSpeedPxPerSec = (prefs[Keys.AUTO_SCROLL_SPEED_PX] ?: 45).coerceIn(15, 160),
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
             appThemeMode = AppThemeMode.fromId(prefs[Keys.APP_THEME_MODE]),
             appSkin = AppSkin.fromId(prefs[Keys.APP_SKIN]),
@@ -328,7 +388,32 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateReaderTheme(theme: ReaderTheme) {
-        context.dataStore.edit { it[Keys.READER_THEME] = theme.id }
+        context.dataStore.edit {
+            it[Keys.READER_THEME] = theme.id
+            if (theme.isDark) {
+                it[Keys.READER_NIGHT_THEME] = theme.id
+            } else {
+                it[Keys.READER_DAY_THEME] = theme.id
+            }
+        }
+    }
+
+    suspend fun updateReaderAutoDayNight(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.READER_AUTO_DAY_NIGHT] = enabled }
+    }
+
+    suspend fun updateReaderDayTheme(theme: ReaderTheme) {
+        context.dataStore.edit { it[Keys.READER_DAY_THEME] = theme.id }
+    }
+
+    suspend fun updateReaderNightTheme(theme: ReaderTheme) {
+        context.dataStore.edit { it[Keys.READER_NIGHT_THEME] = theme.id }
+    }
+
+    suspend fun updateReaderBrightness(brightness: Float) {
+        context.dataStore.edit {
+            it[Keys.READER_BRIGHTNESS] = if (brightness < 0f) -1f else brightness.coerceIn(0.02f, 1.0f)
+        }
     }
 
     suspend fun updateFontSize(sizeSp: Int) {
@@ -339,12 +424,32 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.LINE_HEIGHT] = lineHeight.coerceIn(1.1f, 2.4f) }
     }
 
+    suspend fun updateParagraphSpacing(spacingEm: Float) {
+        context.dataStore.edit { it[Keys.PARAGRAPH_SPACING_EM] = spacingEm.coerceIn(0.0f, 2.0f) }
+    }
+
+    suspend fun updateMarginPx(marginPx: Int) {
+        context.dataStore.edit { it[Keys.MARGIN_PX] = marginPx.coerceIn(8, 64) }
+    }
+
     suspend fun updateFontFamily(family: ReaderFontFamily) {
         context.dataStore.edit { it[Keys.FONT_FAMILY] = family.id }
     }
 
+    suspend fun updateReaderTextAlign(align: ReaderTextAlign) {
+        context.dataStore.edit { it[Keys.READER_TEXT_ALIGN] = align.id }
+    }
+
+    suspend fun updateReaderHyphenation(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.READER_HYPHENATION] = enabled }
+    }
+
     suspend fun updateFlowMode(flowMode: ReaderFlowMode) {
         context.dataStore.edit { it[Keys.FLOW_MODE] = flowMode.id }
+    }
+
+    suspend fun updateAutoScrollSpeed(pxPerSec: Int) {
+        context.dataStore.edit { it[Keys.AUTO_SCROLL_SPEED_PX] = pxPerSec.coerceIn(15, 160) }
     }
 
     suspend fun updateKeepScreenOn(enabled: Boolean) {

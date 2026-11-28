@@ -34,12 +34,23 @@ import androidx.webkit.WebViewFeature
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFontFamily
 import com.audioread.app.data.prefs.ReaderFlowMode
+import com.audioread.app.data.prefs.ReaderTextAlign
 import com.audioread.app.data.prefs.ReaderTheme
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.File
+
+@Serializable
+data class EpubBookMetadata(
+    val title: String = "",
+    val author: String = "",
+    val publisher: String = "",
+    val language: String = "",
+    val published: String = "",
+    val description: String = ""
+)
 
 @Serializable
 data class RelocatePayload(
@@ -60,7 +71,10 @@ data class ReaderWebSettings(
     val fontFamily: String,
     val flow: String,
     val marginPx: Int,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val paragraphSpacingEm: Float = 0.65f,
+    val textAlign: String = "initial",
+    val hyphenation: Boolean = true
 ) {
     companion object {
         fun from(
@@ -69,7 +83,10 @@ data class ReaderWebSettings(
             lineHeight: Float,
             fontFamily: ReaderFontFamily,
             flowMode: ReaderFlowMode,
-            marginPx: Int
+            marginPx: Int,
+            paragraphSpacingEm: Float = 0.65f,
+            textAlign: ReaderTextAlign = ReaderTextAlign.PUBLISHER,
+            hyphenation: Boolean = true
         ): ReaderWebSettings {
             return ReaderWebSettings(
                 background = theme.backgroundHex,
@@ -79,7 +96,10 @@ data class ReaderWebSettings(
                 fontFamily = fontFamily.cssValue,
                 flow = flowMode.id,
                 marginPx = marginPx,
-                isDark = theme == ReaderTheme.DARK || theme == ReaderTheme.AMOLED
+                isDark = theme.isDark,
+                paragraphSpacingEm = paragraphSpacingEm,
+                textAlign = textAlign.cssValue,
+                hyphenation = hyphenation
             )
         }
     }
@@ -92,7 +112,9 @@ class FoliateBridge(
     private val onRelocateCallback: (RelocatePayload) -> Unit,
     private val onCenterTapCallback: () -> Unit,
     private val onErrorCallback: (String) -> Unit,
-    private val dispatchToMain: ((() -> Unit) -> Unit)? = null
+    private val dispatchToMain: ((() -> Unit) -> Unit)? = null,
+    private val onBookMetadataCallback: (EpubBookMetadata) -> Unit = {},
+    private val onAutoScrollStoppedCallback: () -> Unit = {}
 ) {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -133,6 +155,18 @@ class FoliateBridge(
     @JavascriptInterface
     fun onCenterTap() {
         postToMain { onCenterTapCallback.invoke() }
+    }
+
+    @JavascriptInterface
+    fun onBookMetadata(metaJson: String) {
+        val parsed = runCatching { json.decodeFromString<EpubBookMetadata>(metaJson) }
+            .getOrNull() ?: return
+        postToMain { onBookMetadataCallback.invoke(parsed) }
+    }
+
+    @JavascriptInterface
+    fun onAutoScrollStopped() {
+        postToMain { onAutoScrollStoppedCallback.invoke() }
     }
 
     @JavascriptInterface
@@ -180,6 +214,22 @@ class FoliateController {
         )
     }
 
+    fun goToFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.goToFraction($clamped);",
+            null
+        )
+    }
+
+    fun prevSection() {
+        webView?.evaluateJavascript("window.AudioReadHost && window.AudioReadHost.prevSection();", null)
+    }
+
+    fun nextSection() {
+        webView?.evaluateJavascript("window.AudioReadHost && window.AudioReadHost.nextSection();", null)
+    }
+
     fun applySettings(settings: ReaderWebSettings) {
         val settingsLit = JSONObject.quote(json.encodeToString(settings))
         webView?.evaluateJavascript(
@@ -195,6 +245,18 @@ class FoliateController {
     fun prevPage() {
         webView?.evaluateJavascript("window.AudioReadHost && window.AudioReadHost.prevPage();", null)
     }
+
+    fun startAutoScroll(pxPerSec: Int) {
+        val clamped = pxPerSec.coerceIn(10, 200)
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.startAutoScroll($clamped);",
+            null
+        )
+    }
+
+    fun stopAutoScroll() {
+        webView?.evaluateJavascript("window.AudioReadHost && window.AudioReadHost.stopAutoScroll(false);", null)
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -209,6 +271,8 @@ fun FoliateWebView(
     onRelocate: (RelocatePayload) -> Unit,
     onCenterTap: () -> Unit,
     onError: (String) -> Unit,
+    onBookMetadata: (EpubBookMetadata) -> Unit = {},
+    onAutoScrollStopped: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var loadedBookKey by remember { mutableStateOf<String?>(null) }
@@ -224,7 +288,9 @@ fun FoliateWebView(
             onTocLoadedCallback = onTocLoaded,
             onRelocateCallback = onRelocate,
             onCenterTapCallback = onCenterTap,
-            onErrorCallback = onError
+            onErrorCallback = onError,
+            onBookMetadataCallback = onBookMetadata,
+            onAutoScrollStoppedCallback = onAutoScrollStopped
         )
     }
 

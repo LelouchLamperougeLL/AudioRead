@@ -1,5 +1,6 @@
 package com.audioread.app.ui.reader
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,27 +19,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -52,11 +56,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,12 +78,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.text.HtmlCompat
 import coil.compose.AsyncImage
 import com.audioread.app.data.db.AudioChapterEntity
 import com.audioread.app.data.db.ChapterLinkEntity
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFlowMode
-import com.audioread.app.data.prefs.ReaderFontFamily
+import com.audioread.app.data.prefs.ReaderTextAlign
 import com.audioread.app.data.prefs.ReaderTheme
 import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.ui.common.formatDurationMs
@@ -371,17 +379,79 @@ fun ChaptersAndPairingSheet(
     onJumpEpubOnly: (EpubTocItem) -> Unit,
     onJumpAudioOnly: (AudioChapterEntity) -> Unit,
     onJumpBothToLink: (ChapterLinkEntity) -> Unit,
-    onRelinkChapter: (EpubTocItem, AudioChapterEntity) -> Unit
+    onRelinkChapter: (EpubTocItem, AudioChapterEntity) -> Unit,
+    onOpenBookInfo: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableIntStateOf(if (state.chapterLinks.isNotEmpty()) 0 else 1) }
+    val defaultTab = when {
+        state.chapterLinks.isNotEmpty() -> 0
+        state.epubToc.isNotEmpty() -> 1
+        else -> 2
+    }
+    var selectedTab by remember { mutableIntStateOf(defaultTab) }
     var relinkingEpub by remember { mutableStateOf<EpubTocItem?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.82f)
+                .fillMaxHeight(0.84f)
         ) {
+            // Readest-style Book Header + Info button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!state.book?.coverThumbnailLink.isNullOrBlank()) {
+                    AsyncImage(
+                        model = state.book?.coverThumbnailLink,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 40.dp, height = 58.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.size(width = 40.dp, height = 58.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.bookMetadata?.title?.ifBlank { state.book?.title.orEmpty() }
+                            ?: state.book?.title.orEmpty(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val author = state.bookMetadata?.author?.ifBlank { state.book?.author.orEmpty() }
+                        ?: state.book?.author.orEmpty()
+                    if (author.isNotBlank()) {
+                        Text(
+                            text = author,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                IconButton(onClick = onOpenBookInfo, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Info, contentDescription = "Book info")
+                }
+            }
+
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
@@ -391,7 +461,7 @@ fun ChaptersAndPairingSheet(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("EPUB TOC (${state.epubToc.size})") }
+                    text = { Text("Contents (${state.epubToc.size})") }
                 )
                 Tab(
                     selected = selectedTab == 2,
@@ -408,13 +478,16 @@ fun ChaptersAndPairingSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                "No auto-paired chapters yet. Pick an EPUB chapter in the TOC tab and tap the link icon to pair manually.",
+                                "No auto-paired chapters yet. Open Contents and tap the link icon next to any chapter to pair manually.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                            items(state.chapterLinks, key = { "${it.epubChapterHref}_${it.audioChapterIndex}" }) { link ->
+                            itemsIndexed(
+                                state.chapterLinks,
+                                key = { idx, it -> "${idx}_${it.epubChapterHref}_${it.audioChapterIndex}" }
+                            ) { _, link ->
                                 val isActive = state.currentEpubHref == link.epubChapterHref ||
                                     state.playbackState.currentChapter?.chapterIndex == link.audioChapterIndex
                                 ListItem(
@@ -466,14 +539,47 @@ fun ChaptersAndPairingSheet(
                     val linksByHref = remember(state.chapterLinks) {
                         state.chapterLinks.associateBy { it.epubChapterHref }
                     }
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        items(state.epubToc, key = { "${it.href}_${it.label}" }) { item ->
-                            val isActive = state.currentEpubHref == item.href
+                    val activeIdx = remember(state.epubToc, state.currentEpubHref, state.currentEpubFraction) {
+                        findActiveTocIndex(
+                            toc = state.epubToc,
+                            currentHref = state.currentEpubHref,
+                            currentFraction = state.currentEpubFraction
+                        )
+                    }
+                    val tocListState = rememberLazyListState()
+                    LaunchedEffect(selectedTab, activeIdx) {
+                        if (selectedTab == 1 && activeIdx > 2) {
+                            tocListState.scrollToItem((activeIdx - 2).coerceAtLeast(0))
+                        }
+                    }
+
+                    val pct = (state.currentEpubFraction * 100f).roundToInt().coerceIn(0, 100)
+                    val posSummary = buildString {
+                        append("Current position")
+                        if (state.currentPageTotal > 0) {
+                            append(" · Page ${state.currentPageCurrent} / ${state.currentPageTotal}")
+                        }
+                        append(" ($pct%)")
+                    }
+
+                    LazyColumn(state = tocListState, modifier = Modifier.fillMaxWidth()) {
+                        itemsIndexed(
+                            state.epubToc,
+                            key = { idx, it -> "${idx}_${it.href}_${it.label}" }
+                        ) { idx, item ->
+                            val isActive = idx == activeIdx
                             val linked = linksByHref[item.href]
+                            val estPage = estimateTocPageNumber(item.sectionFraction, state.currentPageTotal)
+                            val badgeText = when {
+                                estPage > 0 -> "$estPage"
+                                item.sectionFraction >= 0f -> "${(item.sectionFraction * 100f).roundToInt()}%"
+                                else -> ""
+                            }
+
                             ListItem(
                                 colors = ListItemDefaults.colors(
                                     containerColor = if (isActive) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
                                     } else {
                                         Color.Transparent
                                     }
@@ -481,6 +587,7 @@ fun ChaptersAndPairingSheet(
                                 headlineContent = {
                                     Text(
                                         text = item.label,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                         modifier = Modifier.padding(start = (item.depth * 14).dp),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
@@ -497,9 +604,21 @@ fun ChaptersAndPairingSheet(
                                     }
                                 } else null,
                                 trailingContent = {
-                                    if (state.audioChapters.isNotEmpty()) {
-                                        IconButton(onClick = { relinkingEpub = item }) {
-                                            Icon(Icons.Rounded.Link, contentDescription = "Pair with audio chapter")
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (badgeText.isNotEmpty()) {
+                                            Text(
+                                                text = badgeText,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (state.audioChapters.isNotEmpty()) {
+                                            IconButton(onClick = { relinkingEpub = item }) {
+                                                Icon(Icons.Rounded.Link, contentDescription = "Pair with audio chapter")
+                                            }
                                         }
                                     }
                                 },
@@ -508,13 +627,41 @@ fun ChaptersAndPairingSheet(
                                     onDismiss()
                                 }
                             )
+
+                            if (isActive) {
+                                ListItem(
+                                    colors = ListItemDefaults.colors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+                                    ),
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Rounded.MyLocation,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    headlineContent = {
+                                        Text(
+                                            text = posSummary,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    modifier = Modifier.clickable { onDismiss() }
+                                )
+                            }
                             HorizontalDivider()
                         }
                     }
                 }
                 2 -> {
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        items(state.audioChapters, key = { "${it.chapterIndex}_${it.startMs}" }) { ch ->
+                        itemsIndexed(
+                            state.audioChapters,
+                            key = { idx, it -> "${idx}_${it.chapterIndex}_${it.startMs}" }
+                        ) { _, ch ->
                             val isActive = state.playbackState.currentChapter?.chapterIndex == ch.chapterIndex
                             ListItem(
                                 colors = ListItemDefaults.colors(
@@ -557,7 +704,10 @@ fun ChaptersAndPairingSheet(
             title = { Text("Pair \"${targetEpub.label}\"") },
             text = {
                 LazyColumn(modifier = Modifier.height(320.dp)) {
-                    items(state.audioChapters, key = { "${it.chapterIndex}_${it.title}" }) { audioCh ->
+                    itemsIndexed(
+                        state.audioChapters,
+                        key = { idx, it -> "${idx}_${it.chapterIndex}_${it.title}" }
+                    ) { _, audioCh ->
                         ListItem(
                             headlineContent = { Text(audioCh.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             trailingContent = { Text(formatDurationMs(audioCh.startMs)) },
@@ -579,108 +729,66 @@ fun ChaptersAndPairingSheet(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun AppearanceSheet(
+fun MoreTypographySheet(
     preferences: UserPreferences,
     onDismiss: () -> Unit,
-    onSelectTheme: (ReaderTheme) -> Unit,
-    onChangeFontSize: (Int) -> Unit,
-    onChangeLineHeight: (Float) -> Unit,
-    onSelectFontFamily: (ReaderFontFamily) -> Unit,
-    onSelectFlowMode: (ReaderFlowMode) -> Unit
+    onChangeParagraphSpacing: (Float) -> Unit,
+    onSelectTextAlign: (ReaderTextAlign) -> Unit,
+    onToggleHyphenation: (Boolean) -> Unit,
+    onSelectFlowMode: (ReaderFlowMode) -> Unit,
+    onToggleKeepScreenOn: (Boolean) -> Unit,
+    onToggleAutoDayNight: (Boolean) -> Unit,
+    onSelectDayTheme: (ReaderTheme) -> Unit,
+    onSelectNightTheme: (ReaderTheme) -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Reader Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "More Reader Settings",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
 
-            // Themes
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                ReaderTheme.entries.forEach { theme ->
-                    val selected = preferences.readerTheme == theme
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { onSelectTheme(theme) }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(Color(android.graphics.Color.parseColor(theme.backgroundHex)))
-                                .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                    shape = CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "Aa",
-                                color = Color(android.graphics.Color.parseColor(theme.foregroundHex)),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(theme.label, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-
-            // Font size
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Font Size", style = MaterialTheme.typography.bodyLarge)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconButton(onClick = { onChangeFontSize(preferences.fontSizeSp - 1) }) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease font size")
-                    }
-                    Text("${preferences.fontSizeSp}px", fontWeight = FontWeight.SemiBold)
-                    IconButton(onClick = { onChangeFontSize(preferences.fontSizeSp + 1) }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Increase font size")
-                    }
-                }
-            }
-
-            // Line height
+            // Paragraph Spacing
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Line Spacing", style = MaterialTheme.typography.bodyLarge)
-                    Text(String.format(Locale.US, "%.2f", preferences.lineHeight), fontWeight = FontWeight.SemiBold)
+                    Text("Paragraph Spacing", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        String.format(Locale.US, "%.2f em", preferences.paragraphSpacingEm),
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 Slider(
-                    value = preferences.lineHeight,
-                    onValueChange = { onChangeLineHeight(((it * 20f).roundToInt() / 20f)) },
-                    valueRange = 1.2f..2.2f
+                    value = preferences.paragraphSpacingEm.coerceIn(0f, 1.8f),
+                    onValueChange = { onChangeParagraphSpacing(((it * 20f).roundToInt() / 20f).coerceIn(0f, 1.8f)) },
+                    valueRange = 0f..1.8f
                 )
             }
 
-            // Font family
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Typeface", style = MaterialTheme.typography.bodyLarge)
+            // Text Alignment
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Text Alignment", style = MaterialTheme.typography.bodyLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReaderFontFamily.entries.forEach { family ->
+                    ReaderTextAlign.entries.forEach { align ->
                         FilterChip(
-                            selected = preferences.fontFamily == family,
-                            onClick = { onSelectFontFamily(family) },
-                            label = { Text(family.label) }
+                            selected = preferences.readerTextAlign == align,
+                            onClick = { onSelectTextAlign(align) },
+                            label = { Text(align.label) }
                         )
                     }
                 }
             }
 
-            // Flow mode
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Reading Mode", style = MaterialTheme.typography.bodyLarge)
+            // Flow Mode
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Reading Flow", style = MaterialTheme.typography.bodyLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReaderFlowMode.entries.forEach { mode ->
                         FilterChip(
@@ -691,6 +799,251 @@ fun AppearanceSheet(
                     }
                 }
             }
+
+            // Switches
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Automatic Hyphenation", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Break long words cleanly across narrow lines",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.readerHyphenation,
+                    onCheckedChange = onToggleHyphenation
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Keep Screen On", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Prevent display sleep while reading",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.keepScreenOn,
+                    onCheckedChange = onToggleKeepScreenOn
+                )
+            }
+
+            HorizontalDivider()
+
+            // Auto Day/Night Theme Pair
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto Day/Night Themes", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Follow Android system dark mode",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.readerAutoDayNight,
+                    onCheckedChange = onToggleAutoDayNight
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Daytime Theme", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ReaderTheme.lightThemes(), key = { it.id }) { theme ->
+                        ThemeMiniChip(
+                            theme = theme,
+                            selected = preferences.readerDayTheme == theme,
+                            onClick = { onSelectDayTheme(theme) }
+                        )
+                    }
+                }
+
+                Text("Nighttime Theme", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ReaderTheme.darkThemes(), key = { it.id }) { theme ->
+                        ThemeMiniChip(
+                            theme = theme,
+                            selected = preferences.readerNightTheme == theme,
+                            onClick = { onSelectNightTheme(theme) }
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ThemeMiniChip(
+    theme: ReaderTheme,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val bg = remember(theme.backgroundHex) { Color(android.graphics.Color.parseColor(theme.backgroundHex)) }
+    val fg = remember(theme.foregroundHex) { Color(android.graphics.Color.parseColor(theme.foregroundHex)) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        border = BorderStroke(
+            width = if (selected) 2.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .height(42.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = theme.label,
+                color = fg,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BookInfoSheet(
+    state: ReaderUiState,
+    onDismiss: () -> Unit
+) {
+    val meta = state.bookMetadata
+    val book = state.book
+    val title = meta?.title?.ifBlank { book?.title.orEmpty() } ?: book?.title.orEmpty()
+    val author = meta?.author?.ifBlank { book?.author.orEmpty() } ?: book?.author.orEmpty()
+    val cleanDesc = remember(meta?.description) {
+        val raw = meta?.description.orEmpty()
+        if (raw.isBlank()) "" else HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (!book?.coverThumbnailLink.isNullOrBlank()) {
+                    AsyncImage(
+                        model = book?.coverThumbnailLink,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 64.dp, height = 94.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = title.ifBlank { "Untitled Book" },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (author.isNotBlank()) {
+                        Text(
+                            text = author,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (!meta?.publisher.isNullOrBlank()) {
+                        Text(
+                            text = meta!!.publisher,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            val pct = (state.currentEpubFraction * 100f).roundToInt().coerceIn(0, 100)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val progressText = if (state.currentPageTotal > 0) {
+                        "Page ${state.currentPageCurrent} of ${state.currentPageTotal} ($pct%)"
+                    } else {
+                        "$pct% completed"
+                    }
+                    InfoRow("Reading Progress", progressText)
+                    InfoRow("TOC Chapters", "${state.epubToc.size}")
+                    if (!meta?.language.isNullOrBlank()) {
+                        InfoRow("Language", meta!!.language.uppercase(Locale.US))
+                    }
+                    if (!meta?.published.isNullOrBlank()) {
+                        InfoRow("Published", meta!!.published)
+                    }
+                    if (state.audioChapters.isNotEmpty()) {
+                        InfoRow("Audiobook Chapters", "${state.audioChapters.size} (${formatDurationMs(state.playbackState.durationMs)})")
+                    }
+                }
+            }
+
+            if (cleanDesc.isNotBlank()) {
+                Text(
+                    text = "About This Book",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = cleanDesc,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }

@@ -59,6 +59,8 @@ class LibraryRepository(
 
     suspend fun getBook(bookId: String): BookEntity? = bookDao.getBookById(bookId)
 
+    suspend fun getCachedBookCount(): Int = bookDao.getBookCount()
+
     suspend fun getMediaFiles(bookId: String): List<BookMediaFileEntity> =
         mediaFileDao.getFilesForBook(bookId)
 

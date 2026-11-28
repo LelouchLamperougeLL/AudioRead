@@ -1118,6 +1118,27 @@ export class Paginator extends HTMLElement {
     focusView() {
         this.#view.document.defaultView.focus()
     }
+    scrollStep(deltaPx) {
+        if (!this.scrolled || !this.#container || !this.#view) return false
+        if (this._autoAdvancing) return true
+        const { scrollProp } = this
+        const element = this.#container
+        const signedDelta = this.#vertical ? -deltaPx : deltaPx
+        const before = element[scrollProp]
+        element[scrollProp] = before + signedDelta
+        const atEnd = this.viewSize - this.end <= 2 || Math.abs(element[scrollProp] - before) < 0.25
+        if (atEnd) {
+            const nextIdx = this.#adjacentIndex(1)
+            if (nextIdx != null) {
+                this._autoAdvancing = true
+                Promise.resolve(this.#goTo({ index: nextIdx, anchor: () => 0 }))
+                    .finally(() => { this._autoAdvancing = false })
+                return true
+            }
+            return false
+        }
+        return true
+    }
     destroy() {
         this.#observer.unobserve(this)
         this.#view.destroy()

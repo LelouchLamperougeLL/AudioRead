@@ -1,14 +1,24 @@
 package com.audioread.app.ui.reader
 
-import androidx.compose.animation.AnimatedVisibility
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,56 +30,106 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TextFormat
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.audioread.app.data.prefs.ReaderFlowMode
+import com.audioread.app.data.prefs.ReaderFontFamily
+import com.audioread.app.data.prefs.ReaderTheme
+import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.reader.FoliateController
 import com.audioread.app.reader.FoliateWebView
 import com.audioread.app.reader.ReaderWebSettings
 import com.audioread.app.ui.common.formatDurationMs
 import com.audioread.app.ui.library.BookDetailSheet
+import java.util.Locale
 import kotlin.math.roundToInt
+
+private enum class ReaderBottomTab {
+    NONE,
+    PROGRESS,
+    BRIGHTNESS_THEMES,
+    TYPOGRAPHY
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,16 +143,63 @@ fun ReaderScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var chromeVisible by remember { mutableStateOf(true) }
+    var activeBottomTab by remember { mutableStateOf(ReaderBottomTab.NONE) }
+    var showAudioPill by remember { mutableStateOf(true) }
     var showSyncMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
     var showExpandedAudio by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
-    var showAppearanceSheet by remember { mutableStateOf(false) }
+    var showMoreTypographySheet by remember { mutableStateOf(false) }
+    var showBookInfoSheet by remember { mutableStateOf(false) }
     var showEditionsSheet by remember { mutableStateOf(false) }
+
+    val systemInDark = isSystemInDarkTheme()
+    val effectiveTheme = remember(state.preferences, systemInDark) {
+        resolveEffectiveReaderTheme(state.preferences, systemInDark)
+    }
+    val readerBgColor = remember(effectiveTheme.backgroundHex) {
+        Color(android.graphics.Color.parseColor(effectiveTheme.backgroundHex))
+    }
+    val readerFgColor = remember(effectiveTheme.foregroundHex) {
+        Color(android.graphics.Color.parseColor(effectiveTheme.foregroundHex))
+    }
 
     val view = LocalView.current
     DisposableEffect(state.preferences.keepScreenOn) {
         view.keepScreenOn = state.preferences.keepScreenOn
         onDispose { view.keepScreenOn = false }
+    }
+
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    DisposableEffect(activity) {
+        val win = activity?.window
+        val originalBrightness = win?.attributes?.screenBrightness
+            ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        onDispose {
+            if (win != null) {
+                val lp = win.attributes
+                lp.screenBrightness = originalBrightness
+                win.attributes = lp
+            }
+        }
+    }
+    LaunchedEffect(activity, state.preferences.readerBrightness) {
+        val win = activity?.window ?: return@LaunchedEffect
+        val lp = win.attributes
+        lp.screenBrightness = if (state.preferences.readerBrightness < 0f) {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        } else {
+            state.preferences.readerBrightness.coerceIn(0.02f, 1.0f)
+        }
+        win.attributes = lp
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            foliateController.stopAutoScroll()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -101,210 +208,426 @@ fun ReaderScreen(
         }
     }
 
-    val webSettings = remember(state.preferences) {
+    val webSettings = remember(effectiveTheme, state.preferences) {
         ReaderWebSettings.from(
-            theme = state.preferences.readerTheme,
+            theme = effectiveTheme,
             fontSizeSp = state.preferences.fontSizeSp,
             lineHeight = state.preferences.lineHeight,
             fontFamily = state.preferences.fontFamily,
             flowMode = state.preferences.flowMode,
-            marginPx = state.preferences.marginPx
+            marginPx = state.preferences.marginPx,
+            paragraphSpacingEm = state.preferences.paragraphSpacingEm,
+            textAlign = state.preferences.readerTextAlign,
+            hyphenation = state.preferences.readerHyphenation
         )
     }
 
+    val hasAudio = state.book?.selectedAudioKey != null
+    val hasPillVisible = hasAudio && showAudioPill && (chromeVisible || state.playbackState.isPlaying)
+
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        containerColor = readerBgColor,
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(readerBgColor)
                 .padding(padding)
         ) {
-            Box(
+            val epubUrl = state.epubAssetUrl
+            if (epubUrl != null) {
+                FoliateWebView(
+                    epubUrl = epubUrl,
+                    initialCfi = state.initialCfi,
+                    settings = webSettings,
+                    controller = foliateController,
+                    onBookReady = viewModel::onBookReady,
+                    onTocLoaded = viewModel::onTocLoaded,
+                    onRelocate = viewModel::onRelocate,
+                    onCenterTap = {
+                        if (chromeVisible) {
+                            chromeVisible = false
+                            activeBottomTab = ReaderBottomTab.NONE
+                        } else {
+                            chromeVisible = true
+                        }
+                    },
+                    onError = viewModel::onWebViewError,
+                    onBookMetadata = viewModel::onBookMetadata,
+                    onAutoScrollStopped = viewModel::onAutoScrollStopped,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(top = 24.dp, bottom = 24.dp)
+                )
+            }
+
+            // Subtle Running Chapter Header (top-left) when reading distraction-free
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.isBookReady && !chromeVisible && state.errorMessage == null,
+                enter = fadeIn(),
+                exit = fadeOut(),
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
             ) {
-                val epubUrl = state.epubAssetUrl
-                if (epubUrl != null) {
-                    FoliateWebView(
-                        epubUrl = epubUrl,
-                        initialCfi = state.initialCfi,
-                        settings = webSettings,
-                        controller = foliateController,
-                        onBookReady = viewModel::onBookReady,
-                        onTocLoaded = viewModel::onTocLoaded,
-                        onRelocate = viewModel::onRelocate,
-                        onCenterTap = { chromeVisible = !chromeVisible },
-                        onError = viewModel::onWebViewError,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                Text(
+                    text = state.currentEpubChapterLabel.ifBlank { state.book?.title.orEmpty() },
+                    fontSize = 12.sp,
+                    color = readerFgColor.copy(alpha = 0.56f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
-                // Loading / Download Overlay
-                if (state.isDownloadingEpub || (epubUrl != null && !state.isBookReady && state.errorMessage == null)) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(32.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            CircularProgressIndicator()
-                            Spacer(Modifier.height(16.dp))
-                            Text(
-                                text = if (state.isDownloadingEpub) state.downloadLabel else "Opening EPUB...",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            if (state.isDownloadingEpub && state.downloadProgress > 0f) {
-                                Spacer(Modifier.height(10.dp))
-                                LinearProgressIndicator(
-                                    progress = { state.downloadProgress },
-                                    modifier = Modifier.fillMaxWidth(0.7f)
-                                )
-                            }
-                        }
-                    }
+            // Subtle Running Page / Percentage Footer (bottom-right) when chrome is hidden
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.isBookReady && !chromeVisible && state.errorMessage == null && !hasPillVisible && !state.isAutoScrolling,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+            ) {
+                val pct = (state.currentEpubFraction * 100f).roundToInt().coerceIn(0, 100)
+                val footerText = if (state.currentPageTotal > 0) {
+                    "${state.currentPageCurrent} / ${state.currentPageTotal} · $pct%"
+                } else {
+                    "$pct%"
                 }
+                Text(
+                    text = footerText,
+                    fontSize = 12.sp,
+                    color = readerFgColor.copy(alpha = 0.58f),
+                    maxLines = 1
+                )
+            }
 
-                // Error overlay
-                if (!state.errorMessage.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(32.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = state.errorMessage!!,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            Button(onClick = viewModel::retryLoad) {
-                                Text("Retry")
-                            }
-                        }
-                    }
-                }
-
-                // Auto-hiding Top Bar overlay
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = chromeVisible,
-                    enter = fadeIn() + slideInVertically { -it },
-                    exit = fadeOut() + slideOutVertically { -it },
-                    modifier = Modifier.align(Alignment.TopCenter)
+            // Loading / Download Overlay
+            if (state.isDownloadingEpub || (epubUrl != null && !state.isBookReady && state.errorMessage == null)) {
+                Surface(
+                    color = readerBgColor.copy(alpha = 0.94f),
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Surface(
-                        tonalElevation = 4.dp,
-                        shadowElevation = 4.dp,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        TopAppBar(
-                            modifier = Modifier.statusBarsPadding(),
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
-                            ),
-                            title = {
-                                Column {
-                                    Text(
-                                        text = state.book?.title.orEmpty(),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val sub = buildString {
-                                        if (state.currentEpubChapterLabel.isNotBlank()) {
-                                            append(state.currentEpubChapterLabel)
-                                            append(" · ")
-                                        }
-                                        append("${(state.currentEpubFraction * 100f).roundToInt()}%")
-                                    }
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            },
-                            navigationIcon = {
-                                IconButton(onClick = onNavigateBack) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                                }
-                            },
-                            actions = {
-                                if (state.book?.selectedAudioKey != null) {
-                                    Box {
-                                        IconButton(onClick = { showSyncMenu = true }) {
-                                            Icon(Icons.Rounded.Sync, contentDescription = "Chapter Sync")
-                                        }
-                                        DropdownMenu(
-                                            expanded = showSyncMenu,
-                                            onDismissRequest = { showSyncMenu = false }
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Sync Audio -> Current Text") },
-                                                leadingIcon = { Icon(Icons.Rounded.Headphones, contentDescription = null) },
-                                                onClick = {
-                                                    showSyncMenu = false
-                                                    viewModel.syncAudioToCurrentText()
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Sync Text -> Current Audio") },
-                                                leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null) },
-                                                onClick = {
-                                                    showSyncMenu = false
-                                                    viewModel.syncTextToCurrentAudio(foliateController)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                                IconButton(onClick = { showChaptersSheet = true }) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                        contentDescription = "Chapters & Pairing"
-                                    )
-                                }
-                                IconButton(onClick = { showAppearanceSheet = true }) {
-                                    Icon(Icons.Rounded.TextFormat, contentDescription = "Appearance")
-                                }
-                                if (state.hasMultipleEditions) {
-                                    IconButton(onClick = { showEditionsSheet = true }) {
-                                        Icon(Icons.Rounded.LibraryBooks, contentDescription = "Editions")
-                                    }
-                                }
-                            }
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = if (state.isDownloadingEpub) state.downloadLabel else "Opening EPUB...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = readerFgColor
                         )
+                        if (state.isDownloadingEpub && state.downloadProgress > 0f) {
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { state.downloadProgress },
+                                modifier = Modifier.fillMaxWidth(0.7f)
+                            )
+                        }
                     }
                 }
             }
 
-            // Docked Audiobook Mini-Player Bar
-            val hasAudio = state.book?.selectedAudioKey != null
-            val showAudioBar = hasAudio && (chromeVisible || state.playbackState.isPlaying)
-            AnimatedVisibility(
-                visible = showAudioBar,
-                enter = slideInVertically { it },
-                exit = slideOutVertically { it }
+            // Error overlay
+            if (!state.errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = state.errorMessage!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = viewModel::retryLoad) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
+
+            // Minimal Auto-Hiding Top Bar
+            androidx.compose.animation.AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn() + slideInVertically { -it },
+                exit = fadeOut() + slideOutVertically { -it },
+                modifier = Modifier.align(Alignment.TopCenter)
             ) {
-                DockedAudioMiniBar(
-                    state = state,
-                    onExpand = { showExpandedAudio = true },
-                    onTogglePlayPause = viewModel::togglePlayPause,
-                    onSkipBack = viewModel::skipBack,
-                    onSkipForward = viewModel::skipForward
-                )
+                Surface(
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+                ) {
+                    TopAppBar(
+                        modifier = Modifier.statusBarsPadding(),
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent
+                        ),
+                        navigationIcon = {
+                            IconButton(onClick = onNavigateBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                            }
+                        },
+                        title = {
+                            Text(
+                                text = state.book?.title.orEmpty(),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        actions = {
+                            if (hasAudio) {
+                                Box {
+                                    IconButton(onClick = { showSyncMenu = true }) {
+                                        Icon(Icons.Rounded.Sync, contentDescription = "Chapter Sync")
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSyncMenu,
+                                        onDismissRequest = { showSyncMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Audio -> Current Text") },
+                                            leadingIcon = { Icon(Icons.Rounded.Headphones, contentDescription = null) },
+                                            onClick = {
+                                                showSyncMenu = false
+                                                viewModel.syncAudioToCurrentText()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Text -> Current Audio") },
+                                            leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null) },
+                                            onClick = {
+                                                showSyncMenu = false
+                                                viewModel.syncTextToCurrentAudio(foliateController)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { showOverflowMenu = true }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Reader Menu")
+                                }
+                                DropdownMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismissRequest = { showOverflowMenu = false }
+                                ) {
+                                    val isScrolled = state.preferences.flowMode == ReaderFlowMode.SCROLLED
+                                    DropdownMenuItem(
+                                        text = { Text("Scrolled Mode") },
+                                        trailingIcon = if (isScrolled) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.updateFlowMode(
+                                                if (isScrolled) ReaderFlowMode.PAGINATED else ReaderFlowMode.SCROLLED
+                                            )
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (state.isAutoScrolling) "Stop Auto-Scroll" else "Auto-Scroll") },
+                                        trailingIcon = if (state.isAutoScrolling) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.setAutoScrollEnabled(!state.isAutoScrolling, foliateController)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Auto Day/Night") },
+                                        leadingIcon = { Icon(Icons.Rounded.DarkMode, contentDescription = null) },
+                                        trailingIcon = if (state.preferences.readerAutoDayNight) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.updateAutoDayNight(!state.preferences.readerAutoDayNight)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Keep Screen On") },
+                                        trailingIcon = if (state.preferences.keepScreenOn) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.updateKeepScreenOn(!state.preferences.keepScreenOn)
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Book Info") },
+                                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showBookInfoSheet = true
+                                        }
+                                    )
+                                    if (state.hasMultipleEditions || state.mediaFiles.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Editions & Files") },
+                                            leadingIcon = { Icon(Icons.Rounded.LibraryBooks, contentDescription = null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                showEditionsSheet = true
+                                            }
+                                        )
+                                    }
+                                    if (hasAudio && onOpenFullPlayer != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Full Audio Player") },
+                                            leadingIcon = { Icon(Icons.Rounded.OpenInFull, contentDescription = null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onOpenFullPlayer()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Bottom-First Readest Chrome Stack
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                // Auto-Scroll Control Pill
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.isAutoScrolling,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it }
+                ) {
+                    AutoScrollFloatingBar(
+                        speedPxPerSec = state.preferences.autoScrollSpeedPxPerSec,
+                        onDecreaseSpeed = {
+                            viewModel.updateAutoScrollSpeed(
+                                state.preferences.autoScrollSpeedPxPerSec - 10,
+                                foliateController
+                            )
+                        },
+                        onIncreaseSpeed = {
+                            viewModel.updateAutoScrollSpeed(
+                                state.preferences.autoScrollSpeedPxPerSec + 10,
+                                foliateController
+                            )
+                        },
+                        onStop = { viewModel.setAutoScrollEnabled(false, foliateController) },
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .then(if (!chromeVisible && !hasPillVisible) Modifier.navigationBarsPadding() else Modifier)
+                    )
+                }
+
+                // Floating Audiobook Mini-Player Pill
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = hasPillVisible,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it }
+                ) {
+                    FloatingAudioMiniPill(
+                        state = state,
+                        onExpand = { showExpandedAudio = true },
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onSkipBack = viewModel::skipBack,
+                        onSkipForward = viewModel::skipForward,
+                        onClosePill = { showAudioPill = false },
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .then(if (!chromeVisible) Modifier.navigationBarsPadding() else Modifier)
+                    )
+                }
+
+                // Inline Dock Panel above Bottom Bar (Progress / Themes / Typography)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = chromeVisible && activeBottomTab != ReaderBottomTab.NONE,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it }
+                ) {
+                    when (activeBottomTab) {
+                        ReaderBottomTab.PROGRESS -> BottomProgressDock(
+                            state = state,
+                            onPrevChapter = { viewModel.goToPreviousChapter(foliateController) },
+                            onNextChapter = { viewModel.goToNextChapter(foliateController) },
+                            onJumpFraction = { frac -> viewModel.jumpToBookFraction(frac, foliateController) },
+                            onOpenToc = { showChaptersSheet = true },
+                            onSyncAudioToText = viewModel::syncAudioToCurrentText,
+                            onSyncTextToAudio = { viewModel.syncTextToCurrentAudio(foliateController) }
+                        )
+                        ReaderBottomTab.BRIGHTNESS_THEMES -> BottomThemesDock(
+                            preferences = state.preferences,
+                            effectiveTheme = effectiveTheme,
+                            onBrightnessChange = viewModel::updateBrightness,
+                            onToggleAutoDayNight = { viewModel.updateAutoDayNight(!state.preferences.readerAutoDayNight) },
+                            onSelectTheme = { theme ->
+                                viewModel.updateTheme(theme)
+                                if (state.preferences.readerAutoDayNight) {
+                                    viewModel.updateAutoDayNight(false)
+                                }
+                            }
+                        )
+                        ReaderBottomTab.TYPOGRAPHY -> BottomTypographyDock(
+                            preferences = state.preferences,
+                            onChangeFontSize = viewModel::updateFontSize,
+                            onChangeMargin = viewModel::updateMarginPx,
+                            onChangeLineHeight = viewModel::updateLineHeight,
+                            onSelectFontFamily = viewModel::updateFontFamily,
+                            onOpenMoreSettings = { showMoreTypographySheet = true }
+                        )
+                        ReaderBottomTab.NONE -> Unit
+                    }
+                }
+
+                // 5-Icon Bottom Action Bar
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it }
+                ) {
+                    ReaderBottomActionBar(
+                        activeTab = activeBottomTab,
+                        hasAudio = hasAudio,
+                        isAudioPillShown = showAudioPill,
+                        onOpenChapters = { showChaptersSheet = true },
+                        onToggleTab = { target ->
+                            activeBottomTab = if (activeBottomTab == target) ReaderBottomTab.NONE else target
+                        },
+                        onToggleAudioPill = {
+                            if (hasAudio) {
+                                showAudioPill = !showAudioPill
+                            } else {
+                                showEditionsSheet = true
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -346,19 +669,33 @@ fun ReaderScreen(
             onJumpEpubOnly = { item -> foliateController.goTo(item.href) },
             onJumpAudioOnly = { ch -> viewModel.seekToChapter(ch) },
             onJumpBothToLink = { link -> viewModel.jumpBothToLink(link, foliateController) },
-            onRelinkChapter = viewModel::relinkChapter
+            onRelinkChapter = viewModel::relinkChapter,
+            onOpenBookInfo = {
+                showChaptersSheet = false
+                showBookInfoSheet = true
+            }
         )
     }
 
-    if (showAppearanceSheet) {
-        AppearanceSheet(
+    if (showMoreTypographySheet) {
+        MoreTypographySheet(
             preferences = state.preferences,
-            onDismiss = { showAppearanceSheet = false },
-            onSelectTheme = viewModel::updateTheme,
-            onChangeFontSize = viewModel::updateFontSize,
-            onChangeLineHeight = viewModel::updateLineHeight,
-            onSelectFontFamily = viewModel::updateFontFamily,
-            onSelectFlowMode = viewModel::updateFlowMode
+            onDismiss = { showMoreTypographySheet = false },
+            onChangeParagraphSpacing = viewModel::updateParagraphSpacing,
+            onSelectTextAlign = viewModel::updateTextAlign,
+            onToggleHyphenation = viewModel::updateHyphenation,
+            onSelectFlowMode = viewModel::updateFlowMode,
+            onToggleKeepScreenOn = viewModel::updateKeepScreenOn,
+            onToggleAutoDayNight = viewModel::updateAutoDayNight,
+            onSelectDayTheme = viewModel::updateDayTheme,
+            onSelectNightTheme = viewModel::updateNightTheme
+        )
+    }
+
+    if (showBookInfoSheet) {
+        BookInfoSheet(
+            state = state,
+            onDismiss = { showBookInfoSheet = false }
         )
     }
 
@@ -376,46 +713,514 @@ fun ReaderScreen(
 }
 
 @Composable
-private fun DockedAudioMiniBar(
+private fun ReaderBottomActionBar(
+    activeTab: ReaderBottomTab,
+    hasAudio: Boolean,
+    isAudioPillShown: Boolean,
+    onOpenChapters: () -> Unit,
+    onToggleTab: (ReaderBottomTab) -> Unit,
+    onToggleAudioPill: () -> Unit
+) {
+    Surface(
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.98f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onOpenChapters, modifier = Modifier.weight(1f).height(48.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        contentDescription = "Chapters & Table of Contents",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = { onToggleTab(ReaderBottomTab.BRIGHTNESS_THEMES) },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    val active = activeTab == ReaderBottomTab.BRIGHTNESS_THEMES
+                    Icon(
+                        imageVector = Icons.Rounded.LightMode,
+                        contentDescription = "Brightness & Color Themes",
+                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = { onToggleTab(ReaderBottomTab.PROGRESS) },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    val active = activeTab == ReaderBottomTab.PROGRESS
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Chapters & Progress",
+                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = { onToggleTab(ReaderBottomTab.TYPOGRAPHY) },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    val active = activeTab == ReaderBottomTab.TYPOGRAPHY
+                    Icon(
+                        imageVector = Icons.Rounded.TextFormat,
+                        contentDescription = "Typography & Layout",
+                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onToggleAudioPill,
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    val active = hasAudio && isAudioPillShown
+                    Icon(
+                        imageVector = Icons.Rounded.Headphones,
+                        contentDescription = if (hasAudio) "Toggle Audio Player" else "Select Audio Edition",
+                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomProgressDock(
+    state: ReaderUiState,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
+    onJumpFraction: (Float) -> Unit,
+    onOpenToc: () -> Unit,
+    onSyncAudioToText: () -> Unit,
+    onSyncTextToAudio: () -> Unit
+) {
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(state.currentEpubFraction.coerceIn(0f, 1f)) }
+    val displayFraction = if (isScrubbing) scrubFraction else state.currentEpubFraction.coerceIn(0f, 1f)
+    val displayPercent = (displayFraction * 100f).roundToInt().coerceIn(0, 100)
+
+    Surface(
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Bottom-reachable Chapter Previous / Title / Next row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalIconButton(
+                    onClick = onPrevChapter,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous Chapter")
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenToc)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = state.currentEpubChapterLabel.ifBlank { state.book?.title ?: "Reading Position" },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val metaText = if (state.currentPageTotal > 0) {
+                        val estPage = if (isScrubbing) {
+                            ((displayFraction * state.currentPageTotal).roundToInt() + 1).coerceIn(1, state.currentPageTotal)
+                        } else {
+                            state.currentPageCurrent
+                        }
+                        "Page $estPage / ${state.currentPageTotal} · $displayPercent%"
+                    } else {
+                        "$displayPercent% read"
+                    }
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = onNextChapter,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Chapter")
+                }
+            }
+
+            // Book Progress Scrubber Slider
+            Slider(
+                value = displayFraction,
+                onValueChange = { raw ->
+                    isScrubbing = true
+                    scrubFraction = raw.coerceIn(0f, 1f)
+                },
+                onValueChangeFinished = {
+                    isScrubbing = false
+                    onJumpFraction(scrubFraction)
+                },
+                valueRange = 0f..1f
+            )
+
+            // Bottom Sync Pills if Audiobook paired
+            if (state.book?.selectedAudioKey != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onSyncTextToAudio,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Text -> Audio", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onSyncAudioToText,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Headphones, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Audio -> Text", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomThemesDock(
+    preferences: UserPreferences,
+    effectiveTheme: ReaderTheme,
+    onBrightnessChange: (Float) -> Unit,
+    onToggleAutoDayNight: () -> Unit,
+    onSelectTheme: (ReaderTheme) -> Unit
+) {
+    val isSystemBrightness = preferences.readerBrightness < 0f
+    val sliderBrightness = if (isSystemBrightness) 0.55f else preferences.readerBrightness.coerceIn(0.05f, 1.0f)
+
+    Surface(
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // In-Reader Window Brightness Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.BrightnessLow,
+                    contentDescription = "Low brightness",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Slider(
+                    value = sliderBrightness,
+                    onValueChange = { onBrightnessChange(it.coerceIn(0.05f, 1.0f)) },
+                    valueRange = 0.05f..1.0f,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    Icons.Rounded.BrightnessHigh,
+                    contentDescription = "High brightness",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                FilterChip(
+                    selected = isSystemBrightness,
+                    onClick = { onBrightnessChange(if (isSystemBrightness) 0.6f else -1f) },
+                    label = { Text("Sys", style = MaterialTheme.typography.labelMedium) }
+                )
+            }
+
+            // Color Header + Auto Day/Night Quick Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Color Themes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                FilterChip(
+                    selected = preferences.readerAutoDayNight,
+                    onClick = onToggleAutoDayNight,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.DarkMode,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Auto Day/Night") }
+                )
+            }
+
+            // 12 Curated Themes Strip
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(ReaderTheme.entries, key = { it.id }) { theme ->
+                    val selected = effectiveTheme == theme
+                    val bg = remember(theme.backgroundHex) { Color(android.graphics.Color.parseColor(theme.backgroundHex)) }
+                    val fg = remember(theme.foregroundHex) { Color(android.graphics.Color.parseColor(theme.foregroundHex)) }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = bg,
+                        border = BorderStroke(
+                            width = if (selected) 2.5.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clickable { onSelectTheme(theme) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Aa",
+                                fontWeight = FontWeight.Bold,
+                                color = fg,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = theme.label,
+                                color = fg,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BottomTypographyDock(
+    preferences: UserPreferences,
+    onChangeFontSize: (Int) -> Unit,
+    onChangeMargin: (Int) -> Unit,
+    onChangeLineHeight: (Float) -> Unit,
+    onSelectFontFamily: (ReaderFontFamily) -> Unit,
+    onOpenMoreSettings: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Font Size Slider Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = { onChangeFontSize(preferences.fontSizeSp - 1) },
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(Icons.Rounded.Remove, contentDescription = "Smaller text")
+                }
+                Slider(
+                    value = preferences.fontSizeSp.toFloat().coerceIn(12f, 32f),
+                    onValueChange = { onChangeFontSize(it.roundToInt().coerceIn(12, 32)) },
+                    valueRange = 12f..32f,
+                    steps = 19,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${preferences.fontSizeSp}px",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                IconButton(
+                    onClick = { onChangeFontSize(preferences.fontSizeSp + 1) },
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Larger text")
+                }
+            }
+
+            // Dual Sliders: Margins & Line Height
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Margins", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${preferences.marginPx}px", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                    Slider(
+                        value = preferences.marginPx.toFloat().coerceIn(8f, 64f),
+                        onValueChange = { onChangeMargin(it.roundToInt().coerceIn(8, 64)) },
+                        valueRange = 8f..64f
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Line Height", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(String.format(Locale.US, "%.2f", preferences.lineHeight), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                    Slider(
+                        value = preferences.lineHeight.coerceIn(1.1f, 2.4f),
+                        onValueChange = { onChangeLineHeight(((it * 20f).roundToInt() / 20f).coerceIn(1.1f, 2.4f)) },
+                        valueRange = 1.1f..2.2f
+                    )
+                }
+            }
+
+            // Font Family + More Settings Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    ReaderFontFamily.entries.forEach { family ->
+                        FilterChip(
+                            selected = preferences.fontFamily == family,
+                            onClick = { onSelectFontFamily(family) },
+                            label = { Text(family.label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+                TextButton(onClick = onOpenMoreSettings) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("More")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingAudioMiniPill(
     state: ReaderUiState,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipBack: () -> Unit,
-    onSkipForward: () -> Unit
+    onSkipForward: () -> Unit,
+    onClosePill: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val playback = state.playbackState
     val dur = playback.durationMs.coerceAtLeast(1L)
     val progress = (playback.currentPositionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
 
     Surface(
-        tonalElevation = 6.dp,
+        shape = RoundedCornerShape(18.dp),
+        tonalElevation = 8.dp,
         shadowElevation = 8.dp,
-        modifier = Modifier
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onExpand)
     ) {
-        Column(modifier = Modifier.navigationBarsPadding()) {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(2.dp)
-            )
+        Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "Expand player",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(6.dp))
+                if (!state.book?.coverThumbnailLink.isNullOrBlank()) {
+                    AsyncImage(
+                        model = state.book?.coverThumbnailLink,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(10.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = playback.currentChapter?.title ?: state.book?.title ?: "Audiobook",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -436,12 +1241,13 @@ private fun DockedAudioMiniBar(
                     )
                 }
 
-                IconButton(onClick = onSkipBack) {
-                    Icon(Icons.Rounded.Replay10, contentDescription = "Back 15s")
+                IconButton(onClick = onSkipBack, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Replay10, contentDescription = "Skip back")
                 }
+
                 FilledIconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(42.dp)
                 ) {
                     if (playback.isBuffering) {
                         CircularProgressIndicator(
@@ -456,8 +1262,69 @@ private fun DockedAudioMiniBar(
                         )
                     }
                 }
-                IconButton(onClick = onSkipForward) {
-                    Icon(Icons.Rounded.Forward30, contentDescription = "Forward 30s")
+
+                IconButton(onClick = onSkipForward, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Forward30, contentDescription = "Skip forward")
+                }
+
+                IconButton(onClick = onClosePill, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Hide player pill",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AutoScrollFloatingBar(
+    speedPxPerSec: Int,
+    onDecreaseSpeed: () -> Unit,
+    onIncreaseSpeed: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        tonalElevation = 8.dp,
+        shadowElevation = 6.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Auto-Scroll · $speedPxPerSec px/s",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDecreaseSpeed, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Rounded.Remove, contentDescription = "Slower auto-scroll")
+                }
+                IconButton(onClick = onIncreaseSpeed, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Faster auto-scroll")
+                }
+                FilledIconButton(onClick = onStop, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Rounded.Stop, contentDescription = "Stop auto-scroll", modifier = Modifier.size(18.dp))
                 }
             }
         }

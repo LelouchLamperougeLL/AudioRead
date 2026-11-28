@@ -11,9 +11,11 @@ import com.audioread.app.data.db.ChapterLinkEntity
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFlowMode
 import com.audioread.app.data.prefs.ReaderFontFamily
+import com.audioread.app.data.prefs.ReaderTextAlign
 import com.audioread.app.data.prefs.ReaderTheme
 import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.playback.PlaybackUiState
+import com.audioread.app.reader.EpubBookMetadata
 import com.audioread.app.reader.FoliateController
 import com.audioread.app.reader.RelocatePayload
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,6 +50,8 @@ data class ReaderUiState(
     val currentEpubFraction: Float = 0f,
     val currentPageCurrent: Int = 0,
     val currentPageTotal: Int = 0,
+    val bookMetadata: EpubBookMetadata? = null,
+    val isAutoScrolling: Boolean = false,
     val playbackState: PlaybackUiState = PlaybackUiState(),
     val preferences: UserPreferences = UserPreferences(),
     val errorMessage: String? = null
@@ -70,6 +74,8 @@ class ReaderViewModel(
     private val _isBookReady = MutableStateFlow(false)
     private val _epubToc = MutableStateFlow<List<EpubTocItem>>(emptyList())
     private val _currentLocation = MutableStateFlow(RelocatePayload())
+    private val _bookMetadata = MutableStateFlow<EpubBookMetadata?>(null)
+    private val _isAutoScrolling = MutableStateFlow(false)
     private val _errorMessage = MutableStateFlow<String?>(null)
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -111,7 +117,9 @@ class ReaderViewModel(
         _currentLocation,
         container.playbackController.uiState,
         container.preferencesRepository.preferences,
-        _errorMessage
+        _errorMessage,
+        _bookMetadata,
+        _isAutoScrolling
     ) { values ->
         val book = values[0] as BookEntity?
         @Suppress("UNCHECKED_CAST")
@@ -132,6 +140,8 @@ class ReaderViewModel(
         val playback = values[12] as PlaybackUiState
         val prefs = values[13] as UserPreferences
         val err = values[14] as String?
+        val meta = values[15] as EpubBookMetadata?
+        val autoScrolling = values[16] as Boolean
 
         ReaderUiState(
             book = book,
@@ -150,6 +160,8 @@ class ReaderViewModel(
             currentEpubFraction = if (loc.cfi.isNotBlank()) loc.fraction else (book?.lastEpubFraction ?: 0f),
             currentPageCurrent = loc.pageCurrent,
             currentPageTotal = loc.pageTotal,
+            bookMetadata = meta,
+            isAutoScrolling = autoScrolling,
             playbackState = playback,
             preferences = prefs,
             errorMessage = err
@@ -269,7 +281,16 @@ class ReaderViewModel(
     }
 
     fun onWebViewError(message: String) {
+        if (isBenignWebViewError(message)) return
         _errorMessage.value = message
+    }
+
+    fun onBookMetadata(metadata: EpubBookMetadata) {
+        _bookMetadata.value = metadata
+    }
+
+    fun onAutoScrollStopped() {
+        _isAutoScrolling.value = false
     }
 
     fun syncAudioToCurrentText() {
@@ -366,6 +387,22 @@ class ReaderViewModel(
         viewModelScope.launch { container.preferencesRepository.updateReaderTheme(theme) }
     }
 
+    fun updateAutoDayNight(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderAutoDayNight(enabled) }
+    }
+
+    fun updateDayTheme(theme: ReaderTheme) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderDayTheme(theme) }
+    }
+
+    fun updateNightTheme(theme: ReaderTheme) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderNightTheme(theme) }
+    }
+
+    fun updateBrightness(brightness: Float) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderBrightness(brightness) }
+    }
+
     fun updateFontSize(sizeSp: Int) {
         viewModelScope.launch { container.preferencesRepository.updateFontSize(sizeSp) }
     }
@@ -374,12 +411,100 @@ class ReaderViewModel(
         viewModelScope.launch { container.preferencesRepository.updateLineHeight(lineHeight) }
     }
 
+    fun updateParagraphSpacing(spacingEm: Float) {
+        viewModelScope.launch { container.preferencesRepository.updateParagraphSpacing(spacingEm) }
+    }
+
+    fun updateMarginPx(marginPx: Int) {
+        viewModelScope.launch { container.preferencesRepository.updateMarginPx(marginPx) }
+    }
+
     fun updateFontFamily(family: ReaderFontFamily) {
         viewModelScope.launch { container.preferencesRepository.updateFontFamily(family) }
     }
 
+    fun updateTextAlign(align: ReaderTextAlign) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderTextAlign(align) }
+    }
+
+    fun updateHyphenation(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderHyphenation(enabled) }
+    }
+
+    fun updateKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateKeepScreenOn(enabled) }
+    }
+
     fun updateFlowMode(flow: ReaderFlowMode) {
+        if (flow != ReaderFlowMode.SCROLLED) {
+            _isAutoScrolling.value = false
+        }
         viewModelScope.launch { container.preferencesRepository.updateFlowMode(flow) }
+    }
+
+    fun setAutoScrollEnabled(enabled: Boolean, foliateController: FoliateController) {
+        if (enabled) {
+            viewModelScope.launch {
+                val needSwitch = uiState.value.preferences.flowMode != ReaderFlowMode.SCROLLED
+                if (needSwitch) {
+                    container.preferencesRepository.updateFlowMode(ReaderFlowMode.SCROLLED)
+                    delay(140L)
+                }
+                _isAutoScrolling.value = true
+                foliateController.startAutoScroll(uiState.value.preferences.autoScrollSpeedPxPerSec)
+            }
+        } else {
+            _isAutoScrolling.value = false
+            foliateController.stopAutoScroll()
+        }
+    }
+
+    fun updateAutoScrollSpeed(pxPerSec: Int, foliateController: FoliateController) {
+        val clamped = pxPerSec.coerceIn(15, 160)
+        viewModelScope.launch { container.preferencesRepository.updateAutoScrollSpeed(clamped) }
+        if (_isAutoScrolling.value) {
+            foliateController.startAutoScroll(clamped)
+        }
+    }
+
+    fun jumpToBookFraction(fraction: Float, foliateController: FoliateController) {
+        foliateController.goToFraction(fraction)
+    }
+
+    fun goToPreviousChapter(foliateController: FoliateController) {
+        val toc = uiState.value.epubToc
+        if (toc.isNotEmpty()) {
+            val activeIdx = findActiveTocIndex(
+                toc = toc,
+                currentHref = uiState.value.currentEpubHref,
+                currentFraction = uiState.value.currentEpubFraction
+            )
+            if (activeIdx > 0) {
+                foliateController.goTo(toc[activeIdx - 1].href)
+                return
+            }
+        }
+        foliateController.prevSection()
+    }
+
+    fun goToNextChapter(foliateController: FoliateController) {
+        val toc = uiState.value.epubToc
+        if (toc.isNotEmpty()) {
+            val activeIdx = findActiveTocIndex(
+                toc = toc,
+                currentHref = uiState.value.currentEpubHref,
+                currentFraction = uiState.value.currentEpubFraction
+            )
+            if (activeIdx < 0) {
+                foliateController.goTo(toc.first().href)
+                return
+            }
+            if (activeIdx < toc.lastIndex) {
+                foliateController.goTo(toc[activeIdx + 1].href)
+                return
+            }
+        }
+        foliateController.nextSection()
     }
 
     fun togglePlayPause() = container.playbackController.togglePlayPause()

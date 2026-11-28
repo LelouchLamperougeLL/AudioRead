@@ -32,6 +32,7 @@ data class LibraryUiState(
     val sections: List<LibrarySection> = emptyList(),
     val searchQuery: String = "",
     val isSyncing: Boolean = false,
+    val isBackgroundSyncing: Boolean = false,
     val scanProgress: ScanProgress? = null,
     val syncError: String? = null,
     val authRequired: Boolean = false,
@@ -45,6 +46,7 @@ class LibraryViewModel(
 
     private val _searchQuery = MutableStateFlow("")
     private val _isSyncing = MutableStateFlow(false)
+    private val _isBackgroundSyncing = MutableStateFlow(false)
     private val _scanProgress = MutableStateFlow<ScanProgress?>(null)
     private val _syncError = MutableStateFlow<String?>(null)
     private val _selectedDetailBookId = MutableStateFlow<String?>(null)
@@ -57,6 +59,7 @@ class LibraryViewModel(
         container.playbackController.uiState,
         _searchQuery,
         _isSyncing,
+        _isBackgroundSyncing,
         _scanProgress,
         _syncError,
         container.authManager.authRequiredEvent
@@ -67,9 +70,10 @@ class LibraryViewModel(
         val playback = values[2] as PlaybackUiState
         val query = values[3] as String
         val syncing = values[4] as Boolean
-        val progress = values[5] as ScanProgress?
-        val error = values[6] as String?
-        val authReq = values[7] as Boolean
+        val backgroundSyncing = values[5] as Boolean
+        val progress = values[6] as ScanProgress?
+        val error = values[7] as String?
+        val authReq = values[8] as Boolean
 
         val trimmedQuery = query.trim().lowercase()
         val queried = if (trimmedQuery.isEmpty()) {
@@ -111,6 +115,7 @@ class LibraryViewModel(
             sections = sections,
             searchQuery = query,
             isSyncing = syncing,
+            isBackgroundSyncing = backgroundSyncing,
             scanProgress = progress,
             syncError = error,
             authRequired = authReq,
@@ -137,27 +142,42 @@ class LibraryViewModel(
         if (hasAutoSynced || rootFolderId.isNullOrBlank()) return
         hasAutoSynced = true
         viewModelScope.launch {
-            if (uiState.value.books.isEmpty()) {
-                syncLibrary(rootFolderId)
+            val cachedCount = container.libraryRepository.getCachedBookCount()
+            if (cachedCount == 0) {
+                syncLibrary(rootFolderId, silent = false)
+            } else {
+                syncLibrary(rootFolderId, silent = true)
             }
         }
     }
 
-    fun syncLibrary(rootFolderId: String) {
-        if (_isSyncing.value) return
+    fun syncLibrary(rootFolderId: String, silent: Boolean = false) {
+        if (_isSyncing.value || _isBackgroundSyncing.value) return
         viewModelScope.launch {
-            _isSyncing.value = true
-            _syncError.value = null
-            _scanProgress.value = ScanProgress(0, 0, "Connecting to Google Drive...")
+            if (silent) {
+                _isBackgroundSyncing.value = true
+            } else {
+                _isSyncing.value = true
+                _syncError.value = null
+                _scanProgress.value = ScanProgress(0, 0, "Connecting to Google Drive...")
+            }
             try {
                 container.libraryRepository.syncLibrary(rootFolderId) { progress ->
-                    _scanProgress.value = progress
+                    if (!silent) {
+                        _scanProgress.value = progress
+                    }
                 }
             } catch (e: Exception) {
-                _syncError.value = e.localizedMessage ?: "Failed to sync Google Drive library."
+                if (!silent) {
+                    _syncError.value = e.localizedMessage ?: "Failed to sync Google Drive library."
+                }
             } finally {
-                _isSyncing.value = false
-                _scanProgress.value = null
+                if (silent) {
+                    _isBackgroundSyncing.value = false
+                } else {
+                    _isSyncing.value = false
+                    _scanProgress.value = null
+                }
             }
         }
     }

@@ -11,7 +11,8 @@ data class EpubTocItem(
     val label: String,
     val href: String,
     val depth: Int = 0,
-    val parentContext: String = ""
+    val parentContext: String = "",
+    val sectionFraction: Float = -1f
 )
 
 object ChapterMatcher {

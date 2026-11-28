@@ -25,6 +25,9 @@ interface BookDao {
     @Query("SELECT * FROM books")
     suspend fun getAllBooksOnce(): List<BookEntity>
 
+    @Query("SELECT COUNT(*) FROM books")
+    suspend fun getBookCount(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBook(book: BookEntity)
 

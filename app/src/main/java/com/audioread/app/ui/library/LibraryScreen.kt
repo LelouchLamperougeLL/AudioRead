@@ -165,9 +165,10 @@ fun LibraryScreen(
                 folderName = state.rootFolderName,
                 searchQuery = state.searchQuery,
                 isSyncing = state.isSyncing,
+                isBackgroundSyncing = state.isBackgroundSyncing,
                 onSearchChange = viewModel::setSearchQuery,
                 onOpenOrganize = { showOrganizeSheet = true },
-                onSync = { viewModel.syncLibrary(rootFolderId) },
+                onSync = { viewModel.syncLibrary(rootFolderId, silent = false) },
                 onOpenSettings = onOpenSettings
             )
         }
@@ -204,6 +205,16 @@ fun LibraryScreen(
                             }
                         }
                     }
+                }
+
+                AnimatedVisibility(visible = state.isBackgroundSyncing && !state.isSyncing) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.5.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                        trackColor = Color.Transparent
+                    )
                 }
 
                 AnimatedVisibility(visible = state.isSyncing) {
@@ -423,6 +434,7 @@ private fun LibrarySearchTopBar(
     folderName: String?,
     searchQuery: String,
     isSyncing: Boolean,
+    isBackgroundSyncing: Boolean,
     onSearchChange: (String) -> Unit,
     onOpenOrganize: () -> Unit,
     onSync: () -> Unit,
@@ -516,13 +528,17 @@ private fun LibrarySearchTopBar(
                 )
             }
 
+            val syncActive = isSyncing || isBackgroundSyncing
             IconButton(
                 onClick = onSync,
-                enabled = !isSyncing,
+                enabled = !syncActive,
                 modifier = Modifier.size(48.dp)
             ) {
-                if (isSyncing) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (syncActive) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
