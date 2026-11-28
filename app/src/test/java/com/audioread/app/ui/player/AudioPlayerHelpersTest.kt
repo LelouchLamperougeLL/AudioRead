@@ -49,4 +49,17 @@ class AudioPlayerHelpersTest {
         assertEquals(0.20f, dots[0], 0.0001f)
         assertEquals(0.50f, dots[1], 0.0001f)
     }
+
+    @Test
+    fun `computeSkipIconGeometry defines unambiguous opposing open sectors and arrowheads`() {
+        val rewind = computeSkipIconGeometry(isForward = false)
+        assertEquals(-90f, rewind.startAngleDeg, 0.001f)
+        assertEquals(275f, rewind.sweepAngleDeg, 0.001f)
+        assertEquals(-1, rewind.arrowPointDirection)
+
+        val forward = computeSkipIconGeometry(isForward = true)
+        assertEquals(-90f, forward.startAngleDeg, 0.001f)
+        assertEquals(-275f, forward.sweepAngleDeg, 0.001f)
+        assertEquals(+1, forward.arrowPointDirection)
+    }
 }

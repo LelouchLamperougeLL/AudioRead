@@ -113,7 +113,6 @@ import com.audioread.app.data.prefs.ReaderTheme
 import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.data.prefs.RewindButtonStyle
 import com.audioread.app.data.prefs.UserPreferences
-import com.audioread.app.playback.AudioWaveformBus
 import com.audioread.app.reader.FoliateController
 import com.audioread.app.reader.FoliateWebView
 import com.audioread.app.reader.FootnotePayload
@@ -123,6 +122,8 @@ import com.audioread.app.ui.library.BookDetailSheet
 import com.audioread.app.ui.player.ClearSkipButton
 import com.audioread.app.ui.player.PlayPauseMorphButton
 import com.audioread.app.ui.player.ReadingModeSwitcherPill
+import com.audioread.app.ui.theme.GlassPanel
+import com.audioread.app.ui.theme.GlassTokens
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -148,7 +149,6 @@ fun ReaderScreen(
     onOpenFullPlayer: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val waveformLevels by AudioWaveformBus.levels.collectAsStateWithLifecycle()
     val foliateController = remember { FoliateController() }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -407,7 +407,7 @@ fun ReaderScreen(
                 }
             }
 
-            // Minimal Auto-Hiding Top Bar
+            // Minimal Auto-Hiding Top Glass Bar
             androidx.compose.animation.AnimatedVisibility(
                 visible = chromeVisible,
                 enter = fadeIn() + slideInVertically { -it },
@@ -415,9 +415,9 @@ fun ReaderScreen(
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
                 Surface(
-                    tonalElevation = 4.dp,
-                    shadowElevation = 4.dp,
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+                    tonalElevation = 0.dp,
+                    shadowElevation = 8.dp,
+                    color = GlassTokens.sheetFill()
                 ) {
                     TopAppBar(
                         modifier = Modifier.statusBarsPadding(),
@@ -693,7 +693,6 @@ fun ReaderScreen(
     if (showExpandedAudio) {
         ExpandedAudioPlayerSheet(
             state = state,
-            waveformLevels = waveformLevels,
             onDismiss = { showExpandedAudio = false },
             onTogglePlayPause = viewModel::togglePlayPause,
             onSkipBack = viewModel::skipBack,
@@ -807,19 +806,18 @@ private fun FootnotePopoverCard(
     onDismiss: () -> Unit,
     onJumpToNote: () -> Unit
 ) {
-    val cardBg = if (isDarkTheme) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+    val fillOverride = if (isDarkTheme) {
+        GlassTokens.sheetFill(isDark = true)
     } else {
-        readerBg
+        readerBg.copy(alpha = 0.94f)
     }
     val textColor = if (isDarkTheme) MaterialTheme.colorScheme.onSurface else readerFg
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = cardBg,
-        tonalElevation = 8.dp,
-        shadowElevation = 12.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+    GlassPanel(
+        shape = RoundedCornerShape(22.dp),
+        accentTint = MaterialTheme.colorScheme.primary,
+        fillOverride = fillOverride,
+        shadowElevation = 16.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -839,7 +837,7 @@ private fun FootnotePopoverCard(
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = "Close footnote",
@@ -887,10 +885,10 @@ private fun ReaderBottomActionBar(
     onToggleTab: (ReaderBottomTab) -> Unit,
     onToggleAudioPill: () -> Unit
 ) {
-    Surface(
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.98f),
+    GlassPanel(
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        fillOverride = GlassTokens.sheetFill(),
+        shadowElevation = 12.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
@@ -976,11 +974,10 @@ private fun BottomProgressDock(
     val displayPercent = (displayFraction * 100f).roundToInt().coerceIn(0, 100)
     val hasAudio = state.book?.selectedAudioKey != null
 
-    Surface(
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+    GlassPanel(
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        fillOverride = GlassTokens.sheetFill(),
+        shadowElevation = 14.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1111,11 +1108,10 @@ private fun BottomThemesDock(
     val isSystemBrightness = preferences.readerBrightness < 0f
     val sliderBrightness = if (isSystemBrightness) 0.55f else preferences.readerBrightness.coerceIn(0.05f, 1.0f)
 
-    Surface(
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+    GlassPanel(
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        fillOverride = GlassTokens.sheetFill(),
+        shadowElevation = 14.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1228,11 +1224,10 @@ private fun BottomTypographyDock(
     onSelectFontFamily: (ReaderFontFamily) -> Unit,
     onOpenMoreSettings: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+    GlassPanel(
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        fillOverride = GlassTokens.sheetFill(),
+        shadowElevation = 14.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1360,14 +1355,13 @@ private fun FloatingAudioMiniPill(
             ?: CoverArtUtils.upgradeDriveThumbnailUrl(state.book?.coverThumbnailLink, 400)
     }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        tonalElevation = 8.dp,
-        shadowElevation = 8.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    GlassPanel(
+        shape = RoundedCornerShape(20.dp),
+        fillOverride = GlassTokens.sheetFill(),
+        shadowElevation = 12.dp,
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onExpand)
     ) {
         Column {
@@ -1425,7 +1419,7 @@ private fun FloatingAudioMiniPill(
                     }
                     Text(
                         text = timeText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
@@ -1494,12 +1488,10 @@ private fun AutoScrollFloatingBar(
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    GlassPanel(
         shape = CircleShape,
-        tonalElevation = 8.dp,
-        shadowElevation = 6.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        fillOverride = GlassTokens.sheetFill(),
+        shadowElevation = 10.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

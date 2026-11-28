@@ -1,3 +1,5 @@
+import '../foliate/view.js'
+
 // AudioRead Foliate-js WebView Bridge
 
 function isBenignReaderError(msg) {
@@ -385,6 +387,9 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
             activeView = null
         }
 
+        if (!customElements.get('foliate-view')) {
+            await customElements.whenDefined('foliate-view')
+        }
         const view = document.createElement('foliate-view')
         activeView = view
         document.body.append(view)

@@ -3,6 +3,7 @@ package com.audioread.app.ui.player
 import android.content.Context
 import android.util.LruCache
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
 import coil.imageLoader
@@ -13,7 +14,8 @@ import kotlinx.coroutines.withContext
 
 data class CoverPaletteColors(
     val glowPrimary: Color,
-    val glowSecondary: Color
+    val glowSecondary: Color,
+    val waveAccent: Color
 )
 
 object CoverPaletteExtractor {
@@ -47,9 +49,26 @@ object CoverPaletteExtractor {
             val secondaryInt = palette.darkMutedSwatch?.rgb
                 ?: palette.vibrantSwatch?.rgb
                 ?: primaryInt
+            val rawAccentInt = palette.vibrantSwatch?.rgb
+                ?: palette.lightVibrantSwatch?.rgb
+                ?: palette.darkVibrantSwatch?.rgb
+                ?: palette.mutedSwatch?.rgb
+                ?: primaryInt
+            val hsl = FloatArray(3)
+            ColorUtils.colorToHSL(rawAccentInt, hsl)
+            val luminousAccentInt = if (hsl[1] >= 0.14f) {
+                hsl[1] = hsl[1].coerceIn(0.48f, 0.88f)
+                hsl[2] = hsl[2].coerceIn(0.58f, 0.76f)
+                ColorUtils.HSLToColor(hsl)
+            } else {
+                hsl[1] = 0.08f
+                hsl[2] = 0.84f
+                ColorUtils.HSLToColor(hsl)
+            }
             CoverPaletteColors(
                 glowPrimary = Color(primaryInt),
-                glowSecondary = Color(secondaryInt)
+                glowSecondary = Color(secondaryInt),
+                waveAccent = Color(luminousAccentInt)
             )
         }
         cache.put(coverUrl, colors)

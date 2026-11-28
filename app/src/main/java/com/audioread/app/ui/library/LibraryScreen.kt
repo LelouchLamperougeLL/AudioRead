@@ -67,7 +67,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -109,6 +108,11 @@ import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.ui.common.formatDurationMs
 import com.audioread.app.ui.common.formatRemainingCompact
+import com.audioread.app.ui.theme.GlassBottomSheet
+import com.audioread.app.ui.theme.GlassIconButton
+import com.audioread.app.ui.theme.GlassPanel
+import com.audioread.app.ui.theme.GlassPill
+import com.audioread.app.ui.theme.GlassTokens
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -526,10 +530,8 @@ private fun LibrarySearchTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
+            GlassPill(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -586,26 +588,23 @@ private fun LibrarySearchTopBar(
                 }
             }
 
-            IconButton(
+            GlassIconButton(
                 onClick = onOpenOrganize,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                size = 46.dp
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Tune,
                     contentDescription = "View & Sort",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
             val syncActive = isSyncing || isBackgroundSyncing
-            IconButton(
+            GlassIconButton(
                 onClick = onSync,
                 enabled = !syncActive,
-                modifier = Modifier.size(48.dp)
+                size = 46.dp
             ) {
                 if (syncActive) {
                     CircularProgressIndicator(
@@ -615,20 +614,22 @@ private fun LibrarySearchTopBar(
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Sync Drive",
-                        tint = MaterialTheme.colorScheme.onSurface
+                        contentDescription = "Sync Library",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            IconButton(
+            GlassIconButton(
                 onClick = onOpenSettings,
-                modifier = Modifier.size(48.dp)
+                size = 46.dp
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Settings,
                     contentDescription = "Settings",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -728,9 +729,9 @@ private fun BookGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                .border(1.dp, GlassTokens.specularBorderBrush(), RoundedCornerShape(16.dp))
         ) {
             if (coverModel != null) {
                 AsyncImage(
@@ -911,13 +912,13 @@ private fun BookListRow(
         resolveLibraryCoverModel(mediaCoverPath = null, coverUrl = book.coverThumbnailLink, sizePx = 300)
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    GlassPanel(
+        shape = RoundedCornerShape(16.dp),
+        fillOverride = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+        shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
@@ -1077,13 +1078,11 @@ private fun LibraryMiniPlayer(
         modifier.fillMaxWidth()
     }
 
-    val containerShape = if (floating) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    val containerShape = if (floating) RoundedCornerShape(18.dp) else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
-    Surface(
+    GlassPanel(
         shape = containerShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = if (floating) 10.dp else 8.dp,
+        shadowElevation = if (floating) 14.dp else 10.dp,
         modifier = outerModifier
             .clip(containerShape)
             .clickable(onClick = onOpenPlayer)
@@ -1158,7 +1157,7 @@ private fun LibraryMiniPlayer(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryOrganizeSheet(
     preferences: UserPreferences,
@@ -1170,14 +1169,14 @@ private fun LibraryOrganizeSheet(
     onSelectThenBy: (LibrarySortBy) -> Unit,
     onSelectMiniStyle: (MiniPlayerStyle) -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    GlassBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "Library Layout & Sorting",

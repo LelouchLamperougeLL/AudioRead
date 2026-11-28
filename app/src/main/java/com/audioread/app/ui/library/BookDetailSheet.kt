@@ -1,5 +1,6 @@
 package com.audioread.app.ui.library
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,19 +12,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -42,8 +42,10 @@ import com.audioread.app.data.db.BookEntity
 import com.audioread.app.data.db.BookMediaFileEntity
 import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.ui.common.formatBytes
+import com.audioread.app.ui.theme.GlassBottomSheet
+import com.audioread.app.ui.theme.GlassTokens
+import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookDetailSheet(
     book: BookEntity,
@@ -70,28 +72,38 @@ fun BookDetailSheet(
         mutableStateOf(book.selectedAudioKey ?: m4bs.firstOrNull()?.fileId)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val isDark = GlassTokens.isDarkSurface()
+    val coverModel: Any? = remember(book.coverThumbnailLink) {
+        val raw = book.coverThumbnailLink?.trim()?.takeIf { it.isNotEmpty() } ?: return@remember null
+        if (raw.startsWith("/")) File(raw) else CoverArtUtils.upgradeDriveThumbnailUrl(raw, 800)
+    }
+
+    GlassBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (!book.coverThumbnailLink.isNullOrBlank()) {
-                    AsyncImage(
-                        model = CoverArtUtils.upgradeDriveThumbnailUrl(book.coverThumbnailLink, 800),
-                        contentDescription = book.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(width = 64.dp, height = 96.dp)
-                            .clip(MaterialTheme.shapes.small)
-                    )
+                if (coverModel != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GlassTokens.specularBorderBrush(isDark)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(width = 64.dp, height = 96.dp)
+                    ) {
+                        AsyncImage(
+                            model = coverModel,
+                            contentDescription = book.title,
+                            contentScale = ContentScale.Crop
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
