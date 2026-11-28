@@ -1,0 +1,424 @@
+package com.audioread.app.ui.reader
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.audioread.app.AppContainer
+import com.audioread.app.data.db.AudioChapterEntity
+import com.audioread.app.data.db.BookEntity
+import com.audioread.app.data.db.BookMediaFileEntity
+import com.audioread.app.data.db.ChapterLinkEntity
+import com.audioread.app.data.parser.EpubTocItem
+import com.audioread.app.data.prefs.ReaderFlowMode
+import com.audioread.app.data.prefs.ReaderFontFamily
+import com.audioread.app.data.prefs.ReaderTheme
+import com.audioread.app.data.prefs.UserPreferences
+import com.audioread.app.playback.PlaybackUiState
+import com.audioread.app.reader.FoliateController
+import com.audioread.app.reader.RelocatePayload
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class ReaderUiState(
+    val book: BookEntity? = null,
+    val mediaFiles: List<BookMediaFileEntity> = emptyList(),
+    val epubAssetUrl: String? = null,
+    val initialCfi: String? = null,
+    val isDownloadingEpub: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadLabel: String = "",
+    val isBookReady: Boolean = false,
+    val epubToc: List<EpubTocItem> = emptyList(),
+    val audioChapters: List<AudioChapterEntity> = emptyList(),
+    val chapterLinks: List<ChapterLinkEntity> = emptyList(),
+    val currentEpubHref: String = "",
+    val currentEpubChapterLabel: String = "",
+    val currentEpubFraction: Float = 0f,
+    val currentPageCurrent: Int = 0,
+    val currentPageTotal: Int = 0,
+    val playbackState: PlaybackUiState = PlaybackUiState(),
+    val preferences: UserPreferences = UserPreferences(),
+    val errorMessage: String? = null
+) {
+    val hasMultipleEditions: Boolean
+        get() = mediaFiles.count { it.role == BookMediaFileEntity.ROLE_EPUB } > 1 ||
+            mediaFiles.count { it.role == BookMediaFileEntity.ROLE_M4B } > 1
+}
+
+class ReaderViewModel(
+    private val bookId: String,
+    private val container: AppContainer
+) : ViewModel() {
+
+    private val _epubAssetUrl = MutableStateFlow<String?>(null)
+    private val _initialCfi = MutableStateFlow<String?>(null)
+    private val _isDownloading = MutableStateFlow(false)
+    private val _downloadProgress = MutableStateFlow(0f)
+    private val _downloadLabel = MutableStateFlow("")
+    private val _isBookReady = MutableStateFlow(false)
+    private val _epubToc = MutableStateFlow<List<EpubTocItem>>(emptyList())
+    private val _currentLocation = MutableStateFlow(RelocatePayload())
+    private val _errorMessage = MutableStateFlow<String?>(null)
+
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    private var saveProgressJob: Job? = null
+    private var preparedEpubId: String? = null
+    private var preparedAudioKey: String? = null
+
+    private val bookFlow = container.libraryRepository.observeBook(bookId)
+    private val mediaFilesFlow = container.libraryRepository.observeMediaFiles(bookId)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val audioChaptersFlow = bookFlow.flatMapLatest { book ->
+        val audioKey = book?.selectedAudioKey
+        if (audioKey.isNullOrBlank()) flowOf(emptyList())
+        else container.libraryRepository.observeAudioChapters(bookId, audioKey)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val chapterLinksFlow = bookFlow.flatMapLatest { book ->
+        val audioKey = book?.selectedAudioKey
+        if (audioKey.isNullOrBlank()) flowOf(emptyList())
+        else container.libraryRepository.observeChapterLinks(bookId, audioKey)
+    }
+
+    val uiState: StateFlow<ReaderUiState> = combine(
+        bookFlow,
+        mediaFilesFlow,
+        _epubAssetUrl,
+        _initialCfi,
+        _isDownloading,
+        _downloadProgress,
+        _downloadLabel,
+        _isBookReady,
+        _epubToc,
+        audioChaptersFlow,
+        chapterLinksFlow,
+        _currentLocation,
+        container.playbackController.uiState,
+        container.preferencesRepository.preferences,
+        _errorMessage
+    ) { values ->
+        val book = values[0] as BookEntity?
+        @Suppress("UNCHECKED_CAST")
+        val files = values[1] as List<BookMediaFileEntity>
+        val assetUrl = values[2] as String?
+        val initCfi = values[3] as String?
+        val downloading = values[4] as Boolean
+        val dlProg = values[5] as Float
+        val dlLabel = values[6] as String
+        val ready = values[7] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val toc = values[8] as List<EpubTocItem>
+        @Suppress("UNCHECKED_CAST")
+        val chapters = values[9] as List<AudioChapterEntity>
+        @Suppress("UNCHECKED_CAST")
+        val links = values[10] as List<ChapterLinkEntity>
+        val loc = values[11] as RelocatePayload
+        val playback = values[12] as PlaybackUiState
+        val prefs = values[13] as UserPreferences
+        val err = values[14] as String?
+
+        ReaderUiState(
+            book = book,
+            mediaFiles = files,
+            epubAssetUrl = assetUrl,
+            initialCfi = initCfi,
+            isDownloadingEpub = downloading,
+            downloadProgress = dlProg,
+            downloadLabel = dlLabel,
+            isBookReady = ready,
+            epubToc = toc,
+            audioChapters = chapters,
+            chapterLinks = links,
+            currentEpubHref = loc.tocHref,
+            currentEpubChapterLabel = loc.tocLabel.ifBlank { book?.lastEpubChapterLabel.orEmpty() },
+            currentEpubFraction = if (loc.cfi.isNotBlank()) loc.fraction else (book?.lastEpubFraction ?: 0f),
+            currentPageCurrent = loc.pageCurrent,
+            currentPageTotal = loc.pageTotal,
+            playbackState = playback,
+            preferences = prefs,
+            errorMessage = err
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = ReaderUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            bookFlow.collect { book ->
+                if (book != null) {
+                    prepareBookResources(book)
+                }
+            }
+        }
+    }
+
+    private fun prepareBookResources(book: BookEntity) {
+        val epubId = book.selectedEpubFileId
+        if (!epubId.isNullOrBlank() && epubId != preparedEpubId) {
+            preparedEpubId = epubId
+            viewModelScope.launch {
+                loadEpub(book, epubId)
+            }
+        }
+
+        val audioKey = book.selectedAudioKey
+        if (!audioKey.isNullOrBlank() && audioKey != preparedAudioKey) {
+            preparedAudioKey = audioKey
+            viewModelScope.launch {
+                prepareAudio(book)
+            }
+        }
+    }
+
+    private suspend fun loadEpub(book: BookEntity, epubId: String) {
+        _isBookReady.value = false
+        _errorMessage.value = null
+        _isDownloading.value = true
+        _downloadProgress.value = 0f
+        _downloadLabel.value = "Preparing EPUB..."
+        try {
+            container.libraryRepository.ensureEpubCached(book.bookId, epubId) { read, total ->
+                if (total > 0L) {
+                    _downloadProgress.value = (read.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    val mbRead = read / (1024f * 1024f)
+                    val mbTotal = total / (1024f * 1024f)
+                    _downloadLabel.value = "Downloading EPUB (%.1f / %.1f MB)".format(mbRead, mbTotal)
+                } else {
+                    _downloadLabel.value = "Downloading EPUB..."
+                }
+            }
+            _initialCfi.value = book.lastEpubCfi
+            _epubAssetUrl.value = container.libraryRepository.epubAssetRelativeUrl(epubId)
+            recomputeLinksIfReady()
+        } catch (e: Exception) {
+            preparedEpubId = null
+            _errorMessage.value = e.localizedMessage ?: "Failed to download EPUB from Google Drive."
+        } finally {
+            _isDownloading.value = false
+        }
+    }
+
+    private suspend fun prepareAudio(book: BookEntity) {
+        try {
+            val files = container.libraryRepository.getMediaFiles(book.bookId)
+            val chapters = container.libraryRepository.ensureAudioChaptersLoaded(book)
+            container.playbackController.loadBookAudio(book, files, chapters)
+            recomputeLinksIfReady()
+        } catch (e: Exception) {
+            _snackbarMessages.tryEmit("Audio init notice: ${e.localizedMessage ?: "error"}")
+        }
+    }
+
+    fun retryLoad() {
+        val book = uiState.value.book ?: return
+        preparedEpubId = null
+        preparedAudioKey = null
+        prepareBookResources(book)
+    }
+
+    fun onBookReady() {
+        _isBookReady.value = true
+    }
+
+    fun onTocLoaded(toc: List<EpubTocItem>) {
+        _epubToc.value = toc
+        viewModelScope.launch {
+            recomputeLinksIfReady()
+        }
+    }
+
+    private suspend fun recomputeLinksIfReady() {
+        val book = uiState.value.book ?: return
+        val audioKey = book.selectedAudioKey ?: return
+        val toc = _epubToc.value
+        if (toc.isEmpty()) return
+        container.libraryRepository.computeAndSaveChapterLinks(book.bookId, audioKey, toc)
+    }
+
+    fun onRelocate(payload: RelocatePayload) {
+        _currentLocation.value = payload
+        if (payload.cfi.isBlank()) return
+        saveProgressJob?.cancel()
+        saveProgressJob = viewModelScope.launch {
+            delay(750L)
+            container.libraryRepository.updateReadingProgress(
+                bookId = bookId,
+                cfi = payload.cfi,
+                fraction = payload.fraction,
+                chapterLabel = payload.tocLabel.takeIf { it.isNotBlank() }
+            )
+        }
+    }
+
+    fun onWebViewError(message: String) {
+        _errorMessage.value = message
+    }
+
+    fun syncAudioToCurrentText() {
+        val state = uiState.value
+        val links = state.chapterLinks
+        if (state.audioChapters.isEmpty()) {
+            _snackbarMessages.tryEmit("No audiobook chapters loaded for this book.")
+            return
+        }
+
+        val currentHref = state.currentEpubHref
+        var matchedLink = links.firstOrNull { it.epubChapterHref == currentHref }
+
+        if (matchedLink == null && currentHref.isNotBlank()) {
+            val tocIdx = state.epubToc.indexOfFirst { it.href == currentHref }
+            if (tocIdx >= 0) {
+                val linkByHref = links.associateBy { it.epubChapterHref }
+                for (i in tocIdx downTo 0) {
+                    val candidate = linkByHref[state.epubToc[i].href]
+                    if (candidate != null) {
+                        matchedLink = candidate
+                        break
+                    }
+                }
+            }
+        }
+
+        if (matchedLink != null) {
+            container.playbackController.seekTo(
+                trackIndex = matchedLink.audioTrackIndex,
+                positionMs = matchedLink.audioStartMs,
+                autoPlay = state.playbackState.isPlaying
+            )
+            _snackbarMessages.tryEmit("Audio synced to: ${matchedLink.audioChapterTitle}")
+            return
+        }
+
+        // Proportional fallback when chapter titles don't match
+        val dur = state.playbackState.durationMs
+        if (dur > 0L && state.currentEpubFraction > 0f) {
+            val targetMs = (dur * state.currentEpubFraction).toLong().coerceIn(0L, dur)
+            container.playbackController.seekTo(0, targetMs, autoPlay = state.playbackState.isPlaying)
+            _snackbarMessages.tryEmit("Synced audio by reading percentage")
+        } else {
+            _snackbarMessages.tryEmit("No matching chapter pair found. Tap Chapters to relink manually.")
+        }
+    }
+
+    fun syncTextToCurrentAudio(foliateController: FoliateController) {
+        val state = uiState.value
+        val currentAudio = state.playbackState.currentChapter
+        if (currentAudio != null) {
+            val links = state.chapterLinks
+            val exact = links.firstOrNull { it.audioChapterIndex == currentAudio.chapterIndex }
+                ?: links.lastOrNull { it.audioChapterIndex <= currentAudio.chapterIndex }
+            if (exact != null) {
+                foliateController.goTo(exact.epubChapterHref)
+                _snackbarMessages.tryEmit("Text synced to: ${exact.epubChapterTitle}")
+                return
+            }
+        }
+        _snackbarMessages.tryEmit("No matching EPUB chapter pair found. Tap Chapters to relink manually.")
+    }
+
+    fun jumpBothToLink(link: ChapterLinkEntity, foliateController: FoliateController) {
+        foliateController.goTo(link.epubChapterHref)
+        container.playbackController.seekTo(
+            trackIndex = link.audioTrackIndex,
+            positionMs = link.audioStartMs,
+            autoPlay = uiState.value.playbackState.isPlaying
+        )
+    }
+
+    fun relinkChapter(epubItem: EpubTocItem, audioChapter: AudioChapterEntity) {
+        val audioKey = uiState.value.book?.selectedAudioKey ?: return
+        viewModelScope.launch {
+            container.libraryRepository.setManualChapterLink(
+                bookId = bookId,
+                audioKey = audioKey,
+                epubItem = epubItem,
+                audioChapter = audioChapter
+            )
+            _snackbarMessages.tryEmit("Paired \"${epubItem.label}\" -> \"${audioChapter.title}\"")
+        }
+    }
+
+    fun selectEditions(epubFileId: String?, audioKey: String?) {
+        viewModelScope.launch {
+            container.libraryRepository.selectBookEditions(bookId, epubFileId, audioKey)
+        }
+    }
+
+    fun updateTheme(theme: ReaderTheme) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderTheme(theme) }
+    }
+
+    fun updateFontSize(sizeSp: Int) {
+        viewModelScope.launch { container.preferencesRepository.updateFontSize(sizeSp) }
+    }
+
+    fun updateLineHeight(lineHeight: Float) {
+        viewModelScope.launch { container.preferencesRepository.updateLineHeight(lineHeight) }
+    }
+
+    fun updateFontFamily(family: ReaderFontFamily) {
+        viewModelScope.launch { container.preferencesRepository.updateFontFamily(family) }
+    }
+
+    fun updateFlowMode(flow: ReaderFlowMode) {
+        viewModelScope.launch { container.preferencesRepository.updateFlowMode(flow) }
+    }
+
+    fun togglePlayPause() = container.playbackController.togglePlayPause()
+    fun skipBack() = container.playbackController.skipBack(uiState.value.preferences.skipBackSeconds)
+    fun skipForward() = container.playbackController.skipForward(uiState.value.preferences.skipForwardSeconds)
+    fun seekTo(trackIndex: Int, positionMs: Long) =
+        container.playbackController.seekTo(trackIndex, positionMs, autoPlay = uiState.value.playbackState.isPlaying)
+    fun seekToChapter(chapter: AudioChapterEntity) =
+        container.playbackController.seekToChapter(chapter, autoPlay = uiState.value.playbackState.isPlaying)
+    fun nextAudioChapter() = container.playbackController.nextChapter()
+    fun prevAudioChapter() = container.playbackController.previousChapter()
+    fun setSpeed(speed: Float) = container.playbackController.setSpeed(speed)
+    fun setSleepTimerMinutes(minutes: Int) = container.playbackController.setSleepTimerMinutes(minutes)
+    fun setSleepTimerEndOfChapter() = container.playbackController.setSleepTimerEndOfChapter()
+    fun cancelSleepTimer() = container.playbackController.cancelSleepTimer()
+
+    override fun onCleared() {
+        saveProgressJob?.cancel()
+        val loc = _currentLocation.value
+        if (loc.cfi.isNotBlank()) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                container.libraryRepository.updateReadingProgress(
+                    bookId = bookId,
+                    cfi = loc.cfi,
+                    fraction = loc.fraction,
+                    chapterLabel = loc.tocLabel.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+        super.onCleared()
+    }
+
+    class Factory(
+        private val bookId: String,
+        private val container: AppContainer
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return ReaderViewModel(bookId, container) as T
+        }
+    }
+}

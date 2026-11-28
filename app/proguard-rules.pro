@@ -1,0 +1,36 @@
+# WebView JavaScript bridge
+-keepclassmembers class com.audioread.app.reader.FoliateBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes JavascriptInterface
+
+# Kotlinx Serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.audioread.app.data.drive.**$$serializer { *; }
+-keep,includedescriptorclasses class com.audioread.app.reader.**$$serializer { *; }
+-keepclassmembers class com.audioread.app.data.drive.** {
+    *** Companion;
+}
+-keepclassmembers class com.audioread.app.reader.** {
+    *** Companion;
+}
+
+# Room
+-keep class * extends androidx.room.RoomDatabase
+-dontwarn androidx.room.paging.**
+
+# Media3 / OkHttp
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keepclassmembers class androidx.media3.** { *; }
+
+# Google Play Services Auth
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-dontwarn com.google.errorprone.annotations.**

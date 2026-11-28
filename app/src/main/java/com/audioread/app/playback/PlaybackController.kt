@@ -1,0 +1,361 @@
+package com.audioread.app.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.audioread.app.data.db.AudioChapterEntity
+import com.audioread.app.data.db.BookEntity
+import com.audioread.app.data.db.BookMediaFileEntity
+import com.audioread.app.data.repository.LibraryRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class PlaybackUiState(
+    val activeBookId: String? = null,
+    val activeAudioKey: String? = null,
+    val activeTitle: String = "",
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val currentTrackIndex: Int = 0,
+    val currentPositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val chapters: List<AudioChapterEntity> = emptyList(),
+    val currentChapter: AudioChapterEntity? = null,
+    val sleepRemainingMs: Long = 0L,
+    val sleepEndOfChapter: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class PlaybackController(
+    private val appContext: Context,
+    private val libraryRepository: LibraryRepository
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var controller: MediaController? = null
+    private var pollJob: Job? = null
+
+    private val _uiState = MutableStateFlow(PlaybackUiState())
+    val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    suspend fun ensureConnected(): MediaController {
+        controller?.let { return it }
+        val token = SessionToken(appContext, ComponentName(appContext, AudiobookPlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        val connected = suspendCancellableCoroutine<MediaController> { cont ->
+            future.addListener(
+                {
+                    try {
+                        cont.resume(future.get())
+                    } catch (e: Exception) {
+                        cont.resumeWithException(e)
+                    }
+                },
+                ContextCompat.getMainExecutor(appContext)
+            )
+            cont.invokeOnCancellation { future.cancel(true) }
+        }
+        attachListener(connected)
+        controller = connected
+        return connected
+    }
+
+    private fun attachListener(mc: MediaController) {
+        mc.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                refreshStateFromPlayer(mc)
+                if (isPlaying) startPolling(mc) else stopPolling()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                refreshStateFromPlayer(mc)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                refreshStateFromPlayer(mc)
+            }
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                refreshStateFromPlayer(mc)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        errorMessage = error.localizedMessage ?: "Audio streaming error"
+                    )
+                }
+            }
+        })
+        refreshStateFromPlayer(mc)
+        if (mc.isPlaying) startPolling(mc)
+    }
+
+    suspend fun loadBookAudio(
+        book: BookEntity,
+        mediaFiles: List<BookMediaFileEntity>,
+        chapters: List<AudioChapterEntity>,
+        forceReload: Boolean = false
+    ) {
+        val audioKey = book.selectedAudioKey ?: return
+        val streamPairs = libraryRepository.audioMediaStreamUrls(book, mediaFiles)
+        if (streamPairs.isEmpty()) return
+
+        val current = _uiState.value
+        val alreadyLoaded = !forceReload &&
+            current.activeBookId == book.bookId &&
+            current.activeAudioKey == audioKey &&
+            controller?.mediaItemCount == streamPairs.size
+
+        _uiState.update {
+            it.copy(
+                activeBookId = book.bookId,
+                activeAudioKey = audioKey,
+                activeTitle = book.title,
+                chapters = chapters,
+                playbackSpeed = book.playbackSpeed,
+                errorMessage = null
+            )
+        }
+
+        val mc = ensureConnected()
+        mc.sendCustomCommand(
+            PlaybackCustomCommands.CMD_LOAD_BOOK_CONTEXT,
+            Bundle().apply {
+                putString(PlaybackCustomCommands.EXTRA_BOOK_ID, book.bookId)
+                putString(PlaybackCustomCommands.EXTRA_AUDIO_KEY, audioKey)
+            }
+        )
+
+        if (alreadyLoaded) {
+            refreshStateFromPlayer(mc)
+            return
+        }
+
+        val coverUri = book.coverThumbnailLink?.let { Uri.parse(it) }
+        val mediaItems = streamPairs.mapIndexed { idx, (url, itemTitle) ->
+            MediaItem.Builder()
+                .setMediaId("${book.bookId}:$audioKey:$idx")
+                .setUri(url)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(itemTitle)
+                        .setAlbumTitle(book.title)
+                        .setArtist(book.author)
+                        .setArtworkUri(coverUri)
+                        .build()
+                )
+                .build()
+        }
+
+        val startTrack = book.lastAudioTrackIndex.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
+        val startPos = book.lastAudioPositionMs.coerceAtLeast(0L)
+
+        mc.setMediaItems(mediaItems, startTrack, startPos)
+        mc.setPlaybackParameters(PlaybackParameters(book.playbackSpeed.coerceIn(0.5f, 3.0f)))
+        mc.prepare()
+        refreshStateFromPlayer(mc)
+    }
+
+    fun togglePlayPause() {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            if (mc.isPlaying) mc.pause() else mc.play()
+        }
+    }
+
+    fun play() {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            mc.play()
+        }
+    }
+
+    fun pause() {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            mc.pause()
+        }
+    }
+
+    fun seekTo(trackIndex: Int, positionMs: Long, autoPlay: Boolean = false) {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            val safeTrack = trackIndex.coerceIn(0, (mc.mediaItemCount - 1).coerceAtLeast(0))
+            mc.seekTo(safeTrack, positionMs.coerceAtLeast(0L))
+            if (autoPlay && !mc.isPlaying) {
+                mc.play()
+            }
+            refreshStateFromPlayer(mc)
+        }
+    }
+
+    fun seekToChapter(chapter: AudioChapterEntity, autoPlay: Boolean = true) {
+        seekTo(chapter.trackIndex, chapter.startMs, autoPlay)
+    }
+
+    fun nextChapter() {
+        val state = _uiState.value
+        val curIdx = state.currentChapter?.chapterIndex ?: -1
+        val next = state.chapters.firstOrNull { it.chapterIndex > curIdx } ?: return
+        seekToChapter(next, autoPlay = state.isPlaying)
+    }
+
+    fun previousChapter() {
+        val state = _uiState.value
+        val cur = state.currentChapter
+        if (cur != null && state.currentPositionMs - cur.startMs > 5_000L) {
+            seekToChapter(cur, autoPlay = state.isPlaying)
+            return
+        }
+        val prev = state.chapters.lastOrNull { it.chapterIndex < (cur?.chapterIndex ?: Int.MAX_VALUE) }
+        if (prev != null) {
+            seekToChapter(prev, autoPlay = state.isPlaying)
+        } else if (cur != null) {
+            seekToChapter(cur, autoPlay = state.isPlaying)
+        }
+    }
+
+    fun skipBack(seconds: Int = 15) {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            val target = (mc.currentPosition - seconds * 1000L).coerceAtLeast(0L)
+            mc.seekTo(target)
+            refreshStateFromPlayer(mc)
+        }
+    }
+
+    fun skipForward(seconds: Int = 30) {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            val dur = mc.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+            val target = (mc.currentPosition + seconds * 1000L).coerceAtMost(dur)
+            mc.seekTo(target)
+            refreshStateFromPlayer(mc)
+        }
+    }
+
+    fun setSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 3.0f)
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull()
+            mc?.setPlaybackParameters(PlaybackParameters(clamped))
+            val bookId = _uiState.value.activeBookId
+            if (bookId != null) {
+                libraryRepository.updatePlaybackSpeed(bookId, clamped)
+            }
+            _uiState.update { it.copy(playbackSpeed = clamped) }
+        }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            mc.sendCustomCommand(
+                PlaybackCustomCommands.CMD_SET_SLEEP_TIMER,
+                Bundle().apply { putInt(PlaybackCustomCommands.EXTRA_MINUTES, minutes) }
+            )
+            _uiState.update {
+                it.copy(
+                    sleepRemainingMs = minutes * 60_000L,
+                    sleepEndOfChapter = false
+                )
+            }
+        }
+    }
+
+    fun setSleepTimerEndOfChapter() {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            mc.sendCustomCommand(PlaybackCustomCommands.CMD_SET_SLEEP_END_OF_CHAPTER, Bundle.EMPTY)
+            _uiState.update { it.copy(sleepEndOfChapter = true) }
+        }
+    }
+
+    fun cancelSleepTimer() {
+        scope.launch {
+            val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
+            mc.sendCustomCommand(PlaybackCustomCommands.CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY)
+            _uiState.update { it.copy(sleepRemainingMs = 0L, sleepEndOfChapter = false) }
+        }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    private fun startPolling(mc: MediaController) {
+        if (pollJob?.isActive == true) return
+        pollJob = scope.launch {
+            while (isActive && mc.isPlaying) {
+                refreshStateFromPlayer(mc)
+                delay(500L)
+            }
+        }
+    }
+
+    private fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    private fun refreshStateFromPlayer(mc: MediaController) {
+        val trackIdx = mc.currentMediaItemIndex.coerceAtLeast(0)
+        val posMs = mc.currentPosition.coerceAtLeast(0L)
+        val durMs = mc.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+        val extras = mc.sessionExtras
+        val sleepRem = extras.getLong(PlaybackCustomCommands.EXTRA_SLEEP_REMAINING_MS, _uiState.value.sleepRemainingMs)
+        val sleepEoc = extras.getBoolean(PlaybackCustomCommands.EXTRA_SLEEP_END_OF_CHAPTER, _uiState.value.sleepEndOfChapter)
+
+        _uiState.update { state ->
+            val currentCh = findChapterAt(state.chapters, trackIdx, posMs)
+            state.copy(
+                isPlaying = mc.isPlaying,
+                isBuffering = mc.playbackState == Player.STATE_BUFFERING,
+                currentTrackIndex = trackIdx,
+                currentPositionMs = posMs,
+                durationMs = durMs,
+                playbackSpeed = mc.playbackParameters.speed,
+                currentChapter = currentCh,
+                sleepRemainingMs = sleepRem,
+                sleepEndOfChapter = sleepEoc
+            )
+        }
+    }
+
+    private fun findChapterAt(
+        chapters: List<AudioChapterEntity>,
+        trackIndex: Int,
+        positionMs: Long
+    ): AudioChapterEntity? {
+        if (chapters.isEmpty()) return null
+        val trackMatches = chapters.filter { it.trackIndex == trackIndex }
+        if (trackMatches.isEmpty()) return null
+        return trackMatches.lastOrNull { it.startMs <= positionMs } ?: trackMatches.first()
+    }
+}

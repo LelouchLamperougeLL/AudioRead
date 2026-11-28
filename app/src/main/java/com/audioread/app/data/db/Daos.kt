@@ -1,0 +1,190 @@
+package com.audioread.app.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface BookDao {
+
+    @Query("SELECT * FROM books ORDER BY lastOpenedEpochMs DESC, seriesSortKey ASC, bookSortKey ASC, title ASC")
+    fun observeAllBooks(): Flow<List<BookEntity>>
+
+    @Query("SELECT * FROM books WHERE lastOpenedEpochMs > 0 ORDER BY lastOpenedEpochMs DESC LIMIT 1")
+    fun observeMostRecentBook(): Flow<BookEntity?>
+
+    @Query("SELECT * FROM books WHERE bookId = :bookId")
+    fun observeBook(bookId: String): Flow<BookEntity?>
+
+    @Query("SELECT * FROM books WHERE bookId = :bookId")
+    suspend fun getBookById(bookId: String): BookEntity?
+
+    @Query("SELECT * FROM books")
+    suspend fun getAllBooksOnce(): List<BookEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBook(book: BookEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBooks(books: List<BookEntity>)
+
+    @Query("DELETE FROM books WHERE bookId IN (:bookIds)")
+    suspend fun deleteBooksByIds(bookIds: List<String>)
+
+    @Query("DELETE FROM books")
+    suspend fun deleteAllBooks()
+
+    @Query(
+        """
+        UPDATE books SET
+            epubLocalPath = :localPath,
+            selectedEpubFileId = :epubFileId
+        WHERE bookId = :bookId
+        """
+    )
+    suspend fun updateSelectedEpubAndCache(bookId: String, epubFileId: String, localPath: String?)
+
+    @Query("UPDATE books SET epubLocalPath = NULL")
+    suspend fun clearAllEpubCachePaths()
+
+    @Query("UPDATE books SET selectedAudioKey = :audioKey, lastAudioTrackIndex = 0, lastAudioPositionMs = 0 WHERE bookId = :bookId")
+    suspend fun updateSelectedAudio(bookId: String, audioKey: String)
+
+    @Query(
+        """
+        UPDATE books SET
+            lastEpubCfi = :cfi,
+            lastEpubFraction = :fraction,
+            lastEpubChapterLabel = :chapterLabel,
+            lastOpenedEpochMs = :openedEpochMs
+        WHERE bookId = :bookId
+        """
+    )
+    suspend fun updateReadingProgress(
+        bookId: String,
+        cfi: String,
+        fraction: Float,
+        chapterLabel: String?,
+        openedEpochMs: Long
+    )
+
+    @Query(
+        """
+        UPDATE books SET
+            lastAudioTrackIndex = :trackIndex,
+            lastAudioPositionMs = :positionMs,
+            audioDurationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE audioDurationMs END,
+            playbackSpeed = :speed,
+            lastOpenedEpochMs = :openedEpochMs
+        WHERE bookId = :bookId
+        """
+    )
+    suspend fun updateAudioProgress(
+        bookId: String,
+        trackIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+        speed: Float,
+        openedEpochMs: Long
+    )
+
+    @Query("UPDATE books SET playbackSpeed = :speed WHERE bookId = :bookId")
+    suspend fun updatePlaybackSpeed(bookId: String, speed: Float)
+
+    @Query("UPDATE books SET lastOpenedEpochMs = :openedEpochMs WHERE bookId = :bookId")
+    suspend fun touchLastOpened(bookId: String, openedEpochMs: Long)
+}
+
+@Dao
+interface BookMediaFileDao {
+
+    @Query("SELECT * FROM book_media_files WHERE bookId = :bookId ORDER BY role, sortOrder, fileName")
+    fun observeFilesForBook(bookId: String): Flow<List<BookMediaFileEntity>>
+
+    @Query("SELECT * FROM book_media_files WHERE bookId = :bookId ORDER BY role, sortOrder, fileName")
+    suspend fun getFilesForBook(bookId: String): List<BookMediaFileEntity>
+
+    @Query("SELECT * FROM book_media_files WHERE fileId = :fileId")
+    suspend fun getFileById(fileId: String): BookMediaFileEntity?
+
+    @Query("SELECT * FROM book_media_files")
+    suspend fun getAllMediaFilesOnce(): List<BookMediaFileEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(files: List<BookMediaFileEntity>)
+
+    @Query("DELETE FROM book_media_files WHERE bookId = :bookId")
+    suspend fun deleteForBook(bookId: String)
+
+    @Transaction
+    suspend fun replaceForBook(bookId: String, files: List<BookMediaFileEntity>) {
+        deleteForBook(bookId)
+        if (files.isNotEmpty()) {
+            insertAll(files)
+        }
+    }
+}
+
+@Dao
+interface AudioChapterDao {
+
+    @Query("SELECT * FROM audio_chapters WHERE bookId = :bookId AND audioKey = :audioKey ORDER BY chapterIndex ASC")
+    fun observeChapters(bookId: String, audioKey: String): Flow<List<AudioChapterEntity>>
+
+    @Query("SELECT * FROM audio_chapters WHERE bookId = :bookId AND audioKey = :audioKey ORDER BY chapterIndex ASC")
+    suspend fun getChapters(bookId: String, audioKey: String): List<AudioChapterEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(chapters: List<AudioChapterEntity>)
+
+    @Query("DELETE FROM audio_chapters WHERE bookId = :bookId AND audioKey = :audioKey")
+    suspend fun deleteForAudio(bookId: String, audioKey: String)
+
+    @Transaction
+    suspend fun replaceChapters(bookId: String, audioKey: String, chapters: List<AudioChapterEntity>) {
+        deleteForAudio(bookId, audioKey)
+        if (chapters.isNotEmpty()) {
+            insertAll(chapters)
+        }
+    }
+}
+
+@Dao
+interface ChapterLinkDao {
+
+    @Query("SELECT * FROM chapter_links WHERE bookId = :bookId AND audioKey = :audioKey ORDER BY audioChapterIndex ASC")
+    fun observeLinks(bookId: String, audioKey: String): Flow<List<ChapterLinkEntity>>
+
+    @Query("SELECT * FROM chapter_links WHERE bookId = :bookId AND audioKey = :audioKey ORDER BY audioChapterIndex ASC")
+    suspend fun getLinks(bookId: String, audioKey: String): List<ChapterLinkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(links: List<ChapterLinkEntity>)
+
+    @Query("DELETE FROM chapter_links WHERE bookId = :bookId AND audioKey = :audioKey AND isManualOverride = 0")
+    suspend fun deleteAutoLinks(bookId: String, audioKey: String)
+
+    @Query("DELETE FROM chapter_links WHERE bookId = :bookId AND audioKey = :audioKey AND epubChapterHref = :epubHref")
+    suspend fun deleteForEpubHref(bookId: String, audioKey: String, epubHref: String)
+
+    @Transaction
+    suspend fun replaceAutoLinksPreservingManual(
+        bookId: String,
+        audioKey: String,
+        autoLinks: List<ChapterLinkEntity>
+    ) {
+        deleteAutoLinks(bookId, audioKey)
+        if (autoLinks.isNotEmpty()) {
+            insertAll(autoLinks)
+        }
+    }
+
+    @Transaction
+    suspend fun setManualLink(link: ChapterLinkEntity) {
+        deleteForEpubHref(link.bookId, link.audioKey, link.epubChapterHref)
+        insertAll(listOf(link.copy(isManualOverride = true)))
+    }
+}

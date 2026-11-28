@@ -1,0 +1,316 @@
+package com.audioread.app.reader
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewAssetLoader
+import com.audioread.app.data.parser.EpubTocItem
+import com.audioread.app.data.prefs.ReaderFontFamily
+import com.audioread.app.data.prefs.ReaderFlowMode
+import com.audioread.app.data.prefs.ReaderTheme
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+import java.io.File
+
+@Serializable
+data class RelocatePayload(
+    val cfi: String = "",
+    val fraction: Float = 0f,
+    val tocHref: String = "",
+    val tocLabel: String = "",
+    val pageCurrent: Int = 0,
+    val pageTotal: Int = 0
+)
+
+@Serializable
+data class ReaderWebSettings(
+    val background: String,
+    val foreground: String,
+    val fontSize: Int,
+    val lineHeight: Float,
+    val fontFamily: String,
+    val flow: String,
+    val marginPx: Int,
+    val isDark: Boolean
+) {
+    companion object {
+        fun from(
+            theme: ReaderTheme,
+            fontSizeSp: Int,
+            lineHeight: Float,
+            fontFamily: ReaderFontFamily,
+            flowMode: ReaderFlowMode,
+            marginPx: Int
+        ): ReaderWebSettings {
+            return ReaderWebSettings(
+                background = theme.backgroundHex,
+                foreground = theme.foregroundHex,
+                fontSize = fontSizeSp,
+                lineHeight = lineHeight,
+                fontFamily = fontFamily.cssValue,
+                flow = flowMode.id,
+                marginPx = marginPx,
+                isDark = theme == ReaderTheme.DARK || theme == ReaderTheme.AMOLED
+            )
+        }
+    }
+}
+
+class FoliateBridge(
+    private val onBridgeReady: () -> Unit,
+    private val onBookReady: () -> Unit,
+    private val onTocLoaded: (List<EpubTocItem>) -> Unit,
+    private val onRelocate: (RelocatePayload) -> Unit,
+    private val onCenterTap: () -> Unit,
+    private val onError: (String) -> Unit
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    @JavascriptInterface
+    fun onBridgeInitialized() {
+        mainHandler.post { onBridgeReady() }
+    }
+
+    @JavascriptInterface
+    fun onBookReady() {
+        mainHandler.post { onBookReady() }
+    }
+
+    @JavascriptInterface
+    fun onTocLoaded(tocJson: String) {
+        val parsed = runCatching { json.decodeFromString<List<EpubTocItem>>(tocJson) }
+            .getOrDefault(emptyList())
+        mainHandler.post { onTocLoaded(parsed) }
+    }
+
+    @JavascriptInterface
+    fun onRelocate(payloadJson: String) {
+        val parsed = runCatching { json.decodeFromString<RelocatePayload>(payloadJson) }
+            .getOrNull() ?: return
+        mainHandler.post { onRelocate(parsed) }
+    }
+
+    @JavascriptInterface
+    fun onCenterTap() {
+        mainHandler.post { onCenterTap() }
+    }
+
+    @JavascriptInterface
+    fun onError(message: String) {
+        mainHandler.post { onError(message) }
+    }
+}
+
+class FoliateController {
+    internal var webView: WebView? = null
+    internal var isBridgeReady: Boolean = false
+    private val json = Json { encodeDefaults = true }
+
+    private var pendingOpenCall: (() -> Unit)? = null
+
+    fun openBook(epubUrl: String, lastCfi: String?, settings: ReaderWebSettings) {
+        val action = {
+            val urlLit = JSONObject.quote(epubUrl)
+            val cfiLit = JSONObject.quote(lastCfi.orEmpty())
+            val settingsLit = JSONObject.quote(json.encodeToString(settings))
+            webView?.evaluateJavascript(
+                "window.AudioReadHost && window.AudioReadHost.openBook($urlLit, $cfiLit, $settingsLit);",
+                null
+            )
+            Unit
+        }
+        if (isBridgeReady && webView != null) {
+            action()
+        } else {
+            pendingOpenCall = action
+        }
+    }
+
+    internal fun markBridgeReady() {
+        isBridgeReady = true
+        pendingOpenCall?.invoke()
+        pendingOpenCall = null
+    }
+
+    fun goTo(target: String) {
+        val targetLit = JSONObject.quote(target)
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.goTo($targetLit);",
+            null
+        )
+    }
+
+    fun applySettings(settings: ReaderWebSettings) {
+        val settingsLit = JSONObject.quote(json.encodeToString(settings))
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.applySettings($settingsLit);",
+            null
+        )
+    }
+
+    fun nextPage() {
+        webView?.evaluateJavascript("window.AudioReadHost && window.AudioReadHost.nextPage();", null)
+    }
+
+    fun prevPage() {
+        webView?.evaluateJavascript("window.AudioReadHost && window.AudioReadHost.prevPage();", null)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun FoliateWebView(
+    epubUrl: String,
+    initialCfi: String?,
+    settings: ReaderWebSettings,
+    controller: FoliateController,
+    onBookReady: () -> Unit,
+    onTocLoaded: (List<EpubTocItem>) -> Unit,
+    onRelocate: (RelocatePayload) -> Unit,
+    onCenterTap: () -> Unit,
+    onError: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var loadedBookKey by remember { mutableStateOf<String?>(null) }
+    var bridgeInitialized by remember { mutableStateOf(false) }
+
+    val bridge = remember(controller) {
+        FoliateBridge(
+            onBridgeReady = {
+                controller.markBridgeReady()
+                bridgeInitialized = true
+            },
+            onBookReady = onBookReady,
+            onTocLoaded = onTocLoaded,
+            onRelocate = onRelocate,
+            onCenterTap = onCenterTap,
+            onError = onError
+        )
+    }
+
+    LaunchedEffect(epubUrl, bridgeInitialized) {
+        if (bridgeInitialized && epubUrl.isNotBlank() && loadedBookKey != epubUrl) {
+            loadedBookKey = epubUrl
+            controller.openBook(epubUrl, initialCfi, settings)
+        }
+    }
+
+    LaunchedEffect(settings, bridgeInitialized) {
+        if (bridgeInitialized && loadedBookKey != null) {
+            controller.applySettings(settings)
+        }
+    }
+
+    val bgColorInt = remember(settings.background) {
+        runCatching { Color.parseColor(settings.background) }.getOrDefault(Color.WHITE)
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            createConfiguredWebView(ctx, bridge, bgColorInt).also { wv ->
+                controller.webView = wv
+                wv.loadUrl("https://appassets.androidplatform.net/assets/reader/index.html")
+            }
+        },
+        update = { wv ->
+            wv.setBackgroundColor(bgColorInt)
+        }
+    )
+
+    DisposableEffect(Unit) {
+        onDispose {
+            controller.webView?.apply {
+                removeJavascriptInterface("AndroidBridge")
+                stopLoading()
+                destroy()
+            }
+            controller.webView = null
+            controller.isBridgeReady = false
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun createConfiguredWebView(
+    context: Context,
+    bridge: FoliateBridge,
+    bgColorInt: Int
+): WebView {
+    val epubsDir = File(context.filesDir, "epubs").apply { mkdirs() }
+    val assetLoader = WebViewAssetLoader.Builder()
+        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+        .addPathHandler("/epubs/", WebViewAssetLoader.InternalStoragePathHandler(context, epubsDir))
+        .build()
+
+    return WebView(context).apply {
+        setBackgroundColor(bgColorInt)
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            builtInZoomControls = false
+            displayZoomControls = false
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        isHorizontalScrollBarEnabled = false
+        isVerticalScrollBarEnabled = false
+        overScrollMode = WebView.OVER_SCROLL_NEVER
+
+        addJavascriptInterface(bridge, "AndroidBridge")
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                return true
+            }
+        }
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                val response = assetLoader.shouldInterceptRequest(request.url) ?: return null
+                val path = request.url.path?.lowercase().orEmpty()
+                when {
+                    path.endsWith(".js") || path.endsWith(".mjs") -> {
+                        response.mimeType = "application/javascript"
+                        response.encoding = "UTF-8"
+                    }
+                    path.endsWith(".html") -> {
+                        response.mimeType = "text/html"
+                        response.encoding = "UTF-8"
+                    }
+                    path.endsWith(".epub") -> {
+                        response.mimeType = "application/epub+zip"
+                    }
+                }
+                return response
+            }
+        }
+    }
+}

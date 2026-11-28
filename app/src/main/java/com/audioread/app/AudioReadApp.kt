@@ -1,0 +1,55 @@
+package com.audioread.app
+
+import android.app.Application
+import android.content.Context
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import com.audioread.app.auth.DriveAuthAuthenticator
+import com.audioread.app.auth.DriveAuthInterceptor
+import com.audioread.app.auth.GoogleAuthManager
+import com.audioread.app.data.db.AudioReadDatabase
+import com.audioread.app.data.drive.DriveApi
+import com.audioread.app.data.drive.OkHttpDriveApiClient
+import com.audioread.app.data.prefs.UserPreferencesRepository
+import com.audioread.app.data.repository.LibraryRepository
+import com.audioread.app.playback.PlaybackController
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+class AppContainer(appContext: Context) {
+    val authManager: GoogleAuthManager = GoogleAuthManager(appContext)
+    val preferencesRepository: UserPreferencesRepository = UserPreferencesRepository(appContext)
+    val database: AudioReadDatabase = AudioReadDatabase.getInstance(appContext)
+
+    val authOkHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .addInterceptor(DriveAuthInterceptor(authManager))
+        .authenticator(DriveAuthAuthenticator(authManager))
+        .build()
+
+    val driveApi: DriveApi = OkHttpDriveApiClient(authOkHttpClient)
+    val libraryRepository: LibraryRepository = LibraryRepository(appContext, database, driveApi)
+    val playbackController: PlaybackController = PlaybackController(appContext, libraryRepository)
+}
+
+class AudioReadApp : Application(), ImageLoaderFactory {
+
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(applicationContext)
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .okHttpClient(container.authOkHttpClient)
+            .crossfade(true)
+            .build()
+    }
+}
