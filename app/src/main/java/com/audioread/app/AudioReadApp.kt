@@ -13,6 +13,7 @@ import com.audioread.app.data.drive.OkHttpDriveApiClient
 import com.audioread.app.data.prefs.UserPreferencesRepository
 import com.audioread.app.data.repository.LibraryRepository
 import com.audioread.app.playback.PlaybackController
+import com.audioread.app.update.AppUpdateManager
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +35,7 @@ class AppContainer(appContext: Context) {
     val driveApi: DriveApi = OkHttpDriveApiClient(authOkHttpClient)
     val libraryRepository: LibraryRepository = LibraryRepository(appContext, database, driveApi)
     val playbackController: PlaybackController = PlaybackController(appContext, libraryRepository)
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)
 }
 
 class AudioReadApp : Application(), ImageLoaderFactory {

@@ -28,6 +28,14 @@ jobs:
       - name: Grant gradlew execute permission
         run: chmod +x gradlew
 
+      - name: Resolve Version Name
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "APP_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION_NAME=1.0.2" >> "$GITHUB_ENV"
+          fi
+
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest
 
@@ -54,10 +62,13 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
         run: ./gradlew assembleRelease
 
       - name: Build Debug APK (Fallback when signing secrets are not configured)
         if: steps.check_signing.outputs.has_signing != 'true'
+        env:
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
         run: ./gradlew assembleDebug
 
       - name: Clean up Keystore
@@ -82,4 +93,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v') && steps.check_signing.outputs.has_signing == 'true'
         with:
+          generate_release_notes: true
           files: app/build/outputs/apk/release/*.apk

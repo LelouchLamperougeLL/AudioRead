@@ -41,6 +41,9 @@ import com.audioread.app.ui.reader.ReaderScreen
 import com.audioread.app.ui.reader.ReaderViewModel
 import com.audioread.app.ui.settings.SettingsScreen
 import com.audioread.app.ui.theme.AudioReadTheme
+import com.audioread.app.ui.update.AppUpdateDialogHost
+import com.audioread.app.ui.update.rememberAppUpdateCoordinator
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -80,6 +83,11 @@ private fun AudioReadRoot(
         initialValue = UserPreferences()
     )
 
+    val updateCoordinator = rememberAppUpdateCoordinator(
+        updateManager = container.appUpdateManager,
+        prefsRepo = container.preferencesRepository
+    )
+
     var startupChecked by remember { mutableStateOf(false) }
     var isSignedIn by remember { mutableStateOf(false) }
     var isAuthorizing by remember { mutableStateOf(false) }
@@ -104,6 +112,13 @@ private fun AudioReadRoot(
         val token = container.authManager.getCachedOrSilentToken()
         isSignedIn = !token.isNullOrBlank()
         startupChecked = true
+
+        val initialPrefs = container.preferencesRepository.preferences.first()
+        updateCoordinator.checkForUpdates(
+            manual = false,
+            userToken = initialPrefs.githubUpdateToken,
+            skippedVersion = initialPrefs.skippedUpdateVersion
+        )
     }
 
     val navController = rememberNavController()
@@ -229,6 +244,7 @@ private fun AudioReadRoot(
         composable(Routes.SETTINGS) {
             SettingsScreen(
                 container = container,
+                updateCoordinator = updateCoordinator,
                 onNavigateBack = { navController.popBackStack() },
                 onChangeFolder = { navController.navigate(Routes.PICKER) },
                 onSignedOut = {
@@ -240,4 +256,9 @@ private fun AudioReadRoot(
             )
         }
     }
+
+    AppUpdateDialogHost(
+        coordinator = updateCoordinator,
+        userToken = prefs.githubUpdateToken
+    )
 }

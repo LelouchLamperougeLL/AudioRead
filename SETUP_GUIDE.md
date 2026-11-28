@@ -105,3 +105,16 @@ $env:ANDROID_HOME = "C:\Users\sabiq\AppData\Local\Android\Sdk"
    - Open the **Shared** tab and browse **The Vault -> Audiobooks**, OR
    - Open the **Link / ID** tab and paste `1lwYch5MDCpCj4uQYJq4hZpAoc44uq1Wr`, open **The Vault -> Audiobooks**, and tap **Select "Audiobooks"**.
 3. AudioRead automatically scans your 50 book folders, groups multi-level series (*The Realm of the Elderlings*, *Mother of Learning*, etc.), pairs `.txt` chapter timestamps, and starts streaming `.m4b` audiobooks on demand.
+
+---
+
+## 7. Enabling In-App Auto-Updates (Private vs Public GitHub Repo)
+AudioRead automatically checks `LelouchLamperougeLL/AudioRead` Releases on GitHub when launched (and manually via **Settings → App Updates → Check for Updates**), prompts you with release notes, downloads the new signed `.apk`, and opens the Android installer.
+
+- **If your GitHub repository is Public:** Auto-updates work out of the box with zero extra configuration.
+- **If your GitHub repository is Private (default):** GitHub blocks unauthenticated Release API calls with HTTP 404. Pick one of these two options:
+  1. **Bake a read-only token into your builds (recommended):**
+     - On GitHub, go to **Settings (Account) → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+     - Limit **Repository access** to **Only select repositories → `AudioRead`**, and under **Repository permissions** set **Contents: Read-only** (leave everything else *No access*).
+     - Add that token to your repo's **Settings → Secrets and variables → Actions → New repository secret** named **`UPDATE_TOKEN`**, OR paste it once inside the app at **Settings → App Updates → GitHub Update Token**.
+  2. **Or make the repo Public:** Keep your personal library private on Google Drive (the codebase has no secrets or personal keys—`release.jks` and `local.properties` are gitignored).

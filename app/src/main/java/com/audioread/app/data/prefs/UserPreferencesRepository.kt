@@ -56,7 +56,9 @@ data class UserPreferences(
     val defaultPlaybackSpeed: Float = 1.0f,
     val skipBackSeconds: Int = 15,
     val skipForwardSeconds: Int = 30,
-    val keepScreenOn: Boolean = false
+    val keepScreenOn: Boolean = false,
+    val githubUpdateToken: String = "",
+    val skippedUpdateVersion: String = ""
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -74,6 +76,8 @@ class UserPreferencesRepository(private val context: Context) {
         val SKIP_BACK_SEC = intPreferencesKey("skip_back_seconds")
         val SKIP_FORWARD_SEC = intPreferencesKey("skip_forward_seconds")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val GITHUB_UPDATE_TOKEN = stringPreferencesKey("github_update_token")
+        val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -89,7 +93,9 @@ class UserPreferencesRepository(private val context: Context) {
             defaultPlaybackSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
             skipBackSeconds = prefs[Keys.SKIP_BACK_SEC] ?: 15,
             skipForwardSeconds = prefs[Keys.SKIP_FORWARD_SEC] ?: 30,
-            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
+            githubUpdateToken = prefs[Keys.GITHUB_UPDATE_TOKEN].orEmpty(),
+            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION].orEmpty()
         )
     }
 
@@ -133,5 +139,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateKeepScreenOn(enabled: Boolean) {
         context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun updateGithubToken(token: String) {
+        context.dataStore.edit { it[Keys.GITHUB_UPDATE_TOKEN] = token.trim() }
+    }
+
+    suspend fun setSkippedUpdateVersion(versionName: String) {
+        context.dataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION] = versionName.trim() }
     }
 }
