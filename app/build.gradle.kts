@@ -10,16 +10,16 @@ android {
     namespace = "com.audioread.app"
     compileSdk = 35
 
-    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.4.1").trim().removePrefix("v")
+    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.5.0").trim().removePrefix("v")
     val versionParts = rawVersionName.substringBefore("-").split(".")
         .mapNotNull { it.toIntOrNull() }
     val computedVersionCode = if (versionParts.isNotEmpty()) {
         val major = versionParts.getOrElse(0) { 1 }
-        val minor = versionParts.getOrElse(1) { 4 }
-        val patch = versionParts.getOrElse(2) { 1 }
+        val minor = versionParts.getOrElse(1) { 5 }
+        val patch = versionParts.getOrElse(2) { 0 }
         (major * 10_000 + minor * 100 + patch).coerceAtLeast(1)
     } else {
-        10_401
+        10_500
     }
 
     defaultConfig {
@@ -78,6 +78,17 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
+    sourceSets {
+        getByName("debug").assets.srcDirs("$projectDir/schemas")
+        getByName("androidTest").assets.srcDirs("$projectDir/schemas")
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -129,4 +140,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.testing)
 }

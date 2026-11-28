@@ -17,6 +17,7 @@
 -keep,includedescriptorclasses class com.audioread.app.data.parser.**$$serializer { *; }
 -keep,includedescriptorclasses class com.audioread.app.data.prefs.**$$serializer { *; }
 -keep,includedescriptorclasses class com.audioread.app.reader.**$$serializer { *; }
+-keep,includedescriptorclasses class com.audioread.app.ui.reader.**$$serializer { *; }
 -keep,includedescriptorclasses class com.audioread.app.update.**$$serializer { *; }
 -keepclassmembers class com.audioread.app.data.drive.** {
     *** Companion;
@@ -28,6 +29,9 @@
     *** Companion;
 }
 -keepclassmembers class com.audioread.app.reader.** {
+    *** Companion;
+}
+-keepclassmembers class com.audioread.app.ui.reader.** {
     *** Companion;
 }
 -keepclassmembers class com.audioread.app.update.** {

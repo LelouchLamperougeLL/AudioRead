@@ -10,9 +10,12 @@ import androidx.room.RoomDatabase
         BookEntity::class,
         BookMediaFileEntity::class,
         AudioChapterEntity::class,
-        ChapterLinkEntity::class
+        ChapterLinkEntity::class,
+        HighlightEntity::class,
+        BookmarkEntity::class,
+        VocabularyEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class AudioReadDatabase : RoomDatabase() {
@@ -20,6 +23,9 @@ abstract class AudioReadDatabase : RoomDatabase() {
     abstract fun bookMediaFileDao(): BookMediaFileDao
     abstract fun audioChapterDao(): AudioChapterDao
     abstract fun chapterLinkDao(): ChapterLinkDao
+    abstract fun highlightDao(): HighlightDao
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun vocabularyDao(): VocabularyDao
 
     companion object {
         @Volatile
@@ -31,7 +37,9 @@ abstract class AudioReadDatabase : RoomDatabase() {
                     context.applicationContext,
                     AudioReadDatabase::class.java,
                     "audioread.db"
-                ).build().also { instance = it }
+                ).addMigrations(*ALL_MIGRATIONS)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

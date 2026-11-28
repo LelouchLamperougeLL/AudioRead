@@ -41,6 +41,7 @@ data class BookEntity(
 
 @Entity(
     tableName = "book_media_files",
+    primaryKeys = ["bookId", "fileId"],
     foreignKeys = [
         ForeignKey(
             entity = BookEntity::class,
@@ -52,7 +53,7 @@ data class BookEntity(
     indices = [Index("bookId")]
 )
 data class BookMediaFileEntity(
-    @PrimaryKey val fileId: String,
+    val fileId: String,
     val bookId: String,
     val fileName: String,
     val role: String,
@@ -119,4 +120,97 @@ data class ChapterLinkEntity(
     val audioStartMs: Long,
     val audioEndMs: Long,
     val isManualOverride: Boolean = false
+)
+
+/**
+ * User-authored EPUB highlight & optional note.
+ * Intentionally has NO ForeignKey CASCADE from `books` so background rescans never delete notes.
+ */
+@Entity(
+    tableName = "highlights",
+    indices = [
+        Index("bookId"),
+        Index(value = ["bookId", "cfi"], unique = true)
+    ]
+)
+data class HighlightEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bookId: String,
+    val epubFileId: String? = null,
+    val cfi: String,
+    val text: String,
+    val note: String? = null,
+    val style: String = STYLE_SOLID,
+    val color: String = COLOR_YELLOW,
+    val chapterLabel: String? = null,
+    val progressFraction: Float? = null,
+    val createdAt: Long,
+    val updatedAt: Long
+) {
+    companion object {
+        const val STYLE_SOLID = "SOLID"
+        const val STYLE_UNDERLINE = "UNDERLINE"
+        const val STYLE_WAVY = "WAVY"
+
+        const val COLOR_YELLOW = "YELLOW"
+        const val COLOR_GREEN = "GREEN"
+        const val COLOR_BLUE = "BLUE"
+        const val COLOR_PINK = "PINK"
+        const val COLOR_PURPLE = "PURPLE"
+    }
+}
+
+/**
+ * User-authored EPUB or Audio bookmark.
+ * Intentionally has NO ForeignKey CASCADE from `books`.
+ */
+@Entity(
+    tableName = "bookmarks",
+    indices = [Index("bookId")]
+)
+data class BookmarkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bookId: String,
+    val kind: String,
+    val epubFileId: String? = null,
+    val cfi: String? = null,
+    val progressFraction: Float? = null,
+    val audioKey: String? = null,
+    val trackIndex: Int? = null,
+    val positionMs: Long? = null,
+    val label: String? = null,
+    val note: String? = null,
+    val createdAt: Long
+) {
+    companion object {
+        const val KIND_EPUB = "EPUB"
+        const val KIND_AUDIO = "AUDIO"
+    }
+}
+
+/**
+ * Saved dictionary lookup & spaced-repetition card.
+ * Intentionally has NO ForeignKey CASCADE from `books`.
+ */
+@Entity(
+    tableName = "vocabulary",
+    indices = [
+        Index(value = ["word", "language"], unique = true),
+        Index("bookId")
+    ]
+)
+data class VocabularyEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val word: String,
+    val language: String,
+    val definitionJson: String? = null,
+    val phonetic: String? = null,
+    val contextSentence: String? = null,
+    val bookId: String? = null,
+    val cfi: String? = null,
+    val createdAt: Long,
+    val reviewCount: Int = 0,
+    val lastReviewedAt: Long? = null,
+    val nextReviewAt: Long? = null,
+    val mastered: Boolean = false
 )

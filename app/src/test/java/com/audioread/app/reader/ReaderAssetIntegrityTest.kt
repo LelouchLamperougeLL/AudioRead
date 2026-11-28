@@ -16,16 +16,26 @@ class ReaderAssetIntegrityTest {
     }
 
     @Test
-    fun `bridge js imports foliate view element before creating foliate-view`() {
+    fun `bridge js imports foliate view and overlayer and exposes annotation host methods`() {
         val bridgeJs = resolveAssetFile("reader/bridge.js").readText()
         assertTrue(
             "reader/bridge.js must import '../foliate/view.js' so <foliate-view> defines view.open()",
             bridgeJs.contains("import '../foliate/view.js'")
         )
         assertTrue(
+            "reader/bridge.js must import Overlayer from '../foliate/overlayer.js'",
+            bridgeJs.contains("import { Overlayer } from '../foliate/overlayer.js'")
+        )
+        assertTrue(
             "reader/bridge.js should guard customElements definition for foliate-view",
             bridgeJs.contains("whenDefined('foliate-view')")
         )
+        listOf("setAnnotations", "addHighlight", "removeHighlight", "clearSelection").forEach { method ->
+            assertTrue(
+                "reader/bridge.js AudioReadHost should expose $method",
+                bridgeJs.contains(method)
+            )
+        }
     }
 
     @Test

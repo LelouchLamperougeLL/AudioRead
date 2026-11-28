@@ -1,6 +1,15 @@
 import '../foliate/view.js'
+import { Overlayer } from '../foliate/overlayer.js'
 
 // AudioRead Foliate-js WebView Bridge
+
+const HIGHLIGHT_COLORS = {
+    YELLOW: '#FFD54F',
+    GREEN: '#81C784',
+    BLUE: '#64B5F6',
+    PINK: '#F48FB1',
+    PURPLE: '#B39DDB',
+}
 
 function isBenignReaderError(msg) {
     if (!msg) return false
@@ -38,6 +47,68 @@ let autoScrollCarry = 0
 let lastPageFlipAnimTs = 0
 let activeFlipAnimation = null
 
+let annotationMap = new Map()
+let lastAnnotationTapTs = 0
+let selectionDebounceTimer = null
+let lastEmittedSelectionKey = ''
+
+function resolveDrawStyle(styleName, colorKey) {
+    const hex = HIGHLIGHT_COLORS[String(colorKey || 'YELLOW').toUpperCase()] || HIGHLIGHT_COLORS.YELLOW
+    switch (String(styleName || 'SOLID').toUpperCase()) {
+        case 'UNDERLINE':
+            return { func: Overlayer.underline, opts: { color: hex, width: 2.5 } }
+        case 'WAVY':
+            return { func: Overlayer.squiggly, opts: { color: hex, width: 2 } }
+        case 'SOLID':
+        default:
+            return { func: Overlayer.highlight, opts: { color: hex } }
+    }
+}
+
+function extractContextSentence(range) {
+    try {
+        const node = range?.commonAncestorContainer
+        const el = node?.nodeType === 1 ? node : node?.parentElement
+        const block = el?.closest?.('p, li, blockquote, div, dd, td, h1, h2, h3, h4, h5, h6')
+        const raw = (block?.innerText || block?.textContent || range?.toString?.() || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+        if (!raw) return ''
+        return raw.length > 320 ? raw.slice(0, 320) : raw
+    } catch (_) {
+        return ''
+    }
+}
+
+function computeSelectionViewportRect(doc, range) {
+    const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1)
+    const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1)
+    const r = range.getBoundingClientRect()
+    if (!r || (r.width === 0 && r.height === 0)) {
+        return {
+            leftFraction: 0.25,
+            topFraction: 0.4,
+            rightFraction: 0.75,
+            bottomFraction: 0.45,
+        }
+    }
+    const frame = doc?.defaultView?.frameElement
+    const frameRect = frame?.getBoundingClientRect?.()
+    const offsetLeft = frameRect ? frameRect.left : 0
+    const offsetTop = frameRect ? frameRect.top : 0
+
+    const left = Math.max(0, Math.min(vw, offsetLeft + r.left))
+    const top = Math.max(0, Math.min(vh, offsetTop + r.top))
+    const right = Math.max(left, Math.min(vw, offsetLeft + r.right))
+    const bottom = Math.max(top, Math.min(vh, offsetTop + r.bottom))
+    return {
+        leftFraction: left / vw,
+        topFraction: top / vh,
+        rightFraction: right / vw,
+        bottomFraction: bottom / vh,
+    }
+}
+
 let currentSettings = {
     background: '#F4ECD8',
     foreground: '#3B2F23',
@@ -68,8 +139,14 @@ function buildStylesCss(settings) {
         ? settings.paragraphSpacingEm
         : 0.65
     const isDark = Boolean(settings.isDark)
+    const highlightOpacity = isDark ? '0.34' : '0.38'
+    const highlightBlendMode = isDark ? 'normal' : 'multiply'
     return `
         @namespace epub "http://www.idpf.org/2007/ops";
+        :root, html {
+            --overlayer-highlight-opacity: ${highlightOpacity};
+            --overlayer-highlight-blend-mode: ${highlightBlendMode};
+        }
         html {
             color-scheme: ${isDark ? 'dark' : 'light'};
             background-color: ${settings.background} !important;
@@ -137,6 +214,14 @@ function applyRendererSettings(view, settings) {
     view.renderer.setAttribute('margin', `${settings.marginPx ?? 28}px`)
     view.renderer.setAttribute('max-column-count', '1')
     view.renderer.setStyles?.(buildStylesCss(settings))
+    document.documentElement.style.setProperty(
+        '--overlayer-highlight-opacity',
+        settings.isDark ? '0.34' : '0.38'
+    )
+    document.documentElement.style.setProperty(
+        '--overlayer-highlight-blend-mode',
+        settings.isDark ? 'normal' : 'multiply'
+    )
     document.body.style.backgroundColor = settings.background
 }
 
@@ -344,8 +429,63 @@ function attachDocumentInteractions(view, doc) {
         downTime = e.timeStamp
     }, { passive: true })
 
+    const emitSelectionState = () => {
+        if (selectionDebounceTimer) {
+            clearTimeout(selectionDebounceTimer)
+            selectionDebounceTimer = null
+        }
+        selectionDebounceTimer = setTimeout(() => {
+            selectionDebounceTimer = null
+            if (activeView !== view) return
+            try {
+                const sel = doc.getSelection?.()
+                const text = sel?.toString?.().trim() ?? ''
+                if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !text) {
+                    if (lastEmittedSelectionKey !== '') {
+                        lastEmittedSelectionKey = ''
+                        window.AndroidBridge?.onSelectionCleared?.()
+                    }
+                    return
+                }
+                const range = sel.getRangeAt(0)
+                const contents = view.renderer?.getContents?.() || []
+                const entry = contents.find(c => c.doc === doc)
+                const sectionIndex = typeof entry?.index === 'number' ? entry.index : 0
+                const cfi = view.getCFI?.(sectionIndex, range) || ''
+                if (!cfi) return
+
+                const rect = computeSelectionViewportRect(doc, range)
+                const key = `${cfi}|${rect.topFraction.toFixed(3)}|${rect.leftFraction.toFixed(3)}`
+                if (key === lastEmittedSelectionKey) return
+                lastEmittedSelectionKey = key
+
+                window.AndroidBridge?.onTextSelected?.(JSON.stringify({
+                    cfi,
+                    text,
+                    contextSentence: extractContextSentence(range),
+                    sectionIndex,
+                    rect,
+                }))
+            } catch (err) {
+                console.warn('Selection extraction error', err)
+            }
+        }, 180)
+    }
+
+    doc.addEventListener('selectionchange', emitSelectionState, false)
+    doc.addEventListener('touchend', () => {
+        setTimeout(emitSelectionState, 60)
+    }, { passive: true })
+
     doc.addEventListener('click', e => {
         if (e.target?.closest?.('a[href]')) return
+        if (performance.now() - lastAnnotationTapTs < 250) return
+        try {
+            const contents = view.renderer?.getContents?.() || []
+            const entry = contents.find(c => c.doc === doc && c.overlayer)
+            if (entry?.overlayer?.hitTest?.(e)?.[0]) return
+        } catch (_) {}
+
         const sel = doc.getSelection?.()
         if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return
 
@@ -376,6 +516,8 @@ function attachDocumentInteractions(view, doc) {
 async function openBook(epubUrl, lastCfi, settingsJson) {
     try {
         stopAutoScroll()
+        clearSelection(false)
+        annotationMap.clear()
         if (settingsJson) {
             currentSettings = { ...currentSettings, ...JSON.parse(settingsJson) }
         }
@@ -400,6 +542,41 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
             }
         })
 
+        view.addEventListener('draw-annotation', ({ detail }) => {
+            try {
+                const { draw, annotation } = detail
+                const saved = annotationMap.get(annotation?.value)
+                if (!saved) return
+                const { func, opts } = resolveDrawStyle(saved.style, saved.color)
+                draw(func, opts)
+            } catch (err) {
+                console.warn('draw-annotation failed', err)
+            }
+        })
+
+        view.addEventListener('create-overlay', ({ detail }) => {
+            const targetIndex = detail?.index
+            queueMicrotask(() => {
+                if (activeView !== view) return
+                for (const cfi of annotationMap.keys()) {
+                    try {
+                        const resolved = view.resolveNavigation(cfi)
+                        if (resolved && resolved.index === targetIndex) {
+                            view.addAnnotation({ value: cfi }).catch(() => {})
+                        }
+                    } catch (_) {}
+                }
+            })
+        })
+
+        view.addEventListener('show-annotation', ({ detail }) => {
+            lastAnnotationTapTs = performance.now()
+            const cfi = detail?.value
+            if (cfi) {
+                window.AndroidBridge?.onAnnotationTapped?.(cfi)
+            }
+        })
+
         view.addEventListener('link', e => {
             const detail = e.detail
             if (!detail || !detail.a || !detail.href) return
@@ -419,6 +596,16 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
 
         view.addEventListener('relocate', ({ detail }) => {
             if (!detail) return
+            if (lastEmittedSelectionKey !== '') {
+                const hasSelection = (view.renderer?.getContents?.() || []).some(c => {
+                    const sel = c?.doc?.getSelection?.()
+                    return sel && !sel.isCollapsed && sel.toString().trim().length > 0
+                })
+                if (!hasSelection) {
+                    lastEmittedSelectionKey = ''
+                    window.AndroidBridge?.onSelectionCleared?.()
+                }
+            }
             const payload = {
                 cfi: detail.cfi ?? '',
                 fraction: typeof detail.fraction === 'number' ? detail.fraction : 0,
@@ -602,6 +789,77 @@ function applySettings(settingsJson) {
     }
 }
 
+async function setAnnotations(annotationsJson) {
+    try {
+        const list = JSON.parse(annotationsJson) || []
+        const nextMap = new Map()
+        for (const item of list) {
+            if (item && item.cfi) {
+                nextMap.set(item.cfi, item)
+            }
+        }
+        const prevMap = annotationMap
+        annotationMap = nextMap
+        if (!activeView) return
+
+        for (const cfi of prevMap.keys()) {
+            if (!nextMap.has(cfi)) {
+                try { await activeView.deleteAnnotation({ value: cfi }) } catch (_) {}
+            }
+        }
+        for (const [cfi, item] of nextMap.entries()) {
+            const prev = prevMap.get(cfi)
+            if (!prev || prev.style !== item.style || prev.color !== item.color) {
+                try { await activeView.addAnnotation({ value: cfi }) } catch (_) {}
+            }
+        }
+    } catch (err) {
+        console.warn('setAnnotations failed', err)
+    }
+}
+
+async function addHighlight(cfi, style, color) {
+    if (!cfi) return
+    annotationMap.set(cfi, { cfi, style, color })
+    if (!activeView) return
+    try {
+        await activeView.addAnnotation({ value: cfi })
+    } catch (err) {
+        console.warn('addHighlight failed', err)
+    }
+}
+
+async function removeHighlight(cfi) {
+    if (!cfi) return
+    annotationMap.delete(cfi)
+    if (!activeView) return
+    try {
+        await activeView.deleteAnnotation({ value: cfi })
+    } catch (err) {
+        console.warn('removeHighlight failed', err)
+    }
+}
+
+function clearSelection(notifyHost = false) {
+    lastEmittedSelectionKey = ''
+    if (selectionDebounceTimer) {
+        clearTimeout(selectionDebounceTimer)
+        selectionDebounceTimer = null
+    }
+    try {
+        window.getSelection?.()?.removeAllRanges?.()
+    } catch (_) {}
+    try {
+        const contents = activeView?.renderer?.getContents?.() || []
+        for (const entry of contents) {
+            entry?.doc?.getSelection?.()?.removeAllRanges?.()
+        }
+    } catch (_) {}
+    if (notifyHost) {
+        window.AndroidBridge?.onSelectionCleared?.()
+    }
+}
+
 window.AudioReadHost = {
     openBook,
     goTo,
@@ -613,6 +871,10 @@ window.AudioReadHost = {
     startAutoScroll,
     stopAutoScroll,
     applySettings,
+    setAnnotations,
+    addHighlight,
+    removeHighlight,
+    clearSelection,
 }
 
 window.AndroidBridge?.onBridgeInitialized?.()

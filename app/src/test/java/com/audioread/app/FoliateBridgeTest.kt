@@ -17,6 +17,9 @@ class FoliateBridgeTest {
         val loadedMetadata = mutableListOf<EpubBookMetadata>()
         var autoScrollStopCount = 0
         val footnotes = mutableListOf<FootnotePayload>()
+        val selections = mutableListOf<com.audioread.app.ui.reader.ReaderSelection>()
+        var selectionClearedCount = 0
+        val tappedAnnotations = mutableListOf<String>()
 
         val bridge = FoliateBridge(
             onBridgeReadyCallback = { bridgeReadyCount++ },
@@ -28,7 +31,10 @@ class FoliateBridgeTest {
             dispatchToMain = { block -> block() },
             onBookMetadataCallback = { loadedMetadata += it },
             onAutoScrollStoppedCallback = { autoScrollStopCount++ },
-            onFootnoteClickedCallback = { footnotes += it }
+            onFootnoteClickedCallback = { footnotes += it },
+            onTextSelectedCallback = { selections += it },
+            onSelectionClearedCallback = { selectionClearedCount++ },
+            onAnnotationTappedCallback = { tappedAnnotations += it }
         )
 
         bridge.onBridgeInitialized()
@@ -77,5 +83,21 @@ class FoliateBridgeTest {
         assertEquals("4", footnotes[0].label)
         assertEquals("A chaise is a light two-wheeled carriage.", footnotes[0].text)
         assertEquals("notes.xhtml#fn4", footnotes[0].href)
+
+        bridge.onTextSelected(
+            """{"cfi":"epubcfi(/6/4!/4/8:2,/4/8:18)","text":"Grace? Are you there?","contextSentence":"Grace? Are you there?","sectionIndex":2,"rect":{"leftFraction":0.1,"topFraction":0.3,"rightFraction":0.7,"bottomFraction":0.36}}"""
+        )
+        bridge.onTextSelected("""{"cfi":"","text":"ignored"}""")
+        bridge.onTextSelected("""invalid json""")
+        bridge.onSelectionCleared()
+        bridge.onAnnotationTapped("epubcfi(/6/4!/4/8:2,/4/8:18)")
+        bridge.onAnnotationTapped("")
+
+        assertEquals(1, selections.size)
+        assertEquals("epubcfi(/6/4!/4/8:2,/4/8:18)", selections[0].cfi)
+        assertEquals("Grace? Are you there?", selections[0].text)
+        assertEquals(2, selections[0].sectionIndex)
+        assertEquals(1, selectionClearedCount)
+        assertEquals(listOf("epubcfi(/6/4!/4/8:2,/4/8:18)"), tappedAnnotations)
     }
 }

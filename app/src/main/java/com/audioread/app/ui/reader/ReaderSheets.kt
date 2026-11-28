@@ -3,7 +3,9 @@ package com.audioread.app.ui.reader
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,9 +34,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
@@ -42,6 +48,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Sync
@@ -55,6 +62,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -78,13 +86,16 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import coil.compose.AsyncImage
 import com.audioread.app.data.db.AudioChapterEntity
 import com.audioread.app.data.db.ChapterLinkEntity
+import com.audioread.app.data.db.HighlightEntity
 import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFlowMode
@@ -592,20 +603,27 @@ fun ExpandedAudioPlayerSheet(
 @Composable
 fun ChaptersAndPairingSheet(
     state: ReaderUiState,
+    initialTabIndex: Int? = null,
     onDismiss: () -> Unit,
     onJumpEpubOnly: (EpubTocItem) -> Unit,
     onJumpAudioOnly: (AudioChapterEntity) -> Unit,
     onJumpBothToLink: (ChapterLinkEntity) -> Unit,
     onRelinkChapter: (EpubTocItem, AudioChapterEntity) -> Unit,
-    onOpenBookInfo: () -> Unit
+    onOpenBookInfo: () -> Unit,
+    onJumpHighlight: (HighlightEntity) -> Unit = {},
+    onEditHighlight: (HighlightEntity) -> Unit = {},
+    onDeleteHighlight: (HighlightEntity) -> Unit = {},
+    onExportHighlightsMarkdown: () -> Unit = {}
 ) {
-    val defaultTab = when {
-        state.chapterLinks.isNotEmpty() -> 0
-        state.epubToc.isNotEmpty() -> 1
-        else -> 2
+    val defaultTab = initialTabIndex ?: when {
+        state.epubToc.isNotEmpty() -> 0
+        state.chapterLinks.isNotEmpty() -> 2
+        else -> 3
     }
-    var selectedTab by remember { mutableIntStateOf(defaultTab) }
+    var selectedTab by remember(initialTabIndex) { mutableIntStateOf(defaultTab) }
     var relinkingEpub by remember { mutableStateOf<EpubTocItem?>(null) }
+    var highlightColorFilter by remember { mutableStateOf<HighlightColor?>(null) }
+    var notesOnlyFilter by remember { mutableStateOf(false) }
 
     GlassBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -669,90 +687,35 @@ fun ChaptersAndPairingSheet(
                 }
             }
 
-            PrimaryTabRow(selectedTabIndex = selectedTab, containerColor = Color.Transparent) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 12.dp,
+                containerColor = Color.Transparent
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Paired (${state.chapterLinks.size})") }
+                    text = { Text("Contents (${state.epubToc.size})") }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Contents (${state.epubToc.size})") }
+                    text = { Text("Highlights (${state.highlights.size})") }
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    text = { Text("Paired (${state.chapterLinks.size})") }
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     text = { Text("Audio (${state.audioChapters.size})") }
                 )
             }
 
             when (selectedTab) {
                 0 -> {
-                    if (state.chapterLinks.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "No auto-paired chapters yet. Open Contents and tap the link icon next to any chapter to pair manually.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                            itemsIndexed(
-                                state.chapterLinks,
-                                key = { idx, it -> "${idx}_${it.epubChapterHref}_${it.audioChapterIndex}" }
-                            ) { _, link ->
-                                val isActive = state.currentEpubHref == link.epubChapterHref ||
-                                    state.playbackState.currentChapter?.chapterIndex == link.audioChapterIndex
-                                ListItem(
-                                    colors = ListItemDefaults.colors(
-                                        containerColor = if (isActive) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    ),
-                                    headlineContent = {
-                                        Text(link.epubChapterTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    },
-                                    supportingContent = {
-                                        Text(
-                                            "${link.audioChapterTitle} · ${formatDurationMs(link.audioStartMs)}" +
-                                                if (link.isManualOverride) " (Manual)" else "",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    trailingContent = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(onClick = {
-                                                val epubItem = state.epubToc.firstOrNull { it.href == link.epubChapterHref }
-                                                if (epubItem != null) relinkingEpub = epubItem
-                                            }) {
-                                                Icon(Icons.Rounded.Link, contentDescription = "Relink")
-                                            }
-                                            IconButton(onClick = {
-                                                onJumpBothToLink(link)
-                                                onDismiss()
-                                            }) {
-                                                Icon(Icons.Rounded.Sync, contentDescription = "Jump both")
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.clickable {
-                                        onJumpBothToLink(link)
-                                        onDismiss()
-                                    }
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            }
-                        }
-                    }
-                }
-                1 -> {
                     val linksByHref = remember(state.chapterLinks) {
                         state.chapterLinks.associateBy { it.epubChapterHref }
                     }
@@ -765,7 +728,7 @@ fun ChaptersAndPairingSheet(
                     }
                     val tocListState = rememberLazyListState()
                     LaunchedEffect(selectedTab, activeIdx) {
-                        if (selectedTab == 1 && activeIdx > 2) {
+                        if (selectedTab == 0 && activeIdx > 2) {
                             tocListState.scrollToItem((activeIdx - 2).coerceAtLeast(0))
                         }
                     }
@@ -873,7 +836,321 @@ fun ChaptersAndPairingSheet(
                         }
                     }
                 }
+                1 -> {
+                    val filteredHighlights = remember(
+                        state.highlights,
+                        highlightColorFilter,
+                        notesOnlyFilter
+                    ) {
+                        state.highlights.filter { h ->
+                            val matchesColor = highlightColorFilter == null ||
+                                HighlightColor.fromId(h.color) == highlightColorFilter
+                            val matchesNotes = !notesOnlyFilter || !h.note.isNullOrBlank()
+                            matchesColor && matchesNotes
+                        }
+                    }
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = highlightColorFilter == null && !notesOnlyFilter,
+                                    onClick = {
+                                        highlightColorFilter = null
+                                        notesOnlyFilter = false
+                                    },
+                                    label = { Text("All (${state.highlights.size})") }
+                                )
+                                FilterChip(
+                                    selected = notesOnlyFilter,
+                                    onClick = { notesOnlyFilter = !notesOnlyFilter },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.StickyNote2,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text("Notes (${state.highlights.count { !it.note.isNullOrBlank() }})")
+                                    }
+                                )
+                                HighlightColor.entries.forEach { color ->
+                                    val selected = highlightColorFilter == color
+                                    val count = state.highlights.count { HighlightColor.fromId(it.color) == color }
+                                    if (count > 0 || selected) {
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                highlightColorFilter = if (selected) null else color
+                                            },
+                                            leadingIcon = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(12.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(color.argb))
+                                                )
+                                            },
+                                            label = { Text("$count") }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (state.highlights.isNotEmpty()) {
+                                TextButton(onClick = onExportHighlightsMarkdown) {
+                                    Icon(
+                                        Icons.Rounded.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Export .md")
+                                }
+                            }
+                        }
+
+                        if (state.allBookHighlights.size > state.highlights.size) {
+                            Text(
+                                text = "Showing ${state.highlights.size} highlights for this edition (${state.allBookHighlights.size} across all editions)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        if (filteredHighlights.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (state.highlights.isEmpty()) {
+                                        "No highlights yet. Long-press any passage while reading to highlight, add notes, or jump to audio."
+                                    } else {
+                                        "No highlights match your active filter."
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(
+                                    items = filteredHighlights,
+                                    key = { it.id }
+                                ) { h ->
+                                    val hColor = HighlightColor.fromId(h.color)
+                                    val hStyle = HighlightStyle.fromId(h.style)
+                                    val swatch = Color(hColor.argb)
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                                        border = BorderStroke(1.dp, swatch.copy(alpha = 0.42f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                onJumpHighlight(h)
+                                                onDismiss()
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(swatch)
+                                                    )
+                                                    val locText = buildList {
+                                                        h.chapterLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                                        h.progressFraction?.takeIf { it > 0f }?.let {
+                                                            add("${(it * 100f).roundToInt().coerceIn(0, 100)}%")
+                                                        }
+                                                        add(hStyle.shortLabel)
+                                                    }.joinToString(" · ")
+                                                    Text(
+                                                        text = locText.ifBlank { hColor.label },
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Row {
+                                                    IconButton(
+                                                        onClick = { onEditHighlight(h) },
+                                                        modifier = Modifier.size(34.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.Edit,
+                                                            contentDescription = "Edit highlight",
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { onDeleteHighlight(h) },
+                                                        modifier = Modifier.size(34.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.DeleteOutline,
+                                                            contentDescription = "Delete highlight",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(4.dp)
+                                                        .height(42.dp)
+                                                        .clip(CircleShape)
+                                                        .background(swatch)
+                                                )
+                                                Text(
+                                                    text = h.text.trim(),
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        textDecoration = if (hStyle != HighlightStyle.SOLID) {
+                                                            TextDecoration.Underline
+                                                        } else {
+                                                            TextDecoration.None
+                                                        }
+                                                    ),
+                                                    maxLines = 4,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+
+                                            h.note?.trim()?.takeIf { it.isNotEmpty() }?.let { note ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = note,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontStyle = FontStyle.Italic,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 4,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 2 -> {
+                    if (state.chapterLinks.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "No auto-paired chapters yet. Open Contents and tap the link icon next to any chapter to pair manually.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                            itemsIndexed(
+                                state.chapterLinks,
+                                key = { idx, it -> "${idx}_${it.epubChapterHref}_${it.audioChapterIndex}" }
+                            ) { _, link ->
+                                val isActive = state.currentEpubHref == link.epubChapterHref ||
+                                    state.playbackState.currentChapter?.chapterIndex == link.audioChapterIndex
+                                ListItem(
+                                    colors = ListItemDefaults.colors(
+                                        containerColor = if (isActive) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    ),
+                                    headlineContent = {
+                                        Text(link.epubChapterTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            "${link.audioChapterTitle} · ${formatDurationMs(link.audioStartMs)}" +
+                                                if (link.isManualOverride) " (Manual)" else "",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    trailingContent = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = {
+                                                val epubItem = state.epubToc.firstOrNull { it.href == link.epubChapterHref }
+                                                if (epubItem != null) relinkingEpub = epubItem
+                                            }) {
+                                                Icon(Icons.Rounded.Link, contentDescription = "Relink")
+                                            }
+                                            IconButton(onClick = {
+                                                onJumpBothToLink(link)
+                                                onDismiss()
+                                            }) {
+                                                Icon(Icons.Rounded.Sync, contentDescription = "Jump both")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.clickable {
+                                        onJumpBothToLink(link)
+                                        onDismiss()
+                                    }
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            }
+                        }
+                    }
+                }
+                3 -> {
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
                         itemsIndexed(
                             state.audioChapters,

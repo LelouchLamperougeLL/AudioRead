@@ -1,6 +1,8 @@
 package com.audioread.app.ui.reader
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.Check
@@ -103,11 +106,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -167,9 +175,13 @@ fun ReaderScreen(
 
     var showExpandedAudio by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
+    var chaptersInitialTab by remember { mutableStateOf<Int?>(null) }
     var showMoreTypographySheet by remember { mutableStateOf(false) }
     var showBookInfoSheet by remember { mutableStateOf(false) }
     var showEditionsSheet by remember { mutableStateOf(false) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var webViewOffset by remember { mutableStateOf(IntOffset.Zero) }
+    var webViewSize by remember { mutableStateOf(IntSize.Zero) }
 
     val systemInDark = isSystemInDarkTheme()
     val effectiveTheme = remember(state.preferences, systemInDark) {
@@ -191,6 +203,60 @@ fun ReaderScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val coroutineScope = rememberCoroutineScope()
+
+    val copyQuoteText: (String) -> Unit = { quote ->
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Quote", quote.trim()))
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar("Copied quote to clipboard")
+        }
+    }
+
+    val shareQuoteText: (String) -> Unit = { quote ->
+        val title = state.bookMetadata?.title?.ifBlank { state.book?.title.orEmpty() }
+            ?: state.book?.title.orEmpty()
+        val author = state.bookMetadata?.author?.ifBlank { state.book?.author.orEmpty() }
+            ?: state.book?.author
+        val formatted = formatQuoteForShare(quote = quote, bookTitle = title, author = author)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, formatted)
+        }
+        val launched = runCatching {
+            context.startActivity(Intent.createChooser(sendIntent, "Share quote"))
+        }.isSuccess
+        if (!launched) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("No app found to share quote")
+            }
+        }
+    }
+
+    val translateQuoteText: (String) -> Unit = { quote ->
+        val trimmed = quote.trim().take(1500)
+        val processIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
+            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        }
+        val processLaunched = runCatching {
+            context.startActivity(processIntent)
+        }.isSuccess
+        if (!processLaunched) {
+            val webUri = Uri.parse(
+                "https://translate.google.com/?sl=auto&text=${Uri.encode(trimmed)}&op=translate"
+            )
+            val webLaunched = runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
+            }.isSuccess
+            if (!webLaunched) {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("No translation app or browser found")
+                }
+            }
+        }
+    }
+
     DisposableEffect(activity) {
         val win = activity?.window
         val originalBrightness = win?.attributes?.screenBrightness
@@ -228,11 +294,18 @@ fun ReaderScreen(
     }
 
     BackHandler(
-        enabled = state.activeFootnote != null ||
+        enabled = state.editingHighlight != null ||
+            state.creatingNoteForSelection != null ||
+            state.activeSelection != null ||
+            state.activeFootnote != null ||
             activeBottomTab != ReaderBottomTab.NONE ||
             state.isAutoScrolling
     ) {
         when {
+            state.editingHighlight != null || state.creatingNoteForSelection != null ->
+                viewModel.dismissHighlightEditor()
+            state.activeSelection != null ->
+                viewModel.clearSelection(foliateController)
             state.activeFootnote != null -> viewModel.dismissFootnote()
             activeBottomTab != ReaderBottomTab.NONE -> activeBottomTab = ReaderBottomTab.NONE
             state.isAutoScrolling -> viewModel.setAutoScrollEnabled(false, foliateController)
@@ -254,6 +327,10 @@ fun ReaderScreen(
         )
     }
 
+    val annotationsJs = remember(state.highlights) {
+        state.highlights.map { it.toAnnotationJs() }
+    }
+
     val hasAudio = state.book?.selectedAudioKey != null
     val readingMode = state.preferences.readingMode
     val audioActiveInMode = hasAudio && readingMode != ReadingMode.READ_ONLY
@@ -269,6 +346,7 @@ fun ReaderScreen(
                 .fillMaxSize()
                 .background(readerBgColor)
                 .padding(padding)
+                .onSizeChanged { containerSize = it }
         ) {
             val epubUrl = state.epubAssetUrl
             if (epubUrl != null) {
@@ -279,11 +357,14 @@ fun ReaderScreen(
                         settings = webSettings,
                         controller = foliateController,
                         reloadNonce = state.reloadNonce,
+                        annotations = annotationsJs,
                         onBookReady = viewModel::onBookReady,
                         onTocLoaded = viewModel::onTocLoaded,
                         onRelocate = viewModel::onRelocate,
                         onCenterTap = {
-                            if (state.activeFootnote != null) {
+                            if (state.activeSelection != null) {
+                                viewModel.clearSelection(foliateController)
+                            } else if (state.activeFootnote != null) {
                                 viewModel.dismissFootnote()
                             } else if (chromeVisible) {
                                 chromeVisible = false
@@ -297,6 +378,9 @@ fun ReaderScreen(
                         onBookMetadata = viewModel::onBookMetadata,
                         onAutoScrollStopped = viewModel::onAutoScrollStopped,
                         onFootnoteClicked = viewModel::onFootnoteClicked,
+                        onTextSelected = viewModel::onTextSelected,
+                        onSelectionCleared = viewModel::onSelectionCleared,
+                        onAnnotationTapped = viewModel::onAnnotationTapped,
                         onExternalLink = { externalUrl ->
                             val opened = runCatching {
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(externalUrl)).apply {
@@ -317,6 +401,11 @@ fun ReaderScreen(
                             .statusBarsPadding()
                             .navigationBarsPadding()
                             .padding(top = 24.dp, bottom = 24.dp)
+                            .onGloballyPositioned { coords ->
+                                val pos = coords.positionInParent()
+                                webViewOffset = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                                webViewSize = coords.size
+                            }
                     )
                 }
             }
@@ -561,6 +650,18 @@ fun ReaderScreen(
                                     )
                                     HorizontalDivider()
                                     DropdownMenuItem(
+                                        text = {
+                                            val count = state.highlights.size
+                                            Text(if (count > 0) "Highlights & Notes ($count)" else "Highlights & Notes")
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.BorderColor, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            chaptersInitialTab = 1
+                                            showChaptersSheet = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Book Info") },
                                         leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                                         onClick = {
@@ -672,7 +773,10 @@ fun ReaderScreen(
                             onPrevChapter = { viewModel.goToPreviousChapter(foliateController) },
                             onNextChapter = { viewModel.goToNextChapter(foliateController) },
                             onJumpFraction = { frac -> viewModel.jumpToBookFraction(frac, foliateController) },
-                            onOpenToc = { showChaptersSheet = true },
+                            onOpenToc = {
+                                chaptersInitialTab = null
+                                showChaptersSheet = true
+                            },
                             onSyncAudioToText = viewModel::syncAudioToCurrentText,
                             onSyncTextToAudio = { viewModel.syncTextToCurrentAudio(foliateController) }
                         )
@@ -710,7 +814,10 @@ fun ReaderScreen(
                         activeTab = activeBottomTab,
                         hasAudio = hasAudio,
                         isAudioActiveAndShown = audioActiveInMode && showAudioPill,
-                        onOpenChapters = { showChaptersSheet = true },
+                        onOpenChapters = {
+                            chaptersInitialTab = null
+                            showChaptersSheet = true
+                        },
                         onToggleTab = { target ->
                             activeBottomTab = if (activeBottomTab == target) ReaderBottomTab.NONE else target
                         },
@@ -726,6 +833,44 @@ fun ReaderScreen(
                         }
                     )
                 }
+            }
+
+            // Floating 2-Row Liquid Acoustic Glass Text Selection Toolbar
+            state.activeSelection?.let { selection ->
+                SelectionToolbarOverlay(
+                    selection = selection,
+                    containerSize = containerSize,
+                    anchorOffset = webViewOffset,
+                    anchorSize = webViewSize,
+                    initialColor = HighlightColor.fromId(state.preferences.lastHighlightColor),
+                    initialStyle = HighlightStyle.fromId(state.preferences.lastHighlightStyle),
+                    hasAudio = state.book?.selectedAudioKey != null,
+                    isDarkTheme = effectiveTheme.isDark,
+                    readerBg = readerBgColor,
+                    readerFg = readerFgColor,
+                    onStyleChanged = viewModel::updateHighlightStylePref,
+                    onQuickHighlight = { color, style ->
+                        viewModel.quickHighlightSelection(color, style, foliateController)
+                    },
+                    onAddNote = { color, style ->
+                        viewModel.openNoteEditorForSelection(color, style, foliateController)
+                    },
+                    onCopy = {
+                        copyQuoteText(selection.text)
+                        viewModel.clearSelection(foliateController)
+                    },
+                    onJumpAudio = {
+                        viewModel.jumpAudioToSelection(foliateController)
+                    },
+                    onTranslate = {
+                        translateQuoteText(selection.text)
+                        viewModel.clearSelection(foliateController)
+                    },
+                    onShare = {
+                        shareQuoteText(selection.text)
+                        viewModel.clearSelection(foliateController)
+                    }
+                )
             }
         }
     }
@@ -785,15 +930,101 @@ fun ReaderScreen(
     if (showChaptersSheet) {
         ChaptersAndPairingSheet(
             state = state,
-            onDismiss = { showChaptersSheet = false },
+            initialTabIndex = chaptersInitialTab,
+            onDismiss = {
+                showChaptersSheet = false
+                chaptersInitialTab = null
+            },
             onJumpEpubOnly = { item -> foliateController.goTo(item.href) },
             onJumpAudioOnly = { ch -> viewModel.seekToChapter(ch) },
             onJumpBothToLink = { link -> viewModel.jumpBothToLink(link, foliateController) },
             onRelinkChapter = viewModel::relinkChapter,
             onOpenBookInfo = {
                 showChaptersSheet = false
+                chaptersInitialTab = null
                 showBookInfoSheet = true
+            },
+            onJumpHighlight = { h -> viewModel.jumpToHighlight(h, foliateController) },
+            onEditHighlight = { h ->
+                showChaptersSheet = false
+                chaptersInitialTab = null
+                viewModel.openHighlightEditor(h)
+            },
+            onDeleteHighlight = { h -> viewModel.deleteHighlight(h, foliateController) },
+            onExportHighlightsMarkdown = {
+                val title = state.bookMetadata?.title?.ifBlank { state.book?.title.orEmpty() }
+                    ?: state.book?.title.orEmpty()
+                val author = state.bookMetadata?.author?.ifBlank { state.book?.author.orEmpty() }
+                    ?: state.book?.author
+                val md = formatHighlightsAsMarkdown(
+                    bookTitle = title,
+                    author = author,
+                    highlights = state.highlights
+                )
+                val exportIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/markdown"
+                    putExtra(Intent.EXTRA_SUBJECT, "${title.ifBlank { "Book" }} Highlights.md")
+                    putExtra(Intent.EXTRA_TEXT, md)
+                }
+                val launched = runCatching {
+                    context.startActivity(Intent.createChooser(exportIntent, "Export Highlights (.md)"))
+                }.isSuccess
+                if (!launched) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("No app available to export Markdown")
+                    }
+                }
             }
+        )
+    }
+
+    val editingHighlight = state.editingHighlight
+    val creatingNote = state.creatingNoteForSelection
+    if (editingHighlight != null) {
+        HighlightEditorSheet(
+            quoteText = editingHighlight.text,
+            chapterLabel = editingHighlight.chapterLabel,
+            progressFraction = editingHighlight.progressFraction,
+            initialNote = editingHighlight.note,
+            initialColor = HighlightColor.fromId(editingHighlight.color),
+            initialStyle = HighlightStyle.fromId(editingHighlight.style),
+            isExisting = true,
+            onDismiss = viewModel::dismissHighlightEditor,
+            onSave = { color, style, note ->
+                viewModel.updateExistingHighlight(
+                    highlight = editingHighlight,
+                    color = color,
+                    style = style,
+                    note = note,
+                    foliateController = foliateController
+                )
+            },
+            onDelete = {
+                viewModel.deleteHighlight(editingHighlight, foliateController)
+            },
+            onCopyQuote = { copyQuoteText(editingHighlight.text) },
+            onShareQuote = { shareQuoteText(editingHighlight.text) }
+        )
+    } else if (creatingNote != null) {
+        HighlightEditorSheet(
+            quoteText = creatingNote.text,
+            chapterLabel = state.currentEpubChapterLabel.takeIf { it.isNotBlank() },
+            progressFraction = state.currentEpubFraction.takeIf { it > 0f },
+            initialNote = null,
+            initialColor = HighlightColor.fromId(state.preferences.lastHighlightColor),
+            initialStyle = HighlightStyle.fromId(state.preferences.lastHighlightStyle),
+            isExisting = false,
+            onDismiss = viewModel::dismissHighlightEditor,
+            onSave = { color, style, note ->
+                viewModel.saveNewHighlightWithNote(
+                    color = color,
+                    style = style,
+                    note = note,
+                    foliateController = foliateController
+                )
+            },
+            onCopyQuote = { copyQuoteText(creatingNote.text) },
+            onShareQuote = { shareQuoteText(creatingNote.text) }
         )
     }
 

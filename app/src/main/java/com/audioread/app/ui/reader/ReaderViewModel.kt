@@ -9,6 +9,7 @@ import com.audioread.app.data.db.AudioChapterEntity
 import com.audioread.app.data.db.BookEntity
 import com.audioread.app.data.db.BookMediaFileEntity
 import com.audioread.app.data.db.ChapterLinkEntity
+import com.audioread.app.data.db.HighlightEntity
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFlowMode
 import com.audioread.app.data.prefs.ReaderFontFamily
@@ -64,6 +65,11 @@ data class ReaderUiState(
     val bookMetadata: EpubBookMetadata? = null,
     val isAutoScrolling: Boolean = false,
     val activeFootnote: FootnotePayload? = null,
+    val highlights: List<HighlightEntity> = emptyList(),
+    val allBookHighlights: List<HighlightEntity> = emptyList(),
+    val activeSelection: ReaderSelection? = null,
+    val editingHighlight: HighlightEntity? = null,
+    val creatingNoteForSelection: ReaderSelection? = null,
     val playbackState: PlaybackUiState = PlaybackUiState(),
     val preferences: UserPreferences = UserPreferences(),
     val errorMessage: String? = null
@@ -91,6 +97,9 @@ class ReaderViewModel(
     private val _bookMetadata = MutableStateFlow<EpubBookMetadata?>(null)
     private val _isAutoScrolling = MutableStateFlow(false)
     private val _activeFootnote = MutableStateFlow<FootnotePayload?>(null)
+    private val _activeSelection = MutableStateFlow<ReaderSelection?>(null)
+    private val _editingHighlight = MutableStateFlow<HighlightEntity?>(null)
+    private val _creatingNoteForSelection = MutableStateFlow<ReaderSelection?>(null)
     private val _errorMessage = MutableStateFlow<String?>(null)
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -102,6 +111,17 @@ class ReaderViewModel(
 
     private val bookFlow = container.libraryRepository.observeBook(bookId)
     private val mediaFilesFlow = container.libraryRepository.observeMediaFiles(bookId)
+    private val allHighlightsFlow = container.libraryRepository.observeHighlightsForBook(bookId)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val editionHighlightsFlow = bookFlow.flatMapLatest { book ->
+        val epubId = book?.selectedEpubFileId
+        if (epubId.isNullOrBlank()) {
+            container.libraryRepository.observeHighlightsForBook(bookId)
+        } else {
+            container.libraryRepository.observeHighlightsForEdition(bookId, epubId)
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val audioChaptersFlow = bookFlow.flatMapLatest { book ->
@@ -137,7 +157,12 @@ class ReaderViewModel(
         _isAutoScrolling,
         _activeFootnote,
         _reloadNonce,
-        _webViewInstanceKey
+        _webViewInstanceKey,
+        editionHighlightsFlow,
+        allHighlightsFlow,
+        _activeSelection,
+        _editingHighlight,
+        _creatingNoteForSelection
     ) { values ->
         val book = values[0] as BookEntity?
         @Suppress("UNCHECKED_CAST")
@@ -163,6 +188,13 @@ class ReaderViewModel(
         val footnote = values[17] as FootnotePayload?
         val reloadNonce = values[18] as Int
         val webViewInstanceKey = values[19] as Int
+        @Suppress("UNCHECKED_CAST")
+        val editionHighlights = values[20] as List<HighlightEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allBookHighlights = values[21] as List<HighlightEntity>
+        val activeSelection = values[22] as ReaderSelection?
+        val editingHighlight = values[23] as HighlightEntity?
+        val creatingNoteForSelection = values[24] as ReaderSelection?
 
         ReaderUiState(
             book = book,
@@ -186,6 +218,11 @@ class ReaderViewModel(
             bookMetadata = meta,
             isAutoScrolling = autoScrolling,
             activeFootnote = footnote,
+            highlights = editionHighlights,
+            allBookHighlights = allBookHighlights,
+            activeSelection = activeSelection,
+            editingHighlight = editingHighlight,
+            creatingNoteForSelection = creatingNoteForSelection,
             playbackState = playback,
             preferences = prefs,
             errorMessage = err
@@ -226,6 +263,9 @@ class ReaderViewModel(
 
     private suspend fun loadEpub(book: BookEntity, epubId: String) {
         _isBookReady.value = false
+        _activeSelection.value = null
+        _creatingNoteForSelection.value = null
+        _editingHighlight.value = null
         _errorMessage.value = null
         _isDownloading.value = true
         _downloadProgress.value = 0f
@@ -268,6 +308,8 @@ class ReaderViewModel(
         val wasMainFrameError = _errorMessage.value?.startsWith("Reader WebView load error:") == true
         _errorMessage.value = null
         _isBookReady.value = false
+        _activeSelection.value = null
+        _creatingNoteForSelection.value = null
         _reloadNonce.value += 1
         if (wasMainFrameError) {
             _webViewInstanceKey.value += 1
@@ -282,6 +324,7 @@ class ReaderViewModel(
     fun onWebViewDetached() {
         _isBookReady.value = false
         _isAutoScrolling.value = false
+        _activeSelection.value = null
     }
 
     fun onBookReady() {
@@ -341,6 +384,7 @@ class ReaderViewModel(
     fun onRenderProcessCrashed() {
         _isBookReady.value = false
         _isAutoScrolling.value = false
+        _activeSelection.value = null
         _errorMessage.value = null
         _webViewInstanceKey.value += 1
         _reloadNonce.value += 1
@@ -361,6 +405,194 @@ class ReaderViewModel(
 
     fun dismissFootnote() {
         _activeFootnote.value = null
+    }
+
+    fun onTextSelected(selection: ReaderSelection) {
+        if (selection.cfi.isBlank() || selection.text.isBlank()) {
+            _activeSelection.value = null
+            return
+        }
+        _activeFootnote.value = null
+        _activeSelection.value = selection
+    }
+
+    fun onSelectionCleared() {
+        _activeSelection.value = null
+    }
+
+    fun clearSelection(foliateController: FoliateController) {
+        _activeSelection.value = null
+        foliateController.clearSelection(false)
+    }
+
+    fun onAnnotationTapped(cfi: String) {
+        val state = uiState.value
+        val existing = state.highlights.firstOrNull { it.cfi == cfi }
+            ?: state.allBookHighlights.firstOrNull { it.cfi == cfi }
+            ?: return
+        _activeSelection.value = null
+        _creatingNoteForSelection.value = null
+        _editingHighlight.value = existing
+    }
+
+    fun updateHighlightStylePref(style: HighlightStyle) {
+        viewModelScope.launch {
+            container.preferencesRepository.updateLastHighlightStyle(style.id)
+        }
+    }
+
+    fun quickHighlightSelection(
+        color: HighlightColor,
+        style: HighlightStyle,
+        foliateController: FoliateController
+    ) {
+        val sel = _activeSelection.value ?: return
+        val state = uiState.value
+        val existingNote = state.highlights.firstOrNull { it.cfi == sel.cfi }?.note
+            ?: state.allBookHighlights.firstOrNull { it.cfi == sel.cfi }?.note
+        _activeSelection.value = null
+        foliateController.clearSelection(false)
+        foliateController.addHighlight(sel.cfi, style.id, color.id)
+
+        viewModelScope.launch {
+            container.preferencesRepository.updateLastHighlightColor(color.id)
+            container.preferencesRepository.updateLastHighlightStyle(style.id)
+            container.libraryRepository.saveHighlight(
+                bookId = bookId,
+                epubFileId = state.book?.selectedEpubFileId,
+                cfi = sel.cfi,
+                text = sel.text,
+                note = existingNote,
+                style = style.id,
+                color = color.id,
+                chapterLabel = state.currentEpubChapterLabel.takeIf { it.isNotBlank() },
+                progressFraction = state.currentEpubFraction.takeIf { it > 0f }
+            )
+        }
+    }
+
+    fun openNoteEditorForSelection(
+        color: HighlightColor,
+        style: HighlightStyle,
+        foliateController: FoliateController
+    ) {
+        val sel = _activeSelection.value ?: return
+        _activeSelection.value = null
+        foliateController.clearSelection(false)
+        val existing = uiState.value.highlights.firstOrNull { it.cfi == sel.cfi }
+            ?: uiState.value.allBookHighlights.firstOrNull { it.cfi == sel.cfi }
+        if (existing != null) {
+            _editingHighlight.value = existing
+            _creatingNoteForSelection.value = null
+        } else {
+            viewModelScope.launch {
+                container.preferencesRepository.updateLastHighlightColor(color.id)
+                container.preferencesRepository.updateLastHighlightStyle(style.id)
+            }
+            _editingHighlight.value = null
+            _creatingNoteForSelection.value = sel
+        }
+    }
+
+    fun openHighlightEditor(highlight: HighlightEntity) {
+        _activeSelection.value = null
+        _creatingNoteForSelection.value = null
+        _editingHighlight.value = highlight
+    }
+
+    fun dismissHighlightEditor() {
+        _editingHighlight.value = null
+        _creatingNoteForSelection.value = null
+    }
+
+    fun saveNewHighlightWithNote(
+        color: HighlightColor,
+        style: HighlightStyle,
+        note: String,
+        foliateController: FoliateController
+    ) {
+        val sel = _creatingNoteForSelection.value ?: return
+        val state = uiState.value
+        _creatingNoteForSelection.value = null
+        foliateController.addHighlight(sel.cfi, style.id, color.id)
+        viewModelScope.launch {
+            container.preferencesRepository.updateLastHighlightColor(color.id)
+            container.preferencesRepository.updateLastHighlightStyle(style.id)
+            container.libraryRepository.saveHighlight(
+                bookId = bookId,
+                epubFileId = state.book?.selectedEpubFileId,
+                cfi = sel.cfi,
+                text = sel.text,
+                note = note,
+                style = style.id,
+                color = color.id,
+                chapterLabel = state.currentEpubChapterLabel.takeIf { it.isNotBlank() },
+                progressFraction = state.currentEpubFraction.takeIf { it > 0f }
+            )
+            _snackbarMessages.tryEmit("Highlight saved")
+        }
+    }
+
+    fun updateExistingHighlight(
+        highlight: HighlightEntity,
+        color: HighlightColor,
+        style: HighlightStyle,
+        note: String,
+        foliateController: FoliateController
+    ) {
+        _editingHighlight.value = null
+        foliateController.addHighlight(highlight.cfi, style.id, color.id)
+        viewModelScope.launch {
+            container.preferencesRepository.updateLastHighlightColor(color.id)
+            container.preferencesRepository.updateLastHighlightStyle(style.id)
+            container.libraryRepository.updateHighlight(
+                highlight.copy(
+                    color = color.id,
+                    style = style.id,
+                    note = note
+                )
+            )
+            _snackbarMessages.tryEmit("Highlight updated")
+        }
+    }
+
+    fun deleteHighlight(highlight: HighlightEntity, foliateController: FoliateController) {
+        if (_editingHighlight.value?.id == highlight.id) {
+            _editingHighlight.value = null
+        }
+        foliateController.removeHighlight(highlight.cfi)
+        viewModelScope.launch {
+            container.libraryRepository.deleteHighlight(highlight.id)
+            _snackbarMessages.tryEmit("Highlight deleted")
+        }
+    }
+
+    fun jumpAudioToSelection(foliateController: FoliateController) {
+        val state = uiState.value
+        val target = interpolateAudioTargetForSelection(
+            currentEpubFraction = state.currentEpubFraction,
+            toc = state.epubToc,
+            currentHref = state.currentEpubHref,
+            links = state.chapterLinks,
+            audioChapters = state.audioChapters,
+            totalAudioDurationMs = state.playbackState.durationMs.takeIf { it > 0L }
+                ?: (state.book?.audioDurationMs ?: 0L)
+        )
+        clearSelection(foliateController)
+        if (target != null) {
+            container.playbackController.seekTo(
+                trackIndex = target.first,
+                positionMs = target.second,
+                autoPlay = true
+            )
+            _snackbarMessages.tryEmit("Playing audio near selected passage")
+        } else {
+            _snackbarMessages.tryEmit("No paired audio available for this book")
+        }
+    }
+
+    fun jumpToHighlight(highlight: HighlightEntity, foliateController: FoliateController) {
+        foliateController.goTo(highlight.cfi)
     }
 
     fun syncAudioToCurrentText() {

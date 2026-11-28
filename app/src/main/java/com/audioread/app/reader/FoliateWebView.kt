@@ -3,10 +3,15 @@ package com.audioread.app.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
@@ -19,6 +24,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.audioread.app.BuildConfig
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -38,6 +45,8 @@ import com.audioread.app.data.prefs.ReaderFlowMode
 import com.audioread.app.data.prefs.ReaderPageAnimation
 import com.audioread.app.data.prefs.ReaderTextAlign
 import com.audioread.app.data.prefs.ReaderTheme
+import com.audioread.app.ui.reader.HighlightAnnotationJs
+import com.audioread.app.ui.reader.ReaderSelection
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -129,7 +138,10 @@ class FoliateBridge(
     private val onAutoScrollStoppedCallback: () -> Unit = {},
     private val onFootnoteClickedCallback: (FootnotePayload) -> Unit = {},
     private val onLoadErrorCallback: (String) -> Unit = onErrorCallback,
-    private val onExternalLinkCallback: (String) -> Unit = {}
+    private val onExternalLinkCallback: (String) -> Unit = {},
+    private val onTextSelectedCallback: (ReaderSelection) -> Unit = {},
+    private val onSelectionClearedCallback: () -> Unit = {},
+    private val onAnnotationTappedCallback: (String) -> Unit = {}
 ) {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -204,6 +216,25 @@ class FoliateBridge(
     @JavascriptInterface
     fun onExternalLink(url: String) {
         postToMain { onExternalLinkCallback.invoke(url) }
+    }
+
+    @JavascriptInterface
+    fun onTextSelected(selectionJson: String) {
+        val parsed = runCatching { json.decodeFromString<ReaderSelection>(selectionJson) }
+            .getOrNull() ?: return
+        if (parsed.cfi.isBlank() || parsed.text.isBlank()) return
+        postToMain { onTextSelectedCallback.invoke(parsed) }
+    }
+
+    @JavascriptInterface
+    fun onSelectionCleared() {
+        postToMain { onSelectionClearedCallback.invoke() }
+    }
+
+    @JavascriptInterface
+    fun onAnnotationTapped(cfi: String) {
+        if (cfi.isBlank()) return
+        postToMain { onAnnotationTappedCallback.invoke(cfi) }
     }
 }
 
@@ -289,6 +320,39 @@ class FoliateController {
     fun stopAutoScroll() {
         webView?.evaluateJavascript("window.AudioReadHost && window.AudioReadHost.stopAutoScroll(false);", null)
     }
+
+    fun setAnnotations(annotations: List<HighlightAnnotationJs>) {
+        val payloadLit = JSONObject.quote(json.encodeToString(annotations))
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.setAnnotations($payloadLit);",
+            null
+        )
+    }
+
+    fun addHighlight(cfi: String, style: String, color: String) {
+        val cfiLit = JSONObject.quote(cfi)
+        val styleLit = JSONObject.quote(style)
+        val colorLit = JSONObject.quote(color)
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.addHighlight($cfiLit, $styleLit, $colorLit);",
+            null
+        )
+    }
+
+    fun removeHighlight(cfi: String) {
+        val cfiLit = JSONObject.quote(cfi)
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.removeHighlight($cfiLit);",
+            null
+        )
+    }
+
+    fun clearSelection(notifyHost: Boolean = false) {
+        webView?.evaluateJavascript(
+            "window.AudioReadHost && window.AudioReadHost.clearSelection($notifyHost);",
+            null
+        )
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -299,6 +363,7 @@ fun FoliateWebView(
     settings: ReaderWebSettings,
     controller: FoliateController,
     reloadNonce: Int = 0,
+    annotations: List<HighlightAnnotationJs> = emptyList(),
     onBookReady: () -> Unit,
     onTocLoaded: (List<EpubTocItem>) -> Unit,
     onRelocate: (RelocatePayload) -> Unit,
@@ -309,13 +374,31 @@ fun FoliateWebView(
     onAutoScrollStopped: () -> Unit = {},
     onFootnoteClicked: (FootnotePayload) -> Unit = {},
     onExternalLink: (String) -> Unit = {},
+    onTextSelected: (ReaderSelection) -> Unit = {},
+    onSelectionCleared: () -> Unit = {},
+    onAnnotationTapped: (String) -> Unit = {},
     onWebViewDetached: () -> Unit = {},
     onRenderProcessCrashed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var loadedBookKey by remember { mutableStateOf<String?>(null) }
     var bridgeInitialized by remember { mutableStateOf(false) }
+    var bookReadyForAnnotations by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    val latestOnBookReady by rememberUpdatedState(onBookReady)
+    val latestOnTocLoaded by rememberUpdatedState(onTocLoaded)
+    val latestOnRelocate by rememberUpdatedState(onRelocate)
+    val latestOnCenterTap by rememberUpdatedState(onCenterTap)
+    val latestOnError by rememberUpdatedState(onError)
+    val latestOnLoadError by rememberUpdatedState(onLoadError)
+    val latestOnBookMetadata by rememberUpdatedState(onBookMetadata)
+    val latestOnAutoScrollStopped by rememberUpdatedState(onAutoScrollStopped)
+    val latestOnFootnoteClicked by rememberUpdatedState(onFootnoteClicked)
+    val latestOnExternalLink by rememberUpdatedState(onExternalLink)
+    val latestOnTextSelected by rememberUpdatedState(onTextSelected)
+    val latestOnSelectionCleared by rememberUpdatedState(onSelectionCleared)
+    val latestOnAnnotationTapped by rememberUpdatedState(onAnnotationTapped)
 
     val bridge = remember(controller) {
         FoliateBridge(
@@ -323,16 +406,22 @@ fun FoliateWebView(
                 controller.markBridgeReady()
                 bridgeInitialized = true
             },
-            onBookReadyCallback = onBookReady,
-            onTocLoadedCallback = onTocLoaded,
-            onRelocateCallback = onRelocate,
-            onCenterTapCallback = onCenterTap,
-            onErrorCallback = onError,
-            onBookMetadataCallback = onBookMetadata,
-            onAutoScrollStoppedCallback = onAutoScrollStopped,
-            onFootnoteClickedCallback = onFootnoteClicked,
-            onLoadErrorCallback = onLoadError,
-            onExternalLinkCallback = onExternalLink
+            onBookReadyCallback = {
+                bookReadyForAnnotations = true
+                latestOnBookReady()
+            },
+            onTocLoadedCallback = { latestOnTocLoaded(it) },
+            onRelocateCallback = { latestOnRelocate(it) },
+            onCenterTapCallback = { latestOnCenterTap() },
+            onErrorCallback = { latestOnError(it) },
+            onBookMetadataCallback = { latestOnBookMetadata(it) },
+            onAutoScrollStoppedCallback = { latestOnAutoScrollStopped() },
+            onFootnoteClickedCallback = { latestOnFootnoteClicked(it) },
+            onLoadErrorCallback = { latestOnLoadError(it) },
+            onExternalLinkCallback = { latestOnExternalLink(it) },
+            onTextSelectedCallback = { latestOnTextSelected(it) },
+            onSelectionClearedCallback = { latestOnSelectionCleared() },
+            onAnnotationTappedCallback = { latestOnAnnotationTapped(it) }
         )
     }
 
@@ -340,6 +429,7 @@ fun FoliateWebView(
     LaunchedEffect(requestedBookKey, bridgeInitialized) {
         if (bridgeInitialized && epubUrl.isNotBlank() && loadedBookKey != requestedBookKey) {
             loadedBookKey = requestedBookKey
+            bookReadyForAnnotations = false
             controller.openBook(epubUrl, initialCfi, settings)
         }
     }
@@ -347,6 +437,12 @@ fun FoliateWebView(
     LaunchedEffect(settings, bridgeInitialized) {
         if (bridgeInitialized && loadedBookKey != null) {
             controller.applySettings(settings)
+        }
+    }
+
+    LaunchedEffect(annotations, bookReadyForAnnotations, bridgeInitialized) {
+        if (bridgeInitialized && bookReadyForAnnotations) {
+            controller.setAnnotations(annotations)
         }
     }
 
@@ -362,11 +458,12 @@ fun FoliateWebView(
                 context = ctx,
                 bridge = bridge,
                 bgColorInt = bgColorInt,
-                onExternalLink = { url -> mainHandler.post { onExternalLink(url) } },
+                onExternalLink = { url -> mainHandler.post { latestOnExternalLink(url) } },
                 onRenderProcessGoneCallback = {
                     mainHandler.post {
                         controller.webView = null
                         controller.isBridgeReady = false
+                        bookReadyForAnnotations = false
                         onRenderProcessCrashed()
                     }
                 }
@@ -393,7 +490,82 @@ fun FoliateWebView(
             }
             controller.webView = null
             controller.isBridgeReady = false
+            bookReadyForAnnotations = false
             onWebViewDetached()
+        }
+    }
+}
+
+@SuppressLint("ViewConstructor")
+private class SelectionSuppressingWebView(context: Context) : WebView(context) {
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? {
+        if (callback == null) return super.startActionMode(null)
+        val wrapped = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            SuppressedMenuActionModeCallback2(callback)
+        } else {
+            SuppressedMenuActionModeCallback(callback)
+        }
+        return super.startActionMode(wrapped)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+        if (callback == null) return super.startActionMode(null, type)
+        return super.startActionMode(SuppressedMenuActionModeCallback2(callback), type)
+    }
+}
+
+private class SuppressedMenuActionModeCallback(
+    private val delegate: ActionMode.Callback
+) : ActionMode.Callback {
+    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+        val created = delegate.onCreateActionMode(mode, menu)
+        menu?.clear()
+        return created
+    }
+
+    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+        delegate.onPrepareActionMode(mode, menu)
+        menu?.clear()
+        return true
+    }
+
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean =
+        delegate.onActionItemClicked(mode, item)
+
+    override fun onDestroyActionMode(mode: ActionMode?) {
+        delegate.onDestroyActionMode(mode)
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.M)
+private class SuppressedMenuActionModeCallback2(
+    private val delegate: ActionMode.Callback
+) : ActionMode.Callback2() {
+    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+        val created = delegate.onCreateActionMode(mode, menu)
+        menu?.clear()
+        return created
+    }
+
+    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+        delegate.onPrepareActionMode(mode, menu)
+        menu?.clear()
+        return true
+    }
+
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean =
+        delegate.onActionItemClicked(mode, item)
+
+    override fun onDestroyActionMode(mode: ActionMode?) {
+        delegate.onDestroyActionMode(mode)
+    }
+
+    override fun onGetContentRect(mode: ActionMode?, view: View?, outRect: Rect?) {
+        if (delegate is ActionMode.Callback2) {
+            delegate.onGetContentRect(mode, view, outRect)
+        } else {
+            super.onGetContentRect(mode, view, outRect)
         }
     }
 }
@@ -416,7 +588,7 @@ private fun createConfiguredWebView(
         .addPathHandler("/epubs/", WebViewAssetLoader.InternalStoragePathHandler(context, epubsDir))
         .build()
 
-    return WebView(context).apply {
+    return SelectionSuppressingWebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT

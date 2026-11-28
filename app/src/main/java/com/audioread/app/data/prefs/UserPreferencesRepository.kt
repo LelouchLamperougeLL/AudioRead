@@ -286,7 +286,10 @@ data class UserPreferences(
     // Updates & Auth
     val githubUpdateToken: String = "",
     val skippedUpdateVersion: String = "",
-    val driveSignedOut: Boolean = false
+    val driveSignedOut: Boolean = false,
+    // Reader Highlights
+    val lastHighlightStyle: String = "SOLID",
+    val lastHighlightColor: String = "YELLOW"
 ) {
     fun toVoiceAudioConfig(): VoiceAudioConfig = VoiceAudioConfig(
         eqEnabled = eqEnabled,
@@ -332,6 +335,8 @@ class UserPreferencesRepository(private val context: Context) {
         val GITHUB_UPDATE_TOKEN = stringPreferencesKey("github_update_token")
         val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
         val DRIVE_SIGNED_OUT = booleanPreferencesKey("drive_signed_out")
+        val LAST_HIGHLIGHT_STYLE = stringPreferencesKey("last_highlight_style")
+        val LAST_HIGHLIGHT_COLOR = stringPreferencesKey("last_highlight_color")
 
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val APP_SKIN = stringPreferencesKey("app_skin")
@@ -415,7 +420,9 @@ class UserPreferencesRepository(private val context: Context) {
             monoMixdownEnabled = prefs[Keys.MONO_MIXDOWN_ENABLED] ?: false,
             githubUpdateToken = prefs[Keys.GITHUB_UPDATE_TOKEN].orEmpty(),
             skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION].orEmpty(),
-            driveSignedOut = prefs[Keys.DRIVE_SIGNED_OUT] ?: false
+            driveSignedOut = prefs[Keys.DRIVE_SIGNED_OUT] ?: false,
+            lastHighlightStyle = prefs[Keys.LAST_HIGHLIGHT_STYLE] ?: "SOLID",
+            lastHighlightColor = prefs[Keys.LAST_HIGHLIGHT_COLOR] ?: "YELLOW"
         )
     }
 
@@ -677,5 +684,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateDriveSignedOut(signedOut: Boolean) {
         context.dataStore.edit { it[Keys.DRIVE_SIGNED_OUT] = signedOut }
+    }
+
+    suspend fun updateLastHighlightStyle(style: String) {
+        context.dataStore.edit { it[Keys.LAST_HIGHLIGHT_STYLE] = style }
+    }
+
+    suspend fun updateLastHighlightColor(color: String) {
+        context.dataStore.edit { it[Keys.LAST_HIGHLIGHT_COLOR] = color }
     }
 }

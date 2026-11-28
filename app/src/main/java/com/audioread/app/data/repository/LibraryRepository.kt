@@ -10,8 +10,14 @@ import com.audioread.app.data.db.BookDao
 import com.audioread.app.data.db.BookEntity
 import com.audioread.app.data.db.BookMediaFileDao
 import com.audioread.app.data.db.BookMediaFileEntity
+import com.audioread.app.data.db.BookmarkDao
+import com.audioread.app.data.db.BookmarkEntity
 import com.audioread.app.data.db.ChapterLinkDao
 import com.audioread.app.data.db.ChapterLinkEntity
+import com.audioread.app.data.db.HighlightDao
+import com.audioread.app.data.db.HighlightEntity
+import com.audioread.app.data.db.VocabularyDao
+import com.audioread.app.data.db.VocabularyEntity
 import androidx.room.withTransaction
 import com.audioread.app.data.drive.DriveApi
 import com.audioread.app.data.drive.LibraryScanner
@@ -103,6 +109,9 @@ class LibraryRepository(
     private val mediaFileDao: BookMediaFileDao = database.bookMediaFileDao()
     private val chapterDao: AudioChapterDao = database.audioChapterDao()
     private val linkDao: ChapterLinkDao = database.chapterLinkDao()
+    private val highlightDao: HighlightDao = database.highlightDao()
+    private val bookmarkDao: BookmarkDao = database.bookmarkDao()
+    private val vocabularyDao: VocabularyDao = database.vocabularyDao()
 
     private val scanner = LibraryScanner(driveApi)
     private val epubsDir: File
@@ -122,6 +131,84 @@ class LibraryRepository(
 
     fun observeAudioChapters(bookId: String, audioKey: String): Flow<List<AudioChapterEntity>> =
         chapterDao.observeChapters(bookId, audioKey)
+
+    fun observeHighlightsForBook(bookId: String): Flow<List<HighlightEntity>> =
+        highlightDao.observeForBook(bookId)
+
+    fun observeHighlightsForEdition(bookId: String, epubFileId: String): Flow<List<HighlightEntity>> =
+        highlightDao.observeForEdition(bookId, epubFileId)
+
+    suspend fun getHighlightsForBookOnce(bookId: String): List<HighlightEntity> =
+        highlightDao.getForBookOnce(bookId)
+
+    suspend fun saveHighlight(
+        bookId: String,
+        epubFileId: String?,
+        cfi: String,
+        text: String,
+        note: String?,
+        style: String,
+        color: String,
+        chapterLabel: String?,
+        progressFraction: Float?
+    ): HighlightEntity {
+        val now = System.currentTimeMillis()
+        val existing = highlightDao.getByCfi(bookId, cfi)
+        val cleanNote = note?.trim()?.ifEmpty { null }
+        val entity = HighlightEntity(
+            id = existing?.id ?: 0L,
+            bookId = bookId,
+            epubFileId = epubFileId ?: existing?.epubFileId,
+            cfi = cfi,
+            text = text.ifBlank { existing?.text.orEmpty() },
+            note = cleanNote,
+            style = style,
+            color = color,
+            chapterLabel = chapterLabel ?: existing?.chapterLabel,
+            progressFraction = progressFraction ?: existing?.progressFraction,
+            createdAt = existing?.createdAt ?: now,
+            updatedAt = now
+        )
+        val rowId = highlightDao.upsert(entity)
+        return if (entity.id != 0L) entity else entity.copy(id = rowId)
+    }
+
+    suspend fun updateHighlight(highlight: HighlightEntity) {
+        highlightDao.update(
+            highlight.copy(
+                note = highlight.note?.trim()?.ifEmpty { null },
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteHighlight(id: Long) {
+        highlightDao.deleteById(id)
+    }
+
+    suspend fun deleteHighlightByCfi(bookId: String, cfi: String) {
+        highlightDao.deleteByCfi(bookId, cfi)
+    }
+
+    fun observeBookmarksForBook(bookId: String): Flow<List<BookmarkEntity>> =
+        bookmarkDao.observeForBook(bookId)
+
+    suspend fun saveBookmark(bookmark: BookmarkEntity): Long =
+        bookmarkDao.insert(bookmark)
+
+    suspend fun deleteBookmark(id: Long) {
+        bookmarkDao.deleteById(id)
+    }
+
+    fun observeVocabulary(): Flow<List<VocabularyEntity>> =
+        vocabularyDao.observeAll()
+
+    suspend fun saveVocabulary(entry: VocabularyEntity): Long =
+        vocabularyDao.upsert(entry)
+
+    suspend fun deleteVocabulary(id: Long) {
+        vocabularyDao.deleteById(id)
+    }
 
     fun observeMultiFileSummaries(): Flow<Map<String, MultiFileAudioSummary>> {
         return combine(

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 data class AudioTrackSizeRow(
@@ -168,7 +169,7 @@ interface BookMediaFileDao {
     @Query("SELECT * FROM book_media_files WHERE bookId = :bookId ORDER BY role, sortOrder, fileName")
     suspend fun getFilesForBook(bookId: String): List<BookMediaFileEntity>
 
-    @Query("SELECT * FROM book_media_files WHERE fileId = :fileId")
+    @Query("SELECT * FROM book_media_files WHERE fileId = :fileId LIMIT 1")
     suspend fun getFileById(fileId: String): BookMediaFileEntity?
 
     @Query("SELECT * FROM book_media_files")
@@ -262,4 +263,93 @@ interface ChapterLinkDao {
         deleteForEpubHref(link.bookId, link.audioKey, link.epubChapterHref)
         insertAll(listOf(link.copy(isManualOverride = true)))
     }
+}
+
+@Dao
+interface HighlightDao {
+    @Query(
+        "SELECT * FROM highlights WHERE bookId = :bookId " +
+            "ORDER BY COALESCE(progressFraction, 0.0) ASC, createdAt ASC"
+    )
+    fun observeForBook(bookId: String): Flow<List<HighlightEntity>>
+
+    @Query(
+        "SELECT * FROM highlights WHERE bookId = :bookId " +
+            "AND (epubFileId = :epubFileId OR epubFileId IS NULL) " +
+            "ORDER BY COALESCE(progressFraction, 0.0) ASC, createdAt ASC"
+    )
+    fun observeForEdition(bookId: String, epubFileId: String): Flow<List<HighlightEntity>>
+
+    @Query(
+        "SELECT * FROM highlights WHERE bookId = :bookId " +
+            "ORDER BY COALESCE(progressFraction, 0.0) ASC, createdAt ASC"
+    )
+    suspend fun getForBookOnce(bookId: String): List<HighlightEntity>
+
+    @Query("SELECT * FROM highlights WHERE bookId = :bookId AND cfi = :cfi LIMIT 1")
+    suspend fun getByCfi(bookId: String, cfi: String): HighlightEntity?
+
+    @Query("SELECT * FROM highlights WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): HighlightEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(highlight: HighlightEntity): Long
+
+    @Update
+    suspend fun update(highlight: HighlightEntity)
+
+    @Query("DELETE FROM highlights WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM highlights WHERE bookId = :bookId AND cfi = :cfi")
+    suspend fun deleteByCfi(bookId: String, cfi: String)
+
+    @Query("SELECT COUNT(*) FROM highlights WHERE bookId = :bookId")
+    suspend fun countForBook(bookId: String): Int
+}
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY createdAt DESC")
+    fun observeForBook(bookId: String): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY createdAt DESC")
+    suspend fun getForBookOnce(bookId: String): List<BookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(bookmark: BookmarkEntity): Long
+
+    @Update
+    suspend fun update(bookmark: BookmarkEntity)
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface VocabularyDao {
+    @Query("SELECT * FROM vocabulary ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<VocabularyEntity>>
+
+    @Query("SELECT * FROM vocabulary WHERE bookId = :bookId ORDER BY createdAt DESC")
+    fun observeForBook(bookId: String): Flow<List<VocabularyEntity>>
+
+    @Query(
+        "SELECT * FROM vocabulary WHERE mastered = 0 " +
+            "AND (nextReviewAt IS NULL OR nextReviewAt <= :nowMs) " +
+            "ORDER BY COALESCE(nextReviewAt, createdAt) ASC"
+    )
+    fun observeDue(nowMs: Long): Flow<List<VocabularyEntity>>
+
+    @Query("SELECT * FROM vocabulary WHERE word = :word AND language = :language LIMIT 1")
+    suspend fun getByWord(word: String, language: String): VocabularyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: VocabularyEntity): Long
+
+    @Update
+    suspend fun update(entry: VocabularyEntity)
+
+    @Query("DELETE FROM vocabulary WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
