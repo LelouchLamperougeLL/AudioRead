@@ -1,5 +1,18 @@
 import '../foliate/view.js'
 
+window.addEventListener('error', event => {
+    const msg = event?.message || event?.error?.message || 'Unknown reader script error'
+    console.error('Unhandled reader error:', msg, event?.error)
+    window.AndroidBridge?.onError?.(msg)
+})
+
+window.addEventListener('unhandledrejection', event => {
+    const reason = event?.reason
+    const msg = reason?.message || String(reason || 'Unhandled reader promise rejection')
+    console.error('Unhandled reader rejection:', msg, reason)
+    window.AndroidBridge?.onError?.(msg)
+})
+
 let activeView = null
 let currentSettings = {
     background: '#F4ECD8',

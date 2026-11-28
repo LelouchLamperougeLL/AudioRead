@@ -1,6 +1,6 @@
 # WebView JavaScript bridge
--keepclassmembers class com.audioread.app.reader.FoliateBridge {
-    @android.webkit.JavascriptInterface <methods>;
+-keep class com.audioread.app.reader.FoliateBridge {
+    *;
 }
 -keepattributes JavascriptInterface
 
@@ -14,8 +14,12 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class com.audioread.app.data.drive.**$$serializer { *; }
+-keep,includedescriptorclasses class com.audioread.app.data.parser.**$$serializer { *; }
 -keep,includedescriptorclasses class com.audioread.app.reader.**$$serializer { *; }
 -keepclassmembers class com.audioread.app.data.drive.** {
+    *** Companion;
+}
+-keepclassmembers class com.audioread.app.data.parser.** {
     *** Companion;
 }
 -keepclassmembers class com.audioread.app.reader.** {

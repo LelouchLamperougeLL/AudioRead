@@ -5,14 +5,17 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.audioread.app.BuildConfig
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,48 +81,58 @@ data class ReaderWebSettings(
 }
 
 class FoliateBridge(
-    private val onBridgeReady: () -> Unit,
-    private val onBookReady: () -> Unit,
-    private val onTocLoaded: (List<EpubTocItem>) -> Unit,
-    private val onRelocate: (RelocatePayload) -> Unit,
-    private val onCenterTap: () -> Unit,
-    private val onError: (String) -> Unit
+    private val onBridgeReadyCallback: () -> Unit,
+    private val onBookReadyCallback: () -> Unit,
+    private val onTocLoadedCallback: (List<EpubTocItem>) -> Unit,
+    private val onRelocateCallback: (RelocatePayload) -> Unit,
+    private val onCenterTapCallback: () -> Unit,
+    private val onErrorCallback: (String) -> Unit,
+    private val dispatchToMain: ((() -> Unit) -> Unit)? = null
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private fun postToMain(block: () -> Unit) {
+        val custom = dispatchToMain
+        if (custom != null) {
+            custom(block)
+        } else {
+            mainHandler.post(block)
+        }
+    }
 
     @JavascriptInterface
     fun onBridgeInitialized() {
-        mainHandler.post { onBridgeReady() }
+        postToMain { onBridgeReadyCallback.invoke() }
     }
 
     @JavascriptInterface
     fun onBookReady() {
-        mainHandler.post { onBookReady() }
+        postToMain { onBookReadyCallback.invoke() }
     }
 
     @JavascriptInterface
     fun onTocLoaded(tocJson: String) {
         val parsed = runCatching { json.decodeFromString<List<EpubTocItem>>(tocJson) }
             .getOrDefault(emptyList())
-        mainHandler.post { onTocLoaded(parsed) }
+        postToMain { onTocLoadedCallback.invoke(parsed) }
     }
 
     @JavascriptInterface
     fun onRelocate(payloadJson: String) {
         val parsed = runCatching { json.decodeFromString<RelocatePayload>(payloadJson) }
             .getOrNull() ?: return
-        mainHandler.post { onRelocate(parsed) }
+        postToMain { onRelocateCallback.invoke(parsed) }
     }
 
     @JavascriptInterface
     fun onCenterTap() {
-        mainHandler.post { onCenterTap() }
+        postToMain { onCenterTapCallback.invoke() }
     }
 
     @JavascriptInterface
     fun onError(message: String) {
-        mainHandler.post { onError(message) }
+        postToMain { onErrorCallback.invoke(message) }
     }
 }
 
@@ -198,15 +211,15 @@ fun FoliateWebView(
 
     val bridge = remember(controller) {
         FoliateBridge(
-            onBridgeReady = {
+            onBridgeReadyCallback = {
                 controller.markBridgeReady()
                 bridgeInitialized = true
             },
-            onBookReady = onBookReady,
-            onTocLoaded = onTocLoaded,
-            onRelocate = onRelocate,
-            onCenterTap = onCenterTap,
-            onError = onError
+            onBookReadyCallback = onBookReady,
+            onTocLoadedCallback = onTocLoaded,
+            onRelocateCallback = onRelocate,
+            onCenterTapCallback = onCenterTap,
+            onErrorCallback = onError
         )
     }
 
@@ -259,6 +272,10 @@ private fun createConfiguredWebView(
     bridge: FoliateBridge,
     bgColorInt: Int
 ): WebView {
+    if (BuildConfig.DEBUG) {
+        WebView.setWebContentsDebuggingEnabled(true)
+    }
+
     val epubsDir = File(context.filesDir, "epubs").apply { mkdirs() }
     val assetLoader = WebViewAssetLoader.Builder()
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
@@ -285,11 +302,33 @@ private fun createConfiguredWebView(
 
         webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                consoleMessage?.let { msg ->
+                    val text = "${msg.sourceId()}:${msg.lineNumber()} ${msg.message()}"
+                    when (msg.messageLevel()) {
+                        ConsoleMessage.MessageLevel.ERROR -> Log.e("AudioReadWebView", text)
+                        ConsoleMessage.MessageLevel.WARNING -> Log.w("AudioReadWebView", text)
+                        else -> Log.d("AudioReadWebView", text)
+                    }
+                }
                 return true
             }
         }
 
         webViewClient = object : WebViewClient() {
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                val desc = error?.description?.toString().orEmpty()
+                val url = request?.url?.toString().orEmpty()
+                Log.e("AudioReadWebView", "WebView error on $url: $desc")
+                if (request?.isForMainFrame == true) {
+                    bridge.onError("Reader WebView load error: $desc")
+                }
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest
