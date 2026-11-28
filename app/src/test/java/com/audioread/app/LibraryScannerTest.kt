@@ -148,4 +148,58 @@ class LibraryScannerTest {
         assertEquals(listOf("mf_02", "mf_10"), tracks.map { it.fileId })
         assertNotNull(multi.book.selectedAudioKey)
     }
+
+    @Test
+    fun `partial folder error sets hadErrors while keeping healthy books and applies default speed only to new books`() = runTest {
+        val rootId = "root"
+        val metadata = mapOf(rootId to folder(rootId, "Audiobooks"))
+        val children = mapOf(
+            rootId to listOf(
+                folder("good_book", "[Author One] Healthy Book"),
+                folder("bad_folder", "Broken Subfolder"),
+                folder("existing_book", "[Author Two] Old Book")
+            ),
+            "good_book" to listOf(file("g_epub", "Healthy.epub", 1_000_000L)),
+            "existing_book" to listOf(file("e_epub", "Old.epub", 1_000_000L))
+        )
+
+        val apiWithOneFailure = object : DriveApi {
+            override suspend fun listChildren(folderId: String): List<DriveFile> {
+                if (folderId == "bad_folder") throw DriveApiException(403, "Forbidden")
+                return children[folderId].orEmpty()
+            }
+            override suspend fun listRootFolders(): List<DriveFile> = emptyList()
+            override suspend fun listSharedWithMeFolders(): List<DriveFile> = emptyList()
+            override suspend fun getFileMetadata(fileId: String): DriveFile =
+                metadata[fileId] ?: folder(fileId, "Library")
+            override suspend fun downloadText(fileId: String): String = ""
+            override suspend fun downloadFile(fileId: String, destFile: File, onProgress: (Long, Long) -> Unit) {}
+            override fun mediaStreamUrl(fileId: String): String = "https://example.com/$fileId"
+            override fun createRangeReader(fileId: String): ByteRangeReader = ByteRangeReader { _, _ -> ByteArray(0) }
+        }
+
+        val existingOld = BookEntity(
+            bookId = "existing_book",
+            title = "Old Book",
+            rawFolderName = "[Author Two] Old Book",
+            playbackSpeed = 1.75f
+        )
+
+        val scanner = LibraryScanner(apiWithOneFailure)
+        val outcome = scanner.scanLibraryDetailed(
+            rootFolderId = rootId,
+            existingBooks = mapOf("existing_book" to existingOld),
+            defaultPlaybackSpeed = 1.35f
+        )
+
+        assertTrue(outcome.hadErrors)
+        assertEquals(setOf("bad_folder"), outcome.failedFolderIds)
+        assertEquals(2, outcome.books.size)
+
+        val newlyAdded = outcome.books.first { it.book.bookId == "good_book" }
+        assertEquals(1.35f, newlyAdded.book.playbackSpeed, 0.001f)
+
+        val preserved = outcome.books.first { it.book.bookId == "existing_book" }
+        assertEquals(1.75f, preserved.book.playbackSpeed, 0.001f)
+    }
 }

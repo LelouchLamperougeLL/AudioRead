@@ -1,5 +1,6 @@
 package com.audioread.app.ui.reader
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -23,6 +24,9 @@ import com.audioread.app.reader.EpubBookMetadata
 import com.audioread.app.reader.FoliateController
 import com.audioread.app.reader.FootnotePayload
 import com.audioread.app.reader.RelocatePayload
+import com.audioread.app.ui.library.MultiFileAudioSummary
+import com.audioread.app.ui.library.MultiFileTrackInfo
+import com.audioread.app.ui.library.resolveMultiFileSeekTarget
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -43,6 +47,8 @@ data class ReaderUiState(
     val mediaFiles: List<BookMediaFileEntity> = emptyList(),
     val epubAssetUrl: String? = null,
     val initialCfi: String? = null,
+    val reloadNonce: Int = 0,
+    val webViewInstanceKey: Int = 0,
     val isDownloadingEpub: Boolean = false,
     val downloadProgress: Float = 0f,
     val downloadLabel: String = "",
@@ -74,6 +80,8 @@ class ReaderViewModel(
 
     private val _epubAssetUrl = MutableStateFlow<String?>(null)
     private val _initialCfi = MutableStateFlow<String?>(null)
+    private val _reloadNonce = MutableStateFlow(0)
+    private val _webViewInstanceKey = MutableStateFlow(0)
     private val _isDownloading = MutableStateFlow(false)
     private val _downloadProgress = MutableStateFlow(0f)
     private val _downloadLabel = MutableStateFlow("")
@@ -127,7 +135,9 @@ class ReaderViewModel(
         _errorMessage,
         _bookMetadata,
         _isAutoScrolling,
-        _activeFootnote
+        _activeFootnote,
+        _reloadNonce,
+        _webViewInstanceKey
     ) { values ->
         val book = values[0] as BookEntity?
         @Suppress("UNCHECKED_CAST")
@@ -151,12 +161,16 @@ class ReaderViewModel(
         val meta = values[15] as EpubBookMetadata?
         val autoScrolling = values[16] as Boolean
         val footnote = values[17] as FootnotePayload?
+        val reloadNonce = values[18] as Int
+        val webViewInstanceKey = values[19] as Int
 
         ReaderUiState(
             book = book,
             mediaFiles = files,
             epubAssetUrl = assetUrl,
             initialCfi = initCfi,
+            reloadNonce = reloadNonce,
+            webViewInstanceKey = webViewInstanceKey,
             isDownloadingEpub = downloading,
             downloadProgress = dlProg,
             downloadLabel = dlLabel,
@@ -251,9 +265,23 @@ class ReaderViewModel(
 
     fun retryLoad() {
         val book = uiState.value.book ?: return
-        preparedEpubId = null
+        val wasMainFrameError = _errorMessage.value?.startsWith("Reader WebView load error:") == true
+        _errorMessage.value = null
+        _isBookReady.value = false
+        _reloadNonce.value += 1
+        if (wasMainFrameError) {
+            _webViewInstanceKey.value += 1
+        }
         preparedAudioKey = null
+        if (_epubAssetUrl.value.isNullOrBlank()) {
+            preparedEpubId = null
+        }
         prepareBookResources(book)
+    }
+
+    fun onWebViewDetached() {
+        _isBookReady.value = false
+        _isAutoScrolling.value = false
     }
 
     fun onBookReady() {
@@ -277,7 +305,11 @@ class ReaderViewModel(
 
     fun onRelocate(payload: RelocatePayload) {
         _currentLocation.value = payload
-        if (payload.cfi.isBlank()) return
+        if (payload.cfi.isNotBlank()) {
+            _initialCfi.value = payload.cfi
+        } else {
+            return
+        }
         saveProgressJob?.cancel()
         saveProgressJob = viewModelScope.launch {
             delay(750L)
@@ -290,9 +322,29 @@ class ReaderViewModel(
         }
     }
 
+    fun onLoadError(message: String) {
+        if (isBenignWebViewError(message)) return
+        _isBookReady.value = false
+        _errorMessage.value = message
+    }
+
     fun onWebViewError(message: String) {
         if (isBenignWebViewError(message)) return
-        _errorMessage.value = message
+        if (!_isBookReady.value) {
+            _errorMessage.value = message
+        } else {
+            Log.w("ReaderViewModel", "Non-fatal reader runtime error: $message")
+            _snackbarMessages.tryEmit("Reader notice: ${message.take(120)}")
+        }
+    }
+
+    fun onRenderProcessCrashed() {
+        _isBookReady.value = false
+        _isAutoScrolling.value = false
+        _errorMessage.value = null
+        _webViewInstanceKey.value += 1
+        _reloadNonce.value += 1
+        _snackbarMessages.tryEmit("Reader recovered — restoring your page")
     }
 
     fun onBookMetadata(metadata: EpubBookMetadata) {
@@ -347,6 +399,42 @@ class ReaderViewModel(
         }
 
         // Proportional fallback when chapter titles don't match
+        val book = state.book
+        if (book?.audioType == BookEntity.AUDIO_TYPE_MULTI_FILE && state.currentEpubFraction > 0f) {
+            val trackFiles = state.mediaFiles
+                .filter { it.role == BookMediaFileEntity.ROLE_AUDIO_TRACK }
+                .sortedBy { it.sortOrder }
+            if (trackFiles.isNotEmpty()) {
+                val trackDurations = state.audioChapters
+                    .filter { it.startMs == 0L && it.endMs > 0L }
+                    .associate { it.trackIndex to it.endMs }
+                val summary = MultiFileAudioSummary(
+                    tracks = trackFiles.mapIndexed { idx, file ->
+                        val curTrackDur = if (idx == state.playbackState.currentTrackIndex && state.playbackState.durationMs > 0L) {
+                            maxOf(trackDurations[idx] ?: 0L, state.playbackState.durationMs)
+                        } else {
+                            trackDurations[idx] ?: 0L
+                        }
+                        MultiFileTrackInfo(
+                            trackIndex = idx,
+                            durationMs = curTrackDur,
+                            sizeBytes = file.sizeBytes
+                        )
+                    }
+                )
+                val target = resolveMultiFileSeekTarget(state.currentEpubFraction, summary)
+                if (target != null) {
+                    container.playbackController.seekTo(
+                        trackIndex = target.first,
+                        positionMs = target.second,
+                        autoPlay = state.playbackState.isPlaying
+                    )
+                    _snackbarMessages.tryEmit("Synced audio by reading percentage")
+                    return
+                }
+            }
+        }
+
         val dur = state.playbackState.durationMs
         if (dur > 0L && state.currentEpubFraction > 0f) {
             val targetMs = (dur * state.currentEpubFraction).toLong().coerceIn(0L, dur)
@@ -569,6 +657,8 @@ class ReaderViewModel(
     }
 
     fun togglePlayPause() = container.playbackController.togglePlayPause()
+    fun clearAudioError() = container.playbackController.clearError()
+    fun retryAudio() = container.playbackController.retryActiveBook()
     fun skipBack() = container.playbackController.skipBack(uiState.value.preferences.skipBackSeconds)
     fun skipForward() = container.playbackController.skipForward(uiState.value.preferences.skipForwardSeconds)
     fun seekTo(trackIndex: Int, positionMs: Long) =
@@ -588,7 +678,7 @@ class ReaderViewModel(
         saveProgressJob?.cancel()
         val loc = _currentLocation.value
         if (loc.cfi.isNotBlank()) {
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            container.appScope.launch {
                 container.libraryRepository.updateReadingProgress(
                     bookId = bookId,
                     cfi = loc.cfi,

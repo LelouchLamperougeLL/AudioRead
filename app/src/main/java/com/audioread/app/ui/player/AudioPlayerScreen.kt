@@ -96,7 +96,8 @@ fun AudioPlayerScreen(
     bookId: String,
     container: AppContainer,
     onNavigateBack: () -> Unit,
-    onOpenSyncedReader: (String) -> Unit
+    onOpenSyncedReader: (String) -> Unit,
+    onReauthorizeDrive: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -396,6 +397,17 @@ fun AudioPlayerScreen(
                 )
 
                 Spacer(Modifier.height(6.dp))
+
+                val playbackError = playback.errorMessage
+                if (!playbackError.isNullOrBlank()) {
+                    PlaybackErrorBanner(
+                        message = playbackError,
+                        onRetry = { container.playbackController.retryActiveBook() },
+                        onDismiss = { container.playbackController.clearError() },
+                        onReconnectDrive = onReauthorizeDrive,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
 
                 // Bottom-Anchored Frosted Glass Control Deck (ergonomic one-thumb zone, zero dead bottom void)
                 GlassPanel(

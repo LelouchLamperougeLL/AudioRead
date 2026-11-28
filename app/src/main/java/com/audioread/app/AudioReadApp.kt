@@ -12,12 +12,17 @@ import com.audioread.app.data.drive.DriveApi
 import com.audioread.app.data.drive.OkHttpDriveApiClient
 import com.audioread.app.data.prefs.UserPreferencesRepository
 import com.audioread.app.data.repository.LibraryRepository
+import com.audioread.app.data.repository.SyncCoordinator
 import com.audioread.app.playback.PlaybackController
 import com.audioread.app.update.AppUpdateManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class AppContainer(appContext: Context) {
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val authManager: GoogleAuthManager = GoogleAuthManager(appContext)
     val preferencesRepository: UserPreferencesRepository = UserPreferencesRepository(appContext)
     val database: AudioReadDatabase = AudioReadDatabase.getInstance(appContext)
@@ -34,6 +39,7 @@ class AppContainer(appContext: Context) {
 
     val driveApi: DriveApi = OkHttpDriveApiClient(authOkHttpClient)
     val libraryRepository: LibraryRepository = LibraryRepository(appContext, database, driveApi)
+    val syncCoordinator: SyncCoordinator = SyncCoordinator(appScope, libraryRepository, preferencesRepository)
     val playbackController: PlaybackController = PlaybackController(appContext, libraryRepository)
     val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)
 }

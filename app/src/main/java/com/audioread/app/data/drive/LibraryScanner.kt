@@ -3,6 +3,7 @@ package com.audioread.app.data.drive
 import com.audioread.app.data.db.BookEntity
 import com.audioread.app.data.db.BookMediaFileEntity
 import com.audioread.app.data.parser.BookMetadataParser
+import kotlinx.coroutines.CancellationException
 
 data class ScannedBookResult(
     val book: BookEntity,
@@ -14,6 +15,15 @@ data class ScanProgress(
     val booksFound: Int = 0,
     val currentFolderName: String = ""
 )
+
+data class DriveScanOutcome(
+    val books: List<ScannedBookResult>,
+    val failedFolderIds: Set<String> = emptySet(),
+    val errorMessages: List<String> = emptyList()
+) {
+    val hadErrors: Boolean
+        get() = failedFolderIds.isNotEmpty() || errorMessages.isNotEmpty()
+}
 
 class LibraryScanner(
     private val driveApi: DriveApi
@@ -35,11 +45,28 @@ class LibraryScanner(
         rootFolderId: String,
         existingBooks: Map<String, BookEntity>,
         nowEpochMs: Long = System.currentTimeMillis(),
+        onProgress: (ScanProgress) -> Unit = {},
+        defaultPlaybackSpeed: Float = 1.0f
+    ): List<ScannedBookResult> = scanLibraryDetailed(
+        rootFolderId = rootFolderId,
+        existingBooks = existingBooks,
+        nowEpochMs = nowEpochMs,
+        defaultPlaybackSpeed = defaultPlaybackSpeed,
+        onProgress = onProgress
+    ).books
+
+    suspend fun scanLibraryDetailed(
+        rootFolderId: String,
+        existingBooks: Map<String, BookEntity>,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        defaultPlaybackSpeed: Float = 1.0f,
         onProgress: (ScanProgress) -> Unit = {}
-    ): List<ScannedBookResult> {
+    ): DriveScanOutcome {
         val resolvedRootId = resolveTargetFolderId(rootFolderId)
         val visitedFolders = mutableSetOf<String>()
         val results = mutableListOf<ScannedBookResult>()
+        val failedFolderIds = mutableSetOf<String>()
+        val errorMessages = mutableListOf<String>()
         var foldersVisited = 0
 
         suspend fun walkFolder(
@@ -51,7 +78,16 @@ class LibraryScanner(
             foldersVisited++
             onProgress(ScanProgress(foldersVisited, results.size, folderName))
 
-            val children = driveApi.listChildren(folderId)
+            val children = try {
+                driveApi.listChildren(folderId)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                failedFolderIds += folderId
+                errorMessages += (e.localizedMessage ?: "Failed to list folder $folderName")
+                return
+            }
+
             val subFolders = mutableListOf<DriveFile>()
             val files = mutableListOf<DriveFile>()
 
@@ -71,6 +107,7 @@ class LibraryScanner(
                 ancestors = ancestors,
                 hasMapsSubfolder = hasMapsSubfolder,
                 existingBook = existingBooks[folderId],
+                defaultPlaybackSpeed = defaultPlaybackSpeed,
                 nowEpochMs = nowEpochMs
             )
 
@@ -102,7 +139,13 @@ class LibraryScanner(
             }
         }
 
-        val rootMeta = runCatching { driveApi.getFileMetadata(resolvedRootId) }.getOrNull()
+        val rootMeta = try {
+            driveApi.getFileMetadata(resolvedRootId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        }
         val rootName = rootMeta?.name ?: "Library"
         walkFolder(
             folderId = resolvedRootId,
@@ -110,17 +153,28 @@ class LibraryScanner(
             ancestors = emptyList()
         )
 
-        return results.sortedWith(
+        val sorted = results.sortedWith(
             compareBy<ScannedBookResult>(
                 { it.book.seriesSortKey },
                 { it.book.bookSortKey },
                 { it.book.title.lowercase() }
             )
         )
+        return DriveScanOutcome(
+            books = sorted,
+            failedFolderIds = failedFolderIds,
+            errorMessages = errorMessages
+        )
     }
 
     private suspend fun resolveTargetFolderId(folderId: String): String {
-        val meta = runCatching { driveApi.getFileMetadata(folderId) }.getOrNull() ?: return folderId
+        val meta = try {
+            driveApi.getFileMetadata(folderId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        } ?: return folderId
         return meta.effectiveId
     }
 
@@ -131,6 +185,7 @@ class LibraryScanner(
         ancestors: List<AncestorInfo>,
         hasMapsSubfolder: Boolean,
         existingBook: BookEntity?,
+        defaultPlaybackSpeed: Float,
         nowEpochMs: Long
     ): ScannedBookResult? {
         val epubs = files.filter { ext(it.name) == "epub" }
@@ -296,7 +351,7 @@ class LibraryScanner(
             lastAudioTrackIndex = existingBook?.lastAudioTrackIndex ?: 0,
             lastAudioPositionMs = existingBook?.lastAudioPositionMs ?: 0L,
             audioDurationMs = existingBook?.audioDurationMs ?: 0L,
-            playbackSpeed = existingBook?.playbackSpeed ?: 1.0f,
+            playbackSpeed = existingBook?.playbackSpeed ?: defaultPlaybackSpeed,
             lastOpenedEpochMs = existingBook?.lastOpenedEpochMs ?: 0L,
             syncedEpochMs = nowEpochMs
         )

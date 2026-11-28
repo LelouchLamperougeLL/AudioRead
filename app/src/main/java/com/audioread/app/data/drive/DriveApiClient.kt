@@ -2,6 +2,7 @@ package com.audioread.app.data.drive
 
 import com.audioread.app.data.parser.ByteRangeReader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -71,14 +72,7 @@ class OkHttpDriveApiClient(
             .build()
 
         val request = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw DriveApiException(
-                    response.code,
-                    "Drive metadata failed (${response.code}): ${bodyStr.take(300)}"
-                )
-            }
+        executeJsonCallWithRetry(request, "Drive metadata failed") { bodyStr ->
             json.decodeFromString<DriveFile>(bodyStr)
         }
     }
@@ -201,14 +195,7 @@ class OkHttpDriveApiClient(
                 urlBuilder.addQueryParameter("pageToken", pageToken)
             }
             val request = Request.Builder().url(urlBuilder.build()).get().build()
-            val page = okHttpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw DriveApiException(
-                        response.code,
-                        "Drive list failed (${response.code}): ${bodyStr.take(300)}"
-                    )
-                }
+            val page = executeJsonCallWithRetry(request, "Drive list failed") { bodyStr ->
                 json.decodeFromString<DriveFileList>(bodyStr)
             }
             results += page.files
@@ -216,6 +203,56 @@ class OkHttpDriveApiClient(
         } while (!pageToken.isNullOrBlank())
 
         results
+    }
+
+    private suspend fun <T> executeJsonCallWithRetry(
+        request: Request,
+        errorPrefix: String,
+        parse: (String) -> T
+    ): T {
+        val maxAttempts = 4
+        var lastError: Exception? = null
+        for (attempt in 0 until maxAttempts) {
+            var retryDelayMs: Long? = null
+            val response = try {
+                okHttpClient.newCall(request).execute()
+            } catch (e: IOException) {
+                lastError = e
+                if (attempt >= maxAttempts - 1) throw e
+                retryDelayMs = 500L shl attempt
+                null
+            }
+
+            if (response != null) {
+                response.use { res ->
+                    val bodyStr = res.body?.string().orEmpty()
+                    if (res.isSuccessful) {
+                        return parse(bodyStr)
+                    }
+                    val code = res.code
+                    val ex = DriveApiException(
+                        code,
+                        "$errorPrefix ($code): ${bodyStr.take(300)}"
+                    )
+                    lastError = ex
+                    val isTransient = code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+                    if (!isTransient || attempt >= maxAttempts - 1) {
+                        throw ex
+                    }
+                    retryDelayMs = parseRetryAfterMs(res.header("Retry-After")) ?: (500L shl attempt)
+                }
+            }
+
+            if (retryDelayMs != null) {
+                delay(retryDelayMs)
+            }
+        }
+        throw (lastError ?: IOException("$errorPrefix after retries"))
+    }
+
+    private fun parseRetryAfterMs(raw: String?): Long? {
+        val seconds = raw?.trim()?.toLongOrNull() ?: return null
+        return (seconds * 1_000L).coerceIn(500L, 10_000L)
     }
 
     private fun sanitizeDriveId(raw: String): String {

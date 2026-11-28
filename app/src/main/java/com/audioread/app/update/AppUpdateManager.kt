@@ -45,7 +45,7 @@ class AppUpdateManager(
         get() = File(appContext.cacheDir, "updates").apply { mkdirs() }
 
     fun effectiveToken(userToken: String): String {
-        return userToken.trim().ifEmpty { BuildConfig.GITHUB_UPDATE_TOKEN.trim() }
+        return userToken.trim()
     }
 
     suspend fun checkForUpdate(

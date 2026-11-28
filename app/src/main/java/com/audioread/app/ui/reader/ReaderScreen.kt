@@ -3,7 +3,10 @@ package com.audioread.app.ui.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -87,10 +90,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -146,7 +152,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 fun ReaderScreen(
     viewModel: ReaderViewModel,
     onNavigateBack: () -> Unit,
-    onOpenFullPlayer: (() -> Unit)? = null
+    onOpenFullPlayer: (() -> Unit)? = null,
+    onReauthorizeDrive: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val foliateController = remember { FoliateController() }
@@ -183,6 +190,7 @@ fun ReaderScreen(
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val coroutineScope = rememberCoroutineScope()
     DisposableEffect(activity) {
         val win = activity?.window
         val originalBrightness = win?.attributes?.screenBrightness
@@ -209,12 +217,25 @@ fun ReaderScreen(
     DisposableEffect(Unit) {
         onDispose {
             foliateController.stopAutoScroll()
+            viewModel.onAutoScrollStopped()
         }
     }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    BackHandler(
+        enabled = state.activeFootnote != null ||
+            activeBottomTab != ReaderBottomTab.NONE ||
+            state.isAutoScrolling
+    ) {
+        when {
+            state.activeFootnote != null -> viewModel.dismissFootnote()
+            activeBottomTab != ReaderBottomTab.NONE -> activeBottomTab = ReaderBottomTab.NONE
+            state.isAutoScrolling -> viewModel.setAutoScrollEnabled(false, foliateController)
         }
     }
 
@@ -251,34 +272,53 @@ fun ReaderScreen(
         ) {
             val epubUrl = state.epubAssetUrl
             if (epubUrl != null) {
-                FoliateWebView(
-                    epubUrl = epubUrl,
-                    initialCfi = state.initialCfi,
-                    settings = webSettings,
-                    controller = foliateController,
-                    onBookReady = viewModel::onBookReady,
-                    onTocLoaded = viewModel::onTocLoaded,
-                    onRelocate = viewModel::onRelocate,
-                    onCenterTap = {
-                        if (state.activeFootnote != null) {
-                            viewModel.dismissFootnote()
-                        } else if (chromeVisible) {
-                            chromeVisible = false
-                            activeBottomTab = ReaderBottomTab.NONE
-                        } else {
-                            chromeVisible = true
-                        }
-                    },
-                    onError = viewModel::onWebViewError,
-                    onBookMetadata = viewModel::onBookMetadata,
-                    onAutoScrollStopped = viewModel::onAutoScrollStopped,
-                    onFootnoteClicked = viewModel::onFootnoteClicked,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(top = 24.dp, bottom = 24.dp)
-                )
+                key(state.webViewInstanceKey) {
+                    FoliateWebView(
+                        epubUrl = epubUrl,
+                        initialCfi = state.initialCfi,
+                        settings = webSettings,
+                        controller = foliateController,
+                        reloadNonce = state.reloadNonce,
+                        onBookReady = viewModel::onBookReady,
+                        onTocLoaded = viewModel::onTocLoaded,
+                        onRelocate = viewModel::onRelocate,
+                        onCenterTap = {
+                            if (state.activeFootnote != null) {
+                                viewModel.dismissFootnote()
+                            } else if (chromeVisible) {
+                                chromeVisible = false
+                                activeBottomTab = ReaderBottomTab.NONE
+                            } else {
+                                chromeVisible = true
+                            }
+                        },
+                        onError = viewModel::onWebViewError,
+                        onLoadError = viewModel::onLoadError,
+                        onBookMetadata = viewModel::onBookMetadata,
+                        onAutoScrollStopped = viewModel::onAutoScrollStopped,
+                        onFootnoteClicked = viewModel::onFootnoteClicked,
+                        onExternalLink = { externalUrl ->
+                            val opened = runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(externalUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            }.isSuccess
+                            if (!opened) {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("No app found to open link")
+                                }
+                            }
+                        },
+                        onWebViewDetached = viewModel::onWebViewDetached,
+                        onRenderProcessCrashed = viewModel::onRenderProcessCrashed,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(top = 24.dp, bottom = 24.dp)
+                    )
+                }
             }
 
             // Subtle Running Chapter Header (top-left) when reading distraction-free
@@ -690,6 +730,13 @@ fun ReaderScreen(
         }
     }
 
+    LaunchedEffect(state.playbackState.errorMessage, showExpandedAudio) {
+        val err = state.playbackState.errorMessage
+        if (!err.isNullOrBlank() && !showExpandedAudio) {
+            snackbarHostState.showSnackbar(err)
+        }
+    }
+
     if (showExpandedAudio) {
         ExpandedAudioPlayerSheet(
             state = state,
@@ -728,7 +775,10 @@ fun ReaderScreen(
                     viewModel.updateReadingMode(ReadingMode.AUDIO_ONLY)
                     onOpenFullPlayer()
                 }
-            } else null
+            } else null,
+            onRetryAudio = viewModel::retryAudio,
+            onDismissAudioError = viewModel::clearAudioError,
+            onReauthorizeDrive = onReauthorizeDrive
         )
     }
 

@@ -197,4 +197,12 @@ class AppUpdateManagerTest {
             assertTrue(e.message?.contains("not a valid APK") == true)
         }
     }
+
+    @Test
+    fun `effectiveToken uses only trimmed user token without baked-in secret`() {
+        val manager = AppUpdateManager(fakeContext, OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        assertEquals("", manager.effectiveToken(""))
+        assertEquals("", manager.effectiveToken("   "))
+        assertEquals("ghp_user_pat", manager.effectiveToken("  ghp_user_pat  "))
+    }
 }

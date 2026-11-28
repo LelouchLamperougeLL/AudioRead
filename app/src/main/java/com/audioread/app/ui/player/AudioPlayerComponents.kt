@@ -103,6 +103,7 @@ import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.playback.SeekHistoryEntry
 import com.audioread.app.ui.common.formatDurationMs
 import com.audioread.app.ui.theme.GlassBottomSheet
+import com.audioread.app.ui.theme.GlassPanel
 import com.audioread.app.ui.theme.GlassSectionButton
 import com.audioread.app.ui.theme.GlassTokens
 import java.util.Locale
@@ -1147,6 +1148,74 @@ fun ReadingModeSwitcherPill(
                             maxLines = 1
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaybackErrorBanner(
+    message: String,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    onReconnectDrive: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val looksAuthRelated = remember(message) {
+        message.contains("401") ||
+            message.contains("403") ||
+            message.contains("auth", ignoreCase = true) ||
+            message.contains("token", ignoreCase = true) ||
+            message.contains("drive", ignoreCase = true)
+    }
+
+    GlassPanel(
+        shape = RoundedCornerShape(18.dp),
+        accentTint = MaterialTheme.colorScheme.error,
+        fillOverride = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
+        shadowElevation = 10.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (looksAuthRelated && onReconnectDrive != null) {
+                    TextButton(onClick = onReconnectDrive) {
+                        Text(
+                            text = "Reconnect Drive",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = "Dismiss",
+                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.82f)
+                    )
+                }
+                TextButton(onClick = onRetry) {
+                    Text(
+                        text = "Retry",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

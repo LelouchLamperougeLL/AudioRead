@@ -409,6 +409,14 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
             }
         })
 
+        view.addEventListener('external-link', e => {
+            const href = e?.detail?.href
+            if (href && window.AndroidBridge?.onExternalLink) {
+                e.preventDefault?.()
+                window.AndroidBridge.onExternalLink(String(href))
+            }
+        })
+
         view.addEventListener('relocate', ({ detail }) => {
             if (!detail) return
             const payload = {
@@ -476,7 +484,12 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
         window.AndroidBridge?.onBookReady?.()
     } catch (err) {
         console.error('openBook failed', err)
-        window.AndroidBridge?.onError?.(err?.message ?? String(err))
+        const msg = err?.message ?? String(err)
+        if (window.AndroidBridge?.onLoadError) {
+            window.AndroidBridge.onLoadError(msg)
+        } else {
+            window.AndroidBridge?.onError?.(msg)
+        }
     }
 }
 

@@ -17,8 +17,139 @@ data class LibrarySection(
     val books: List<BookEntity>
 )
 
-fun computeBookProgressFraction(book: BookEntity): Float {
-    val audioFraction = if (book.audioDurationMs > 0L && book.lastAudioPositionMs > 0L) {
+data class MultiFileTrackInfo(
+    val trackIndex: Int,
+    val durationMs: Long = 0L,
+    val sizeBytes: Long = 0L
+)
+
+data class MultiFileAudioSummary(
+    val tracks: List<MultiFileTrackInfo>
+) {
+    val totalKnownDurationMs: Long?
+        get() = if (tracks.isNotEmpty() && tracks.all { it.durationMs > 0L }) {
+            tracks.sumOf { it.durationMs }
+        } else {
+            null
+        }
+}
+
+data class MultiFileProgressResult(
+    val fraction: Float,
+    val completedMs: Long?,
+    val totalMs: Long?
+)
+
+fun computeMultiFileBookProgress(
+    trackIndex: Int,
+    positionMs: Long,
+    currentTrackDurationMs: Long,
+    summary: MultiFileAudioSummary
+): MultiFileProgressResult {
+    val ordered = summary.tracks.sortedBy { it.trackIndex }
+    if (ordered.isEmpty()) {
+        val dur = currentTrackDurationMs.coerceAtLeast(0L)
+        val pos = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        val frac = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+        return MultiFileProgressResult(
+            fraction = frac,
+            completedMs = if (dur > 0L) pos else null,
+            totalMs = if (dur > 0L) dur else null
+        )
+    }
+
+    val activeListIdx = ordered.indexOfFirst { it.trackIndex == trackIndex }
+        .takeIf { it >= 0 } ?: trackIndex.coerceIn(0, ordered.lastIndex)
+
+    val effectiveDurations = ordered.mapIndexed { idx, track ->
+        if (idx == activeListIdx) maxOf(track.durationMs, currentTrackDurationMs) else track.durationMs
+    }
+    val curDur = effectiveDurations[activeListIdx].coerceAtLeast(0L)
+    val clampedPos = if (curDur > 0L) positionMs.coerceIn(0L, curDur) else positionMs.coerceAtLeast(0L)
+    val currentTrackFrac = if (curDur > 0L) (clampedPos.toFloat() / curDur.toFloat()).coerceIn(0f, 1f) else 0f
+
+    if (effectiveDurations.all { it > 0L }) {
+        val totalMs = effectiveDurations.sum()
+        val beforeMs = effectiveDurations.take(activeListIdx).sum()
+        val completedMs = (beforeMs + clampedPos).coerceIn(0L, totalMs)
+        val frac = if (totalMs > 0L) (completedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
+        return MultiFileProgressResult(fraction = frac, completedMs = completedMs, totalMs = totalMs)
+    }
+
+    if (ordered.all { it.sizeBytes > 0L }) {
+        val totalBytes = ordered.sumOf { it.sizeBytes }
+        val bytesBefore = ordered.take(activeListIdx).sumOf { it.sizeBytes }.toDouble()
+        val curBytes = ordered[activeListIdx].sizeBytes.toDouble()
+        val completedBytes = bytesBefore + curBytes * currentTrackFrac.toDouble()
+        val frac = if (totalBytes > 0L) (completedBytes / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+        return MultiFileProgressResult(fraction = frac, completedMs = null, totalMs = null)
+    }
+
+    val frac = ((activeListIdx.toFloat() + currentTrackFrac) / ordered.size.toFloat()).coerceIn(0f, 1f)
+    return MultiFileProgressResult(fraction = frac, completedMs = null, totalMs = null)
+}
+
+fun resolveMultiFileSeekTarget(
+    targetFraction: Float,
+    summary: MultiFileAudioSummary
+): Pair<Int, Long>? {
+    val ordered = summary.tracks.sortedBy { it.trackIndex }
+    if (ordered.isEmpty()) return null
+    val clamped = targetFraction.coerceIn(0f, 1f)
+
+    if (ordered.all { it.durationMs > 0L }) {
+        val totalMs = ordered.sumOf { it.durationMs }
+        var remaining = (clamped.toDouble() * totalMs.toDouble()).roundToLong().coerceIn(0L, totalMs)
+        for ((idx, track) in ordered.withIndex()) {
+            if (remaining <= track.durationMs || idx == ordered.lastIndex) {
+                return track.trackIndex to remaining.coerceIn(0L, track.durationMs)
+            }
+            remaining -= track.durationMs
+        }
+    }
+
+    if (ordered.all { it.sizeBytes > 0L }) {
+        val totalBytes = ordered.sumOf { it.sizeBytes }
+        var remaining = clamped.toDouble() * totalBytes.toDouble()
+        for ((idx, track) in ordered.withIndex()) {
+            val size = track.sizeBytes.toDouble()
+            if (remaining <= size || idx == ordered.lastIndex) {
+                val localFrac = if (size > 0.0) (remaining / size).toFloat().coerceIn(0f, 1f) else 0f
+                val posMs = if (track.durationMs > 0L) (localFrac * track.durationMs.toFloat()).roundToLong() else 0L
+                return track.trackIndex to posMs
+            }
+            remaining -= size
+        }
+    }
+
+    val scaled = clamped * ordered.size.toFloat()
+    val listIdx = scaled.toInt().coerceIn(0, ordered.lastIndex)
+    val localFrac = (scaled - listIdx.toFloat()).coerceIn(0f, 1f)
+    val track = ordered[listIdx]
+    val posMs = if (track.durationMs > 0L) (localFrac * track.durationMs.toFloat()).roundToLong() else 0L
+    return track.trackIndex to posMs
+}
+
+fun computeBookProgressFraction(
+    book: BookEntity,
+    multiFileSummary: MultiFileAudioSummary? = null
+): Float {
+    val audioFraction = if (
+        book.audioType == BookEntity.AUDIO_TYPE_MULTI_FILE &&
+        multiFileSummary != null &&
+        multiFileSummary.tracks.size > 1
+    ) {
+        if (book.lastAudioTrackIndex == 0 && book.lastAudioPositionMs <= 0L) {
+            0f
+        } else {
+            computeMultiFileBookProgress(
+                trackIndex = book.lastAudioTrackIndex,
+                positionMs = book.lastAudioPositionMs,
+                currentTrackDurationMs = book.audioDurationMs,
+                summary = multiFileSummary
+            ).fraction
+        }
+    } else if (book.audioDurationMs > 0L && book.lastAudioPositionMs > 0L) {
         (book.lastAudioPositionMs.toFloat() / book.audioDurationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
@@ -27,16 +158,48 @@ fun computeBookProgressFraction(book: BookEntity): Float {
     return maxOf(audioFraction, epubFraction)
 }
 
-fun computeRemainingAudioMs(book: BookEntity, speedAdjusted: Boolean): Long? {
-    if (book.selectedAudioKey.isNullOrBlank() || book.audioDurationMs <= 0L) return null
-    val rawRemaining = (book.audioDurationMs - book.lastAudioPositionMs).coerceAtLeast(0L)
+fun computeRemainingAudioMs(
+    book: BookEntity,
+    speedAdjusted: Boolean,
+    multiFileSummary: MultiFileAudioSummary? = null
+): Long? {
+    if (book.selectedAudioKey.isNullOrBlank()) return null
+    val rawRemaining = if (
+        book.audioType == BookEntity.AUDIO_TYPE_MULTI_FILE &&
+        multiFileSummary != null &&
+        multiFileSummary.tracks.size > 1
+    ) {
+        val progress = computeMultiFileBookProgress(
+            trackIndex = book.lastAudioTrackIndex,
+            positionMs = book.lastAudioPositionMs,
+            currentTrackDurationMs = book.audioDurationMs,
+            summary = multiFileSummary
+        )
+        val total = progress.totalMs
+        val completed = progress.completedMs
+        if (total != null && completed != null && total > 0L) {
+            (total - completed).coerceAtLeast(0L)
+        } else if (book.audioDurationMs > 0L) {
+            // Current track only remaining until all track durations are populated
+            null
+        } else {
+            null
+        }
+    } else {
+        if (book.audioDurationMs <= 0L) return null
+        (book.audioDurationMs - book.lastAudioPositionMs).coerceAtLeast(0L)
+    } ?: return null
+
     if (!speedAdjusted) return rawRemaining
     val speed = book.playbackSpeed.coerceIn(0.5f, 3.0f)
     return (rawRemaining.toDouble() / speed.toDouble()).roundToLong()
 }
 
-fun classifyBookStatus(book: BookEntity): BookReadingStatus {
-    val progress = computeBookProgressFraction(book)
+fun classifyBookStatus(
+    book: BookEntity,
+    multiFileSummary: MultiFileAudioSummary? = null
+): BookReadingStatus {
+    val progress = computeBookProgressFraction(book, multiFileSummary)
     return when {
         progress >= 0.98f -> BookReadingStatus.COMPLETED
         book.lastOpenedEpochMs > 0L || progress > 0f -> BookReadingStatus.IN_PROGRESS
@@ -54,15 +217,23 @@ fun resolveGridColumnCount(configuredColumns: Int, screenWidthDp: Int): Int {
     }
 }
 
-fun buildBookComparator(sortBy: LibrarySortBy, thenBy: LibrarySortBy): Comparator<BookEntity> {
+fun buildBookComparator(
+    sortBy: LibrarySortBy,
+    thenBy: LibrarySortBy,
+    multiFileSummaries: Map<String, MultiFileAudioSummary> = emptyMap()
+): Comparator<BookEntity> {
     fun singleComparator(criterion: LibrarySortBy): Comparator<BookEntity> = when (criterion) {
         LibrarySortBy.LAST_USED -> compareByDescending<BookEntity> { it.lastOpenedEpochMs }
         LibrarySortBy.NAME -> compareBy<BookEntity, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
         LibrarySortBy.AUTHOR -> compareBy<BookEntity, String>(String.CASE_INSENSITIVE_ORDER) {
             it.author?.ifBlank { "zzzz" } ?: "zzzz"
         }
-        LibrarySortBy.PROGRESS -> compareByDescending<BookEntity> { computeBookProgressFraction(it) }
-        LibrarySortBy.DURATION -> compareByDescending<BookEntity> { it.audioDurationMs }
+        LibrarySortBy.PROGRESS -> compareByDescending<BookEntity> {
+            computeBookProgressFraction(it, multiFileSummaries[it.bookId])
+        }
+        LibrarySortBy.DURATION -> compareByDescending<BookEntity> { book ->
+            multiFileSummaries[book.bookId]?.totalKnownDurationMs ?: book.audioDurationMs
+        }
     }
 
     val primary = singleComparator(sortBy)
@@ -80,10 +251,11 @@ fun buildLibrarySections(
     books: List<BookEntity>,
     groupBy: LibraryGroupBy,
     sortBy: LibrarySortBy,
-    thenBy: LibrarySortBy
+    thenBy: LibrarySortBy,
+    multiFileSummaries: Map<String, MultiFileAudioSummary> = emptyMap()
 ): List<LibrarySection> {
     if (books.isEmpty()) return emptyList()
-    val comparator = buildBookComparator(sortBy, thenBy)
+    val comparator = buildBookComparator(sortBy, thenBy, multiFileSummaries)
 
     return when (groupBy) {
         LibraryGroupBy.NONE -> {
@@ -117,7 +289,7 @@ fun buildLibrarySections(
                 BookReadingStatus.UNSTARTED,
                 BookReadingStatus.COMPLETED
             )
-            val grouped = books.groupBy { classifyBookStatus(it) }
+            val grouped = books.groupBy { classifyBookStatus(it, multiFileSummaries[it.bookId]) }
             order.mapNotNull { status ->
                 val list = grouped[status] ?: return@mapNotNull null
                 LibrarySection(

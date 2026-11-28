@@ -110,7 +110,7 @@ class DriveApiClientTest {
         var refreshCalls = 0
         val fakeProvider = object : TokenProvider {
             override suspend fun getAccessToken(): String = "old_token"
-            override suspend fun refreshToken(): String {
+            override suspend fun refreshToken(failedToken: String?): String {
                 refreshCalls++
                 return "new_token"
             }
@@ -133,5 +133,31 @@ class DriveApiClientTest {
         assertEquals(401, res.code)
         assertEquals(0, refreshCalls)
         assertNull(server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun `listChildren retries transient 503 responses with backoff and succeeds`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("unavailable"))
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "files": [
+                    { "id": "b1", "name": "Recovered Book", "mimeType": "application/vnd.google-apps.folder" }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val api = OkHttpDriveApiClient(
+            okHttpClient = OkHttpClient(),
+            baseUrl = server.url("/").toString().trimEnd('/')
+        )
+
+        val files = api.listChildren("root_id")
+        assertEquals(1, files.size)
+        assertEquals("b1", files.first().id)
+        assertEquals(2, server.requestCount)
     }
 }

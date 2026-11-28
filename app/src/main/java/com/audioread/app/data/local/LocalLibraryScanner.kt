@@ -14,6 +14,16 @@ import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.data.prefs.LocalLibraryFolder
 import java.io.File
 
+data class LocalScanOutcome(
+    val books: List<ScannedBookResult>,
+    val reachableRootTreeUris: Set<String> = emptySet(),
+    val unreachableRootTreeUris: Set<String> = emptySet(),
+    val unreachableRootNames: List<String> = emptyList()
+) {
+    val hadErrors: Boolean
+        get() = unreachableRootTreeUris.isNotEmpty() || unreachableRootNames.isNotEmpty()
+}
+
 class LocalLibraryScanner(
     private val context: Context,
     private val coversDir: File
@@ -51,17 +61,45 @@ class LocalLibraryScanner(
         folders: List<LocalLibraryFolder>,
         existingBooks: Map<String, BookEntity>,
         nowEpochMs: Long = System.currentTimeMillis(),
+        onProgress: (ScanProgress) -> Unit = {},
+        defaultPlaybackSpeed: Float = 1.0f
+    ): List<ScannedBookResult> = scanFoldersDetailed(
+        folders = folders,
+        existingBooks = existingBooks,
+        nowEpochMs = nowEpochMs,
+        defaultPlaybackSpeed = defaultPlaybackSpeed,
+        onProgress = onProgress
+    ).books
+
+    suspend fun scanFoldersDetailed(
+        folders: List<LocalLibraryFolder>,
+        existingBooks: Map<String, BookEntity>,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        defaultPlaybackSpeed: Float = 1.0f,
         onProgress: (ScanProgress) -> Unit = {}
-    ): List<ScannedBookResult> {
+    ): LocalScanOutcome {
         val results = mutableListOf<ScannedBookResult>()
         val seenBookIds = mutableSetOf<String>()
+        val reachableRootTreeUris = mutableSetOf<String>()
+        val unreachableRootTreeUris = mutableSetOf<String>()
+        val unreachableRootNames = mutableListOf<String>()
         var foldersVisited = 0
 
         for (folder in folders) {
-            val treeUri = runCatching { Uri.parse(folder.treeUri) }.getOrNull() ?: continue
-            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-                ?: continue
+            val treeUri = runCatching { Uri.parse(folder.treeUri) }.getOrNull()
+            val rootDocId = if (treeUri != null) {
+                runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            } else {
+                null
+            }
+            if (treeUri == null || rootDocId.isNullOrBlank()) {
+                unreachableRootTreeUris += folder.treeUri
+                unreachableRootNames += folder.displayName
+                continue
+            }
+
             val visitedDocIds = mutableSetOf<String>()
+            var folderHadErrors = false
 
             fun walk(
                 folderDocId: String,
@@ -73,7 +111,11 @@ class LocalLibraryScanner(
                 foldersVisited++
                 onProgress(ScanProgress(foldersVisited, results.size, folderName))
 
-                val children = queryChildDocuments(treeUri, folderDocId)
+                val children = queryChildDocumentsStrict(treeUri, folderDocId)
+                if (children == null) {
+                    folderHadErrors = true
+                    return
+                }
                 val subFolders = mutableListOf<DocEntry>()
                 val files = mutableListOf<DocEntry>()
 
@@ -95,6 +137,7 @@ class LocalLibraryScanner(
                     hasNonAuxSubFolders = nonAuxSubFolders.isNotEmpty(),
                     isTreeRoot = isTreeRoot,
                     existingBooks = existingBooks,
+                    defaultPlaybackSpeed = defaultPlaybackSpeed,
                     nowEpochMs = nowEpochMs
                 )
 
@@ -132,18 +175,31 @@ class LocalLibraryScanner(
                 ancestors = emptyList(),
                 isTreeRoot = true
             )
+
+            if (folderHadErrors) {
+                unreachableRootTreeUris += folder.treeUri
+                unreachableRootNames += folder.displayName
+            } else {
+                reachableRootTreeUris += folder.treeUri
+            }
         }
 
-        return results.sortedWith(
+        val sorted = results.sortedWith(
             compareBy<ScannedBookResult>(
                 { it.book.seriesSortKey },
                 { it.book.bookSortKey },
                 { it.book.title.lowercase() }
             )
         )
+        return LocalScanOutcome(
+            books = sorted,
+            reachableRootTreeUris = reachableRootTreeUris,
+            unreachableRootTreeUris = unreachableRootTreeUris,
+            unreachableRootNames = unreachableRootNames
+        )
     }
 
-    private fun queryChildDocuments(treeUri: Uri, parentDocId: String): List<DocEntry> {
+    private fun queryChildDocumentsStrict(treeUri: Uri, parentDocId: String): List<DocEntry>? {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -151,9 +207,9 @@ class LocalLibraryScanner(
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE
         )
-        val out = mutableListOf<DocEntry>()
-        runCatching {
+        return try {
             context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val out = mutableListOf<DocEntry>()
                 val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -173,9 +229,11 @@ class LocalLibraryScanner(
                         uriString = docUri.toString()
                     )
                 }
+                out
             }
+        } catch (_: Exception) {
+            null
         }
-        return out
     }
 
     private fun buildBooksFromFolder(
@@ -188,6 +246,7 @@ class LocalLibraryScanner(
         hasNonAuxSubFolders: Boolean,
         isTreeRoot: Boolean,
         existingBooks: Map<String, BookEntity>,
+        defaultPlaybackSpeed: Float,
         nowEpochMs: Long
     ): List<ScannedBookResult> {
         val epubs = files.filter { ext(it.name) == "epub" }
@@ -224,6 +283,7 @@ class LocalLibraryScanner(
                     txts = txts,
                     covers = covers,
                     existingBook = existingBooks[bookId],
+                    defaultPlaybackSpeed = defaultPlaybackSpeed,
                     nowEpochMs = nowEpochMs
                 )
             )
@@ -276,6 +336,7 @@ class LocalLibraryScanner(
                 txts = matchTxts,
                 covers = matchCovers,
                 existingBook = existingBooks[bookId],
+                defaultPlaybackSpeed = defaultPlaybackSpeed,
                 nowEpochMs = nowEpochMs
             )
         }
@@ -296,6 +357,7 @@ class LocalLibraryScanner(
         txts: List<DocEntry>,
         covers: List<DocEntry>,
         existingBook: BookEntity?,
+        defaultPlaybackSpeed: Float,
         nowEpochMs: Long
     ): ScannedBookResult? {
         if (epubs.isEmpty() && m4bs.isEmpty() && audioTracks.isEmpty()) return null
@@ -421,6 +483,7 @@ class LocalLibraryScanner(
         var coverLink = selectedM4bEntity?.pairedCoverThumbnailLink ?: defaultCover?.uriString
 
         // Fallback to extracting embedded artwork directly from the local audio media file
+        val knownAuthor = author ?: existingBook?.author
         val audioSourceForCover = selectedM4bEntity?.fileId
             ?: mediaFiles.firstOrNull { it.role == BookMediaFileEntity.ROLE_AUDIO_TRACK }?.fileId
         var embeddedAuthor: String? = null
@@ -428,11 +491,11 @@ class LocalLibraryScanner(
             val cachedFile = File(coversDir, LocalMediaIds.mediaCoverCacheFileName(bookId, selectedAudioKey.orEmpty()))
             if (cachedFile.exists() && cachedFile.length() > 12L) {
                 if (coverLink.isNullOrBlank()) coverLink = cachedFile.toURI().toString()
-            } else if (coverLink.isNullOrBlank() || author.isNullOrBlank()) {
+            } else if (coverLink.isNullOrBlank() || knownAuthor.isNullOrBlank()) {
                 val retriever = MediaMetadataRetriever()
                 runCatching {
                     retriever.setDataSource(context, Uri.parse(LocalMediaIds.extractLocalUri(audioSourceForCover)))
-                    if (author.isNullOrBlank()) {
+                    if (knownAuthor.isNullOrBlank()) {
                         embeddedAuthor = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                             ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
                     }
@@ -459,7 +522,7 @@ class LocalLibraryScanner(
             bookId = bookId,
             title = rawTitle,
             rawFolderName = rawFolderName,
-            author = author ?: embeddedAuthor,
+            author = knownAuthor ?: embeddedAuthor,
             year = year,
             seriesPath = seriesPath,
             seriesSortKey = seriesSortKey,
@@ -477,7 +540,7 @@ class LocalLibraryScanner(
             lastAudioTrackIndex = existingBook?.lastAudioTrackIndex ?: 0,
             lastAudioPositionMs = existingBook?.lastAudioPositionMs ?: 0L,
             audioDurationMs = existingBook?.audioDurationMs ?: 0L,
-            playbackSpeed = existingBook?.playbackSpeed ?: 1.0f,
+            playbackSpeed = existingBook?.playbackSpeed ?: defaultPlaybackSpeed,
             lastOpenedEpochMs = existingBook?.lastOpenedEpochMs ?: 0L,
             syncedEpochMs = nowEpochMs
         )

@@ -370,8 +370,7 @@ fun AppUpdateDialogHost(
                 text = {
                     Text(
                         "No public release was found for ${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}. " +
-                            "If your repository is private, add a read-only GitHub token in Settings -> App Updates " +
-                            "(or set UPDATE_TOKEN in GitHub Actions secrets)."
+                            "If your repository is private or you hit GitHub API rate limits, add an optional personal access token in Settings -> App Updates."
                     )
                 },
                 confirmButton = {

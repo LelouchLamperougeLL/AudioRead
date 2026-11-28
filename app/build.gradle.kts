@@ -10,21 +10,17 @@ android {
     namespace = "com.audioread.app"
     compileSdk = 35
 
-    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.4.0").trim().removePrefix("v")
+    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.4.1").trim().removePrefix("v")
     val versionParts = rawVersionName.substringBefore("-").split(".")
         .mapNotNull { it.toIntOrNull() }
     val computedVersionCode = if (versionParts.isNotEmpty()) {
         val major = versionParts.getOrElse(0) { 1 }
         val minor = versionParts.getOrElse(1) { 4 }
-        val patch = versionParts.getOrElse(2) { 0 }
+        val patch = versionParts.getOrElse(2) { 1 }
         (major * 10_000 + minor * 100 + patch).coerceAtLeast(1)
     } else {
-        10_400
+        10_401
     }
-    val escapedUpdateToken = (System.getenv("UPDATE_TOKEN") ?: "")
-        .trim()
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
 
     defaultConfig {
         applicationId = "com.audioread.app"
@@ -35,7 +31,6 @@ android {
 
         buildConfigField("String", "GITHUB_OWNER", "\"LelouchLamperougeLL\"")
         buildConfigField("String", "GITHUB_REPO", "\"AudioRead\"")
-        buildConfigField("String", "GITHUB_UPDATE_TOKEN", "\"$escapedUpdateToken\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

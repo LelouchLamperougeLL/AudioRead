@@ -15,6 +15,7 @@ import com.audioread.app.data.prefs.LocalLibraryFolder
 import com.audioread.app.data.prefs.MiniPlayerStyle
 import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.data.prefs.UserPreferences
+import com.audioread.app.data.repository.SyncState
 import com.audioread.app.playback.PlaybackUiState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,7 +50,8 @@ data class LibraryUiState(
     val syncError: String? = null,
     val authRequired: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
-    val playbackState: PlaybackUiState = PlaybackUiState()
+    val playbackState: PlaybackUiState = PlaybackUiState(),
+    val multiFileSummaries: Map<String, MultiFileAudioSummary> = emptyMap()
 )
 
 class LibraryViewModel(
@@ -58,37 +60,28 @@ class LibraryViewModel(
 
     private val _searchQuery = MutableStateFlow("")
     private val _sourceFilter = MutableStateFlow(LibrarySourceFilter.ALL)
-    private val _isSyncing = MutableStateFlow(false)
-    private val _isBackgroundSyncing = MutableStateFlow(false)
-    private val _scanProgress = MutableStateFlow<ScanProgress?>(null)
-    private val _syncError = MutableStateFlow<String?>(null)
     private val _selectedDetailBookId = MutableStateFlow<String?>(null)
-
-    private var lastAutoSyncSignature: String? = null
 
     val uiState: StateFlow<LibraryUiState> = combine(
         container.preferencesRepository.preferences,
         container.libraryRepository.observeAllBooks(),
         container.playbackController.uiState,
         _searchQuery,
-        _isSyncing,
-        _isBackgroundSyncing,
-        _scanProgress,
-        _syncError,
+        container.syncCoordinator.state,
         container.authManager.authRequiredEvent,
-        _sourceFilter
+        _sourceFilter,
+        container.libraryRepository.observeMultiFileSummaries()
     ) { values ->
         val prefs = values[0] as UserPreferences
         @Suppress("UNCHECKED_CAST")
         val allBooks = values[1] as List<BookEntity>
         val playback = values[2] as PlaybackUiState
         val query = values[3] as String
-        val syncing = values[4] as Boolean
-        val backgroundSyncing = values[5] as Boolean
-        val progress = values[6] as ScanProgress?
-        val error = values[7] as String?
-        val authReq = values[8] as Boolean
-        val sourceFilter = values[9] as LibrarySourceFilter
+        val syncState = values[4] as SyncState
+        val authReq = values[5] as Boolean
+        val sourceFilter = values[6] as LibrarySourceFilter
+        @Suppress("UNCHECKED_CAST")
+        val multiFileSummaries = values[7] as Map<String, MultiFileAudioSummary>
 
         val hasDriveBooks = allBooks.any { !LocalMediaIds.isLocalId(it.bookId) }
         val hasLocalBooks = allBooks.any { LocalMediaIds.isLocalId(it.bookId) }
@@ -112,7 +105,10 @@ class LibraryViewModel(
 
         val currentBooks = if (trimmedQuery.isEmpty()) {
             sourceFiltered
-                .filter { it.lastOpenedEpochMs > 0L || computeBookProgressFraction(it) > 0f }
+                .filter {
+                    it.lastOpenedEpochMs > 0L ||
+                        computeBookProgressFraction(it, multiFileSummaries[it.bookId]) > 0f
+                }
                 .sortedByDescending { it.lastOpenedEpochMs }
                 .take(8)
         } else {
@@ -127,7 +123,8 @@ class LibraryViewModel(
             books = queried,
             groupBy = prefs.libraryGroupBy,
             sortBy = prefs.librarySortBy,
-            thenBy = prefs.libraryThenSortBy
+            thenBy = prefs.libraryThenSortBy,
+            multiFileSummaries = multiFileSummaries
         )
 
         LibraryUiState(
@@ -141,13 +138,14 @@ class LibraryViewModel(
             sourceFilter = sourceFilter,
             hasDriveBooks = hasDriveBooks,
             hasLocalBooks = hasLocalBooks,
-            isSyncing = syncing,
-            isBackgroundSyncing = backgroundSyncing,
-            scanProgress = progress,
-            syncError = error,
+            isSyncing = syncState.isSyncing,
+            isBackgroundSyncing = syncState.isBackgroundSyncing,
+            scanProgress = syncState.scanProgress,
+            syncError = syncState.errorMessage,
             authRequired = authReq,
             preferences = prefs,
-            playbackState = playback
+            playbackState = playback,
+            multiFileSummaries = multiFileSummaries
         )
     }.stateIn(
         scope = viewModelScope,
@@ -166,18 +164,7 @@ class LibraryViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     fun maybeAutoSync(rootFolderId: String?, localFolders: List<LocalLibraryFolder> = emptyList()) {
-        val signature = "${rootFolderId.orEmpty()}|${localFolders.joinToString(",") { it.treeUri }}"
-        if (signature == lastAutoSyncSignature) return
-        if (rootFolderId.isNullOrBlank() && localFolders.isEmpty()) return
-        lastAutoSyncSignature = signature
-        viewModelScope.launch {
-            val cachedCount = container.libraryRepository.getCachedBookCount()
-            if (cachedCount == 0) {
-                syncLibrary(rootFolderId, localFolders, silent = false)
-            } else {
-                syncLibrary(rootFolderId, localFolders, silent = true)
-            }
-        }
+        container.syncCoordinator.maybeAutoSync(rootFolderId, localFolders)
     }
 
     fun syncLibrary(
@@ -185,35 +172,12 @@ class LibraryViewModel(
         localFolders: List<LocalLibraryFolder> = emptyList(),
         silent: Boolean = false
     ) {
-        if (_isSyncing.value || _isBackgroundSyncing.value) return
-        if (rootFolderId.isNullOrBlank() && localFolders.isEmpty()) return
-        viewModelScope.launch {
-            if (silent) {
-                _isBackgroundSyncing.value = true
-            } else {
-                _isSyncing.value = true
-                _syncError.value = null
-                _scanProgress.value = ScanProgress(0, 0, "Scanning library folders...")
-            }
-            try {
-                container.libraryRepository.syncAllLibraries(rootFolderId, localFolders) { progress ->
-                    if (!silent) {
-                        _scanProgress.value = progress
-                    }
-                }
-            } catch (e: Exception) {
-                if (!silent) {
-                    _syncError.value = e.localizedMessage ?: "Failed to sync library."
-                }
-            } finally {
-                if (silent) {
-                    _isBackgroundSyncing.value = false
-                } else {
-                    _isSyncing.value = false
-                    _scanProgress.value = null
-                }
-            }
-        }
+        container.syncCoordinator.requestSync(
+            rootFolderId = rootFolderId,
+            localFolders = localFolders,
+            silent = silent,
+            force = true
+        )
     }
 
     fun setSourceFilter(filter: LibrarySourceFilter) {
@@ -225,7 +189,7 @@ class LibraryViewModel(
     }
 
     fun clearSyncError() {
-        _syncError.value = null
+        container.syncCoordinator.clearError()
     }
 
     fun openBookDetails(bookId: String) {

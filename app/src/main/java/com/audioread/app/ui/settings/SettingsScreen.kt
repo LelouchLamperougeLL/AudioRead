@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -137,10 +139,13 @@ fun SettingsScreen(
                 container.preferencesRepository.addLocalLibraryFolder(treeUri.toString(), displayName)
                 val updatedList = prefs.localLibraryFolders.filterNot { it.treeUri == treeUri.toString() } +
                     com.audioread.app.data.prefs.LocalLibraryFolder(treeUri.toString(), displayName)
-                val count = runCatching {
-                    container.libraryRepository.syncLocalLibraries(updatedList)
-                }.getOrDefault(0)
-                snackbarHostState.showSnackbar("Added \"$displayName\" ($count local books)")
+                val summary = container.syncCoordinator.syncAndAwait(
+                    rootFolderId = null,
+                    localFolders = updatedList,
+                    silent = false
+                )
+                val warnSuffix = if (summary.warnings.isNotEmpty()) " · ${summary.warnings.first()}" else ""
+                snackbarHostState.showSnackbar("Added \"$displayName\" (${summary.localBookCount} local books)$warnSuffix")
             }
         }
     }
@@ -569,11 +574,15 @@ fun SettingsScreen(
                 modifier = Modifier.clickable {
                     val rootId = prefs.rootFolderId ?: return@clickable
                     scope.launch {
-                        runCatching {
-                            val count = container.libraryRepository.syncLibrary(rootId)
-                            snackbarHostState.showSnackbar("Synced $count Drive books")
-                        }.onFailure { e ->
-                            snackbarHostState.showSnackbar(e.localizedMessage ?: "Sync failed")
+                        val summary = container.syncCoordinator.syncAndAwait(
+                            rootFolderId = rootId,
+                            localFolders = prefs.localLibraryFolders,
+                            silent = false
+                        )
+                        if (summary.warnings.isEmpty()) {
+                            snackbarHostState.showSnackbar("Synced ${summary.driveBookCount} Drive books")
+                        } else {
+                            snackbarHostState.showSnackbar(summary.warnings.joinToString(" • "))
                         }
                     }
                 }
@@ -598,7 +607,11 @@ fun SettingsScreen(
                             scope.launch {
                                 container.preferencesRepository.removeLocalLibraryFolder(folder.treeUri)
                                 val remaining = prefs.localLibraryFolders.filterNot { it.treeUri == folder.treeUri }
-                                runCatching { container.libraryRepository.syncLocalLibraries(remaining) }
+                                container.syncCoordinator.syncAndAwait(
+                                    rootFolderId = null,
+                                    localFolders = remaining,
+                                    silent = true
+                                )
                                 snackbarHostState.showSnackbar("Removed \"${folder.displayName}\"")
                             }
                         }) {
@@ -613,11 +626,15 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                     modifier = Modifier.clickable {
                         scope.launch {
-                            runCatching {
-                                val count = container.libraryRepository.syncLocalLibraries(prefs.localLibraryFolders)
-                                snackbarHostState.showSnackbar("Scanned $count local books")
-                            }.onFailure { e ->
-                                snackbarHostState.showSnackbar(e.localizedMessage ?: "Local scan failed")
+                            val summary = container.syncCoordinator.syncAndAwait(
+                                rootFolderId = null,
+                                localFolders = prefs.localLibraryFolders,
+                                silent = false
+                            )
+                            if (summary.warnings.isEmpty()) {
+                                snackbarHostState.showSnackbar("Scanned ${summary.localBookCount} local books")
+                            } else {
+                                snackbarHostState.showSnackbar(summary.warnings.joinToString(" • "))
                             }
                         }
                     }
@@ -679,10 +696,10 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text("GitHub Update Token (Optional)") },
                 supportingContent = {
-                    val configured = prefs.githubUpdateToken.isNotBlank() || BuildConfig.GITHUB_UPDATE_TOKEN.isNotBlank()
+                    val configured = prefs.githubUpdateToken.isNotBlank()
                     Text(
                         if (configured) {
-                            "Configured (needed only for private repositories)"
+                            "Configured (optional PAT for private repos or higher rate limits)"
                         } else {
                             "Not set (not required for public repositories)"
                         }
@@ -722,13 +739,14 @@ fun SettingsScreen(
     }
 
     if (showTokenDialog) {
+        var showTokenVisible by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showTokenDialog = false },
             title = { Text("GitHub Update Token") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Only required if your GitHub repo is private. Public repositories work without a token.",
+                        "Optional personal access token for private forks or higher GitHub API rate limits. Public releases work without a token.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
@@ -736,6 +754,19 @@ fun SettingsScreen(
                         onValueChange = { tokenDraft = it },
                         label = { Text("GitHub PAT") },
                         singleLine = true,
+                        visualTransformation = if (showTokenVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showTokenVisible = !showTokenVisible }) {
+                                Icon(
+                                    imageVector = if (showTokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showTokenVisible) "Hide token" else "Show token"
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -768,6 +799,7 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     showSignOutConfirm = false
                     scope.launch {
+                        container.preferencesRepository.updateDriveSignedOut(true)
                         container.authManager.signOut()
                         onSignedOut()
                     }

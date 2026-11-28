@@ -23,7 +23,7 @@ sealed interface AuthResult {
 
 interface TokenProvider {
     suspend fun getAccessToken(): String?
-    suspend fun refreshToken(): String?
+    suspend fun refreshToken(failedToken: String? = null): String?
 }
 
 class GoogleAuthManager(
@@ -99,23 +99,30 @@ class GoogleAuthManager(
 
     override suspend fun getAccessToken(): String? = getCachedOrSilentToken()
 
-    suspend fun clearAndRefreshToken(): String? = tokenMutex.withLock {
-        val old = cachedToken
-        cachedToken = null
-        if (!old.isNullOrBlank()) {
+    suspend fun clearAndRefreshToken(failedToken: String? = null): String? = tokenMutex.withLock {
+        val current = cachedToken
+        val cleanFailed = failedToken?.trim()?.ifBlank { null }
+        if (cleanFailed != null && !current.isNullOrBlank() && current != cleanFailed) {
+            return@withLock current
+        }
+        val toClear = cleanFailed ?: current
+        if (current == toClear || cleanFailed == null) {
+            cachedToken = null
+        }
+        if (!toClear.isNullOrBlank()) {
             runCatching {
                 val clearReq = ClearTokenRequest.builder()
-                    .setToken(old)
+                    .setToken(toClear)
                     .build()
                 Identity.getAuthorizationClient(appContext)
                     .clearToken(clearReq)
                     .await()
             }
         }
-        return requestSilentTokenLocked()
+        return@withLock requestSilentTokenLocked()
     }
 
-    override suspend fun refreshToken(): String? = clearAndRefreshToken()
+    override suspend fun refreshToken(failedToken: String?): String? = clearAndRefreshToken(failedToken)
 
     private suspend fun requestSilentTokenLocked(): String? {
         return try {

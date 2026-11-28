@@ -387,6 +387,7 @@ fun LibraryScreen(
                                         BookGridCard(
                                             book = book,
                                             speedAdjustedTime = state.preferences.showSpeedAdjustedTime,
+                                            multiFileSummary = state.multiFileSummaries[book.bookId],
                                             showLocalBadge = state.hasDriveBooks && state.hasLocalBooks && LocalMediaIds.isLocalId(book.bookId),
                                             onClick = { openBookSmart(book) },
                                             onLongClick = { viewModel.openBookDetails(book.bookId) },
@@ -424,10 +425,12 @@ fun LibraryScreen(
                                     key = { "${section.key}_${it.bookId}" }
                                 ) { book ->
                                     val showLocal = state.hasDriveBooks && state.hasLocalBooks && LocalMediaIds.isLocalId(book.bookId)
+                                    val mfSummary = state.multiFileSummaries[book.bookId]
                                     if (useGrid) {
                                         BookGridCard(
                                             book = book,
                                             speedAdjustedTime = state.preferences.showSpeedAdjustedTime,
+                                            multiFileSummary = mfSummary,
                                             showLocalBadge = showLocal,
                                             onClick = { openBookSmart(book) },
                                             onLongClick = { viewModel.openBookDetails(book.bookId) }
@@ -437,6 +440,7 @@ fun LibraryScreen(
                                             book = book,
                                             speedAdjustedTime = state.preferences.showSpeedAdjustedTime,
                                             showSeriesSubtitle = state.preferences.libraryGroupBy != LibraryGroupBy.SERIES,
+                                            multiFileSummary = mfSummary,
                                             showLocalBadge = showLocal,
                                             onClick = { openBookSmart(book) },
                                             onLongClick = { viewModel.openBookDetails(book.bookId) }
@@ -700,16 +704,17 @@ private fun SectionHeaderRow(
 private fun BookGridCard(
     book: BookEntity,
     speedAdjustedTime: Boolean,
+    multiFileSummary: MultiFileAudioSummary? = null,
     showLocalBadge: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val progress = remember(book.lastAudioPositionMs, book.audioDurationMs, book.lastEpubFraction) {
-        computeBookProgressFraction(book)
+    val progress = remember(book.lastAudioPositionMs, book.audioDurationMs, book.lastEpubFraction, multiFileSummary) {
+        computeBookProgressFraction(book, multiFileSummary)
     }
-    val remainingMs = remember(book.lastAudioPositionMs, book.audioDurationMs, book.playbackSpeed, speedAdjustedTime) {
-        computeRemainingAudioMs(book, speedAdjustedTime)
+    val remainingMs = remember(book.lastAudioPositionMs, book.audioDurationMs, book.playbackSpeed, speedAdjustedTime, multiFileSummary) {
+        computeRemainingAudioMs(book, speedAdjustedTime, multiFileSummary)
     }
     val coverModel = remember(book.coverThumbnailLink) {
         resolveLibraryCoverModel(mediaCoverPath = null, coverUrl = book.coverThumbnailLink, sizePx = 600)
@@ -902,12 +907,17 @@ private fun BookListRow(
     book: BookEntity,
     speedAdjustedTime: Boolean,
     showSeriesSubtitle: Boolean,
+    multiFileSummary: MultiFileAudioSummary? = null,
     showLocalBadge: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val progress = computeBookProgressFraction(book)
-    val remainingMs = computeRemainingAudioMs(book, speedAdjustedTime)
+    val progress = remember(book.lastAudioPositionMs, book.audioDurationMs, book.lastEpubFraction, multiFileSummary) {
+        computeBookProgressFraction(book, multiFileSummary)
+    }
+    val remainingMs = remember(book.lastAudioPositionMs, book.audioDurationMs, book.playbackSpeed, speedAdjustedTime, multiFileSummary) {
+        computeRemainingAudioMs(book, speedAdjustedTime, multiFileSummary)
+    }
     val coverModel = remember(book.coverThumbnailLink) {
         resolveLibraryCoverModel(mediaCoverPath = null, coverUrl = book.coverThumbnailLink, sizePx = 300)
     }

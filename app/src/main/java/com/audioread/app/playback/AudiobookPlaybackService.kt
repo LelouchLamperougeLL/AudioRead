@@ -129,11 +129,23 @@ class AudiobookPlaybackService : MediaSessionService() {
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
-                    maybeApplyAutoRewindOnResume(exoPlayer)
                     startProgressPersistence()
                 } else {
                     AudioWaveformBus.resetToIdle()
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    maybeApplyAutoRewindOnResume(exoPlayer)
+                } else {
                     lastPauseElapsedMs = SystemClock.elapsedRealtime()
+                    persistProgressNow()
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && exoPlayer.mediaItemCount > 1 && exoPlayer.duration > 0L) {
                     persistProgressNow()
                 }
             }
@@ -189,14 +201,65 @@ class AudiobookPlaybackService : MediaSessionService() {
         val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
             override fun getSeekBackIncrement(): Long = customSeekBackMs
             override fun getSeekForwardIncrement(): Long = customSeekForwardMs
+
+            override fun getAvailableCommands(): Player.Commands {
+                val base = super.getAvailableCommands()
+                return if (activeChapters.isNotEmpty()) {
+                    base.buildUpon()
+                        .addAll(
+                            Player.COMMAND_SEEK_TO_PREVIOUS,
+                            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_TO_NEXT,
+                            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                        )
+                        .build()
+                } else {
+                    base
+                }
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                if (activeChapters.isNotEmpty() && (
+                        command == Player.COMMAND_SEEK_TO_PREVIOUS ||
+                            command == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ||
+                            command == Player.COMMAND_SEEK_TO_NEXT ||
+                            command == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                        )
+                ) {
+                    return true
+                }
+                return super.isCommandAvailable(command)
+            }
+
             override fun seekBack() {
                 val target = (wrappedPlayer.currentPosition - customSeekBackMs).coerceAtLeast(0L)
                 wrappedPlayer.seekTo(target)
             }
+
             override fun seekForward() {
                 val dur = wrappedPlayer.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
                 val target = (wrappedPlayer.currentPosition + customSeekForwardMs).coerceAtMost(dur)
                 wrappedPlayer.seekTo(target)
+            }
+
+            override fun seekToPrevious() = navigateChapter(isNext = false) { super.seekToPrevious() }
+            override fun seekToPreviousMediaItem() = navigateChapter(isNext = false) { super.seekToPreviousMediaItem() }
+            override fun seekToNext() = navigateChapter(isNext = true) { super.seekToNext() }
+            override fun seekToNextMediaItem() = navigateChapter(isNext = true) { super.seekToNextMediaItem() }
+
+            private inline fun navigateChapter(isNext: Boolean, fallback: () -> Unit) {
+                val chapters = activeChapters
+                if (chapters.isEmpty()) {
+                    fallback()
+                    return
+                }
+                val target = resolveChapterNavigationTarget(
+                    chapters = chapters,
+                    currentTrackIndex = wrappedPlayer.currentMediaItemIndex.coerceAtLeast(0),
+                    currentPositionMs = wrappedPlayer.currentPosition.coerceAtLeast(0L),
+                    isNext = isNext
+                ) ?: return
+                wrappedPlayer.seekTo(target.first, target.second)
             }
         }
 
@@ -290,14 +353,16 @@ class AudiobookPlaybackService : MediaSessionService() {
 
     private fun persistProgressNow() {
         val bookId = activeBookId ?: return
+        val audioKey = activeAudioKey
         val p = player ?: return
         val trackIndex = p.currentMediaItemIndex.coerceAtLeast(0)
         val posMs = p.currentPosition.coerceAtLeast(0L)
         val durMs = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
         val speed = p.playbackParameters.speed
+        val isMultiTrack = p.mediaItemCount > 1
 
         val container = (application as AudioReadApp).container
-        serviceScope.launch(Dispatchers.IO) {
+        container.appScope.launch {
             container.libraryRepository.updateAudioProgress(
                 bookId = bookId,
                 trackIndex = trackIndex,
@@ -305,6 +370,14 @@ class AudiobookPlaybackService : MediaSessionService() {
                 durationMs = durMs,
                 speed = speed
             )
+            if (isMultiTrack && !audioKey.isNullOrBlank() && durMs > 0L) {
+                container.libraryRepository.updateMultiFileTrackDuration(
+                    bookId = bookId,
+                    audioKey = audioKey,
+                    trackIndex = trackIndex,
+                    durationMs = durMs
+                )
+            }
         }
     }
 
@@ -323,15 +396,16 @@ class AudiobookPlaybackService : MediaSessionService() {
 
         sleepJob = serviceScope.launch {
             while (isActive && sleepRemainingMs > 0L) {
+                val stepMs = if (sleepRemainingMs <= 5_500L) 250L else 1_000L
                 if (sleepRemainingMs <= 5_000L) {
                     val p = player
                     if (p != null && p.isPlaying) {
-                        val fraction = (sleepRemainingMs.toFloat() / 5_000f).coerceIn(0f, 1f)
+                        val fraction = (sleepRemainingMs.toFloat() / 5_000f).coerceIn(0.05f, 1f)
                         p.volume = fraction
                     }
                 }
-                delay(1_000L)
-                sleepRemainingMs = (sleepRemainingMs - 1_000L).coerceAtLeast(0L)
+                delay(stepMs)
+                sleepRemainingMs = (sleepRemainingMs - stepMs).coerceAtLeast(0L)
                 broadcastSleepExtras()
                 updateShakeDetectorState()
             }
@@ -343,16 +417,22 @@ class AudiobookPlaybackService : MediaSessionService() {
         sleepJob?.cancel()
         val p = player ?: return
         p.volume = 1.0f
-        val startTrack = p.currentMediaItemIndex
-        val startPos = p.currentPosition
-        val currentChapter = findChapterAt(startTrack, startPos)
+        val startTrack = p.currentMediaItemIndex.coerceAtLeast(0)
+        val startPos = p.currentPosition.coerceAtLeast(0L)
+        val startChapterIndex = findChapterAt(startTrack, startPos)?.chapterIndex
 
         sleepEndOfChapter = true
-        sleepRemainingMs = if (currentChapter != null && currentChapter.endMs > startPos) {
-            currentChapter.endMs - startPos
+        val initialRawRem = computeCurrentChapterRemainingMs(
+            chapters = activeChapters,
+            currentTrackIndex = startTrack,
+            currentPositionMs = startPos,
+            currentTrackDurationMs = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+        )
+        val initialSpeed = p.playbackParameters.speed.coerceIn(0.5f, 3.0f)
+        sleepRemainingMs = if (initialRawRem > 0L) {
+            (initialRawRem.toDouble() / initialSpeed.toDouble()).toLong()
         } else {
-            val dur = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
-            (dur - startPos).coerceAtLeast(0L)
+            0L
         }
         broadcastSleepExtras()
         updateShakeDetectorState()
@@ -360,33 +440,42 @@ class AudiobookPlaybackService : MediaSessionService() {
         sleepJob = serviceScope.launch {
             while (isActive) {
                 val curPlayer = player ?: break
-                val track = curPlayer.currentMediaItemIndex
-                val pos = curPlayer.currentPosition
+                val track = curPlayer.currentMediaItemIndex.coerceAtLeast(0)
+                val pos = curPlayer.currentPosition.coerceAtLeast(0L)
+                val curChapterIdx = findChapterAt(track, pos)?.chapterIndex
 
-                if (track != startTrack) {
+                val changedChapter = track != startTrack ||
+                    (startChapterIndex != null && curChapterIdx != null && curChapterIdx != startChapterIndex)
+                if (changedChapter) {
                     triggerSleepPause()
                     break
                 }
 
-                val targetEnd = currentChapter?.endMs?.takeIf { it > 0L }
-                    ?: curPlayer.duration.takeIf { it > 0 && it != C.TIME_UNSET }
-                    ?: 0L
+                val rawRem = computeCurrentChapterRemainingMs(
+                    chapters = activeChapters,
+                    currentTrackIndex = track,
+                    currentPositionMs = pos,
+                    currentTrackDurationMs = curPlayer.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+                )
+                val speed = curPlayer.playbackParameters.speed.coerceIn(0.5f, 3.0f)
+                val wallRem = if (rawRem > 0L) (rawRem.toDouble() / speed.toDouble()).toLong() else 0L
 
-                if (targetEnd > 0L) {
-                    val rem = (targetEnd - pos).coerceAtLeast(0L)
-                    sleepRemainingMs = rem
+                if (rawRem > 0L) {
+                    sleepRemainingMs = wallRem
                     broadcastSleepExtras()
                     updateShakeDetectorState()
 
-                    if (rem <= 5_000L && curPlayer.isPlaying) {
-                        curPlayer.volume = (rem.toFloat() / 5_000f).coerceIn(0f, 1f)
+                    if (wallRem <= 5_000L && curPlayer.isPlaying) {
+                        curPlayer.volume = (wallRem.toFloat() / 5_000f).coerceIn(0.05f, 1f)
+                    } else if (curPlayer.volume < 0.99f) {
+                        curPlayer.volume = 1.0f
                     }
-                    if (rem <= 500L) {
+                    if (wallRem <= 350L && curPlayer.isPlaying) {
                         triggerSleepPause()
                         break
                     }
                 }
-                delay(500L)
+                delay(if (wallRem in 1L..5_500L) 250L else 500L)
             }
         }
     }
@@ -476,6 +565,9 @@ class AudiobookPlaybackService : MediaSessionService() {
                 PlaybackCustomCommands.ACTION_LOAD_BOOK_CONTEXT -> {
                     val bookId = args.getString(PlaybackCustomCommands.EXTRA_BOOK_ID)
                     val audioKey = args.getString(PlaybackCustomCommands.EXTRA_AUDIO_KEY)
+                    if (!activeBookId.isNullOrBlank() && activeBookId != bookId) {
+                        persistProgressNow()
+                    }
                     activeBookId = bookId
                     activeAudioKey = audioKey
                     activeMediaCoverPath = if (!bookId.isNullOrBlank() && !audioKey.isNullOrBlank()) {

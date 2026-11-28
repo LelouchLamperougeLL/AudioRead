@@ -103,6 +103,7 @@ import com.audioread.app.ui.player.CoverPaletteColors
 import com.audioread.app.ui.player.CoverPaletteExtractor
 import com.audioread.app.ui.player.InlineMediaVolumeBar
 import com.audioread.app.ui.player.PlayPauseMorphButton
+import com.audioread.app.ui.player.PlaybackErrorBanner
 import com.audioread.app.ui.player.PlayerChaptersSheet
 import com.audioread.app.ui.player.SeekHistorySheet
 import com.audioread.app.ui.player.SleepTimerSheet
@@ -147,7 +148,10 @@ fun ExpandedAudioPlayerSheet(
     onToggleMonoMixdown: (Boolean) -> Unit,
     onSyncAudioToText: () -> Unit,
     onSyncTextToAudio: () -> Unit,
-    onOpenFullPlayer: (() -> Unit)? = null
+    onOpenFullPlayer: (() -> Unit)? = null,
+    onRetryAudio: (() -> Unit)? = null,
+    onDismissAudioError: (() -> Unit)? = null,
+    onReauthorizeDrive: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -301,6 +305,16 @@ fun ExpandedAudioPlayerSheet(
                         )
                     }
                 }
+            }
+
+            val audioError = playback.errorMessage
+            if (!audioError.isNullOrBlank()) {
+                PlaybackErrorBanner(
+                    message = audioError,
+                    onRetry = { onRetryAudio?.invoke() },
+                    onDismiss = { onDismissAudioError?.invoke() },
+                    onReconnectDrive = onReauthorizeDrive
+                )
             }
 
             // Dotted Chapter-Start Seekbar

@@ -12,9 +12,11 @@ import com.audioread.app.data.db.BookMediaFileDao
 import com.audioread.app.data.db.BookMediaFileEntity
 import com.audioread.app.data.db.ChapterLinkDao
 import com.audioread.app.data.db.ChapterLinkEntity
+import androidx.room.withTransaction
 import com.audioread.app.data.drive.DriveApi
 import com.audioread.app.data.drive.LibraryScanner
 import com.audioread.app.data.drive.ScanProgress
+import com.audioread.app.data.drive.ScannedBookResult
 import com.audioread.app.data.local.LocalLibraryScanner
 import com.audioread.app.data.local.LocalMediaIds
 import com.audioread.app.data.parser.BookMetadataParser
@@ -26,8 +28,12 @@ import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.parser.Mp4ChapterParser
 import com.audioread.app.data.parser.Mp4CoverArtExtractor
 import com.audioread.app.data.prefs.LocalLibraryFolder
+import com.audioread.app.ui.library.MultiFileAudioSummary
+import com.audioread.app.ui.library.MultiFileTrackInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -37,6 +43,56 @@ data class EpubCacheStats(
     val fileCount: Int,
     val totalBytes: Long
 )
+
+data class LibrarySyncSummary(
+    val driveBookCount: Int = 0,
+    val localBookCount: Int = 0,
+    val warnings: List<String> = emptyList()
+)
+
+internal fun mergeScannedBookMetadata(
+    existing: BookEntity?,
+    scanned: BookEntity,
+    validEpubIds: Set<String>,
+    validAudioKeys: Set<String>
+): BookEntity {
+    if (existing == null) return scanned
+    val mergedEpub = existing.selectedEpubFileId?.takeIf { it in validEpubIds }
+        ?: scanned.selectedEpubFileId
+    val mergedAudioValid = existing.selectedAudioKey?.takeIf { it in validAudioKeys }
+    val mergedAudioKey = mergedAudioValid ?: scanned.selectedAudioKey
+    val mergedAudioType = if (mergedAudioValid != null) existing.audioType else scanned.audioType
+    return scanned.copy(
+        author = scanned.author ?: existing.author,
+        coverDriveFileId = scanned.coverDriveFileId ?: existing.coverDriveFileId,
+        coverThumbnailLink = scanned.coverThumbnailLink ?: existing.coverThumbnailLink,
+        selectedEpubFileId = mergedEpub,
+        selectedAudioKey = mergedAudioKey,
+        audioType = mergedAudioType
+    )
+}
+
+internal fun isLocalBookSafeToPrune(
+    mediaFileIds: List<String>,
+    configuredFolders: List<LocalLibraryFolder>,
+    reachableRootTreeUris: Set<String>,
+    unreachableRootTreeUris: Set<String>
+): Boolean {
+    if (unreachableRootTreeUris.isEmpty()) return true
+    if (mediaFileIds.isEmpty()) return false
+    val extractedUris = mediaFileIds.map { LocalMediaIds.extractLocalUri(it) }
+    fun belongsToTree(treeUri: String): Boolean {
+        val clean = treeUri.trimEnd('/')
+        return extractedUris.any { uri ->
+            uri == clean || uri.startsWith("$clean/") || uri.startsWith("$clean?")
+        }
+    }
+    if (unreachableRootTreeUris.any { belongsToTree(it) }) return false
+    if (reachableRootTreeUris.any { belongsToTree(it) }) return true
+    val configuredTrees = configuredFolders.map { it.treeUri }
+    val belongsToAnyConfigured = configuredTrees.any { belongsToTree(it) }
+    return !belongsToAnyConfigured
+}
 
 class LibraryRepository(
     private val appContext: Context,
@@ -67,6 +123,46 @@ class LibraryRepository(
     fun observeAudioChapters(bookId: String, audioKey: String): Flow<List<AudioChapterEntity>> =
         chapterDao.observeChapters(bookId, audioKey)
 
+    fun observeMultiFileSummaries(): Flow<Map<String, MultiFileAudioSummary>> {
+        return combine(
+            mediaFileDao.observeAllAudioTrackSizes(),
+            chapterDao.observeAllTrackZeroChapters()
+        ) { trackRows, durationRows ->
+            val durationsByBookAndTrack = durationRows
+                .filter { it.audioKey == LibraryScanner.MULTI_FILE_AUDIO_KEY && it.endMs > 0L }
+                .associateBy({ it.bookId to it.trackIndex }, { it.endMs })
+
+            trackRows
+                .groupBy { it.bookId }
+                .mapValues { (bookId, files) ->
+                    MultiFileAudioSummary(
+                        tracks = files.sortedBy { it.sortOrder }.mapIndexed { idx, file ->
+                            MultiFileTrackInfo(
+                                trackIndex = idx,
+                                durationMs = durationsByBookAndTrack[bookId to idx] ?: 0L,
+                                sizeBytes = file.sizeBytes
+                            )
+                        }
+                    )
+                }
+        }
+    }
+
+    suspend fun updateMultiFileTrackDuration(
+        bookId: String,
+        audioKey: String,
+        trackIndex: Int,
+        durationMs: Long
+    ) {
+        if (durationMs <= 0L) return
+        chapterDao.updateTrackDuration(
+            bookId = bookId,
+            audioKey = audioKey,
+            trackIndex = trackIndex,
+            endMs = durationMs
+        )
+    }
+
     fun observeChapterLinks(bookId: String, audioKey: String): Flow<List<ChapterLinkEntity>> =
         linkDao.observeLinks(bookId, audioKey)
 
@@ -79,79 +175,221 @@ class LibraryRepository(
 
     suspend fun syncLibrary(
         rootFolderId: String,
-        onProgress: (ScanProgress) -> Unit = {}
-    ): Int = withContext(Dispatchers.IO) {
-        val existingDriveMap = bookDao.getAllBooksOnce()
+        onProgress: (ScanProgress) -> Unit = {},
+        defaultPlaybackSpeed: Float = 1.0f
+    ): Int = syncLibraryWithWarnings(rootFolderId, defaultPlaybackSpeed, onProgress).first
+
+    private suspend fun syncLibraryWithWarnings(
+        rootFolderId: String,
+        defaultPlaybackSpeed: Float,
+        onProgress: (ScanProgress) -> Unit
+    ): Pair<Int, List<String>> = withContext(Dispatchers.IO) {
+        val preScanMap = bookDao.getAllBooksOnce()
             .filterNot { LocalMediaIds.isLocalId(it.bookId) }
             .associateBy { it.bookId }
-        val scanned = scanner.scanLibrary(
+        val outcome = scanner.scanLibraryDetailed(
             rootFolderId = rootFolderId,
-            existingBooks = existingDriveMap,
+            existingBooks = preScanMap,
+            defaultPlaybackSpeed = defaultPlaybackSpeed,
             onProgress = onProgress
         )
 
-        val scannedIds = scanned.map { it.book.bookId }.toSet()
-        val staleDriveIds = existingDriveMap.keys.filter { it !in scannedIds }
-        if (staleDriveIds.isNotEmpty()) {
-            bookDao.deleteBooksByIds(staleDriveIds)
-        }
+        val scannedIds = outcome.books.map { it.book.bookId }.toSet()
+        database.withTransaction {
+            val liveMap = bookDao.getAllBooksOnce()
+                .filterNot { LocalMediaIds.isLocalId(it.bookId) }
+                .associateBy { it.bookId }
 
-        if (scanned.isNotEmpty()) {
-            bookDao.upsertBooks(scanned.map { it.book })
-            for (item in scanned) {
-                mediaFileDao.replaceForBook(item.book.bookId, item.mediaFiles)
+            if (!outcome.hadErrors) {
+                val staleDriveIds = liveMap.keys.filter { it !in scannedIds }
+                if (staleDriveIds.isNotEmpty()) {
+                    bookDao.deleteBooksByIds(staleDriveIds)
+                }
             }
+
+            persistScannedBooksLocked(outcome.books, liveMap)
         }
-        scanned.size
+        outcome.books.size to outcome.errorMessages
     }
 
     suspend fun syncLocalLibraries(
         localFolders: List<LocalLibraryFolder>,
-        onProgress: (ScanProgress) -> Unit = {}
-    ): Int = withContext(Dispatchers.IO) {
-        val existingLocalMap = bookDao.getAllBooksOnce()
+        onProgress: (ScanProgress) -> Unit = {},
+        defaultPlaybackSpeed: Float = 1.0f
+    ): Int = syncLocalLibrariesWithWarnings(localFolders, defaultPlaybackSpeed, onProgress).first
+
+    private suspend fun syncLocalLibrariesWithWarnings(
+        localFolders: List<LocalLibraryFolder>,
+        defaultPlaybackSpeed: Float,
+        onProgress: (ScanProgress) -> Unit
+    ): Pair<Int, List<String>> = withContext(Dispatchers.IO) {
+        val preScanLocalMap = bookDao.getAllBooksOnce()
             .filter { LocalMediaIds.isLocalId(it.bookId) }
             .associateBy { it.bookId }
 
         if (localFolders.isEmpty()) {
-            if (existingLocalMap.isNotEmpty()) {
-                bookDao.deleteBooksByIds(existingLocalMap.keys.toList())
+            database.withTransaction {
+                val liveLocalIds = bookDao.getAllBooksOnce()
+                    .filter { LocalMediaIds.isLocalId(it.bookId) }
+                    .map { it.bookId }
+                if (liveLocalIds.isNotEmpty()) {
+                    bookDao.deleteBooksByIds(liveLocalIds)
+                }
             }
-            return@withContext 0
+            return@withContext 0 to emptyList()
         }
 
-        val scanned = localScanner.scanFolders(
+        val outcome = localScanner.scanFoldersDetailed(
             folders = localFolders,
-            existingBooks = existingLocalMap,
+            existingBooks = preScanLocalMap,
+            defaultPlaybackSpeed = defaultPlaybackSpeed,
             onProgress = onProgress
         )
 
-        val scannedIds = scanned.map { it.book.bookId }.toSet()
-        val staleLocalIds = existingLocalMap.keys.filter { it !in scannedIds }
-        if (staleLocalIds.isNotEmpty()) {
-            bookDao.deleteBooksByIds(staleLocalIds)
+        val scannedIds = outcome.books.map { it.book.bookId }.toSet()
+        database.withTransaction {
+            val liveLocalMap = bookDao.getAllBooksOnce()
+                .filter { LocalMediaIds.isLocalId(it.bookId) }
+                .associateBy { it.bookId }
+
+            val staleCandidateIds = liveLocalMap.keys.filter { it !in scannedIds }
+            if (staleCandidateIds.isNotEmpty()) {
+                val allMediaByBook = mediaFileDao.getAllMediaFilesOnce().groupBy { it.bookId }
+                val safeToPrune = staleCandidateIds.filter { id ->
+                    val fileIds = allMediaByBook[id]?.map { it.fileId }.orEmpty()
+                    isLocalBookSafeToPrune(
+                        mediaFileIds = fileIds,
+                        configuredFolders = localFolders,
+                        reachableRootTreeUris = outcome.reachableRootTreeUris,
+                        unreachableRootTreeUris = outcome.unreachableRootTreeUris
+                    )
+                }
+                if (safeToPrune.isNotEmpty()) {
+                    bookDao.deleteBooksByIds(safeToPrune)
+                }
+            }
+
+            persistScannedBooksLocked(outcome.books, liveLocalMap)
         }
 
-        if (scanned.isNotEmpty()) {
-            bookDao.upsertBooks(scanned.map { it.book })
-            for (item in scanned) {
-                mediaFileDao.replaceForBook(item.book.bookId, item.mediaFiles)
+        val warnings = if (outcome.unreachableRootNames.isNotEmpty()) {
+            listOf("Skipped unreachable local folder(s): ${outcome.unreachableRootNames.joinToString(", ")}")
+        } else {
+            emptyList()
+        }
+        outcome.books.size to warnings
+    }
+
+    private suspend fun persistScannedBooksLocked(
+        scannedBooks: List<ScannedBookResult>,
+        liveMap: Map<String, BookEntity>
+    ) {
+        if (scannedBooks.isEmpty()) return
+        val newInserts = mutableListOf<BookEntity>()
+        for (item in scannedBooks) {
+            val existing = liveMap[item.book.bookId]
+            val validEpubIds = item.mediaFiles
+                .filter { it.role == BookMediaFileEntity.ROLE_EPUB }
+                .map { it.fileId }
+                .toSet()
+            val validAudioKeys = when (item.book.audioType) {
+                BookEntity.AUDIO_TYPE_SINGLE_M4B -> item.mediaFiles
+                    .filter { it.role == BookMediaFileEntity.ROLE_M4B }
+                    .map { it.fileId }
+                    .toSet()
+                BookEntity.AUDIO_TYPE_MULTI_FILE -> setOf(LibraryScanner.MULTI_FILE_AUDIO_KEY)
+                else -> emptySet()
+            }
+            if (existing == null) {
+                newInserts += item.book
+            } else {
+                val merged = mergeScannedBookMetadata(existing, item.book, validEpubIds, validAudioKeys)
+                val selectedM4b = item.mediaFiles.firstOrNull {
+                    it.role == BookMediaFileEntity.ROLE_M4B && it.fileId == merged.selectedAudioKey
+                }
+                val finalCoverId = selectedM4b?.pairedCoverFileId ?: merged.coverDriveFileId
+                val finalCoverThumb = selectedM4b?.pairedCoverThumbnailLink ?: merged.coverThumbnailLink
+                bookDao.updateBookScanMetadata(
+                    bookId = merged.bookId,
+                    title = merged.title,
+                    rawFolderName = merged.rawFolderName,
+                    author = merged.author,
+                    year = merged.year,
+                    seriesPath = merged.seriesPath,
+                    seriesSortKey = merged.seriesSortKey,
+                    bookSortKey = merged.bookSortKey,
+                    coverDriveFileId = finalCoverId,
+                    coverThumbnailLink = finalCoverThumb,
+                    hasMapsSubfolder = merged.hasMapsSubfolder,
+                    selectedEpubFileId = merged.selectedEpubFileId,
+                    selectedAudioKey = merged.selectedAudioKey,
+                    audioType = merged.audioType,
+                    syncedEpochMs = merged.syncedEpochMs
+                )
             }
         }
-        scanned.size
+        if (newInserts.isNotEmpty()) {
+            bookDao.insertBooksIgnore(newInserts)
+        }
+        for (item in scannedBooks) {
+            mediaFileDao.replaceForBook(item.book.bookId, item.mediaFiles)
+        }
+    }
+
+    suspend fun syncAllSources(
+        rootFolderId: String?,
+        localFolders: List<LocalLibraryFolder>,
+        defaultPlaybackSpeed: Float = 1.0f,
+        onProgress: (ScanProgress) -> Unit = {}
+    ): LibrarySyncSummary = withContext(Dispatchers.IO) {
+        val warnings = mutableListOf<String>()
+        var driveCount = 0
+        var localCount = 0
+
+        if (!rootFolderId.isNullOrBlank()) {
+            try {
+                val (count, driveWarnings) = syncLibraryWithWarnings(
+                    rootFolderId = rootFolderId,
+                    defaultPlaybackSpeed = defaultPlaybackSpeed,
+                    onProgress = onProgress
+                )
+                driveCount = count
+                warnings += driveWarnings
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                warnings += "Drive sync failed: ${e.localizedMessage ?: "error"}"
+            }
+        }
+
+        try {
+            val (count, localWarnings) = syncLocalLibrariesWithWarnings(
+                localFolders = localFolders,
+                defaultPlaybackSpeed = defaultPlaybackSpeed,
+                onProgress = onProgress
+            )
+            localCount = count
+            warnings += localWarnings
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            warnings += "Local sync failed: ${e.localizedMessage ?: "error"}"
+        }
+
+        LibrarySyncSummary(
+            driveBookCount = driveCount,
+            localBookCount = localCount,
+            warnings = warnings
+        )
     }
 
     suspend fun syncAllLibraries(
         rootFolderId: String?,
         localFolders: List<LocalLibraryFolder>,
         onProgress: (ScanProgress) -> Unit = {}
-    ): Int = withContext(Dispatchers.IO) {
-        var total = 0
-        if (!rootFolderId.isNullOrBlank()) {
-            total += syncLibrary(rootFolderId, onProgress)
-        }
-        total += syncLocalLibraries(localFolders, onProgress)
-        total
+    ): Int {
+        val summary = syncAllSources(rootFolderId, localFolders, 1.0f, onProgress)
+        return summary.driveBookCount + summary.localBookCount
     }
 
     suspend fun ensureEpubCached(
@@ -341,7 +579,7 @@ class LibraryRepository(
     ) = withContext(Dispatchers.IO) {
         val current = bookDao.getBookById(bookId) ?: return@withContext
         if (epubFileId != null && epubFileId != current.selectedEpubFileId) {
-            val cached = File(epubsDir, "$epubFileId.epub")
+            val cached = File(epubsDir, LocalMediaIds.epubCacheFileName(epubFileId))
             bookDao.updateSelectedEpubAndCache(
                 bookId = bookId,
                 epubFileId = epubFileId,
@@ -350,16 +588,14 @@ class LibraryRepository(
         }
         if (audioKey != null && audioKey != current.selectedAudioKey) {
             bookDao.updateSelectedAudio(bookId, audioKey)
-            val updated = bookDao.getBookById(bookId)
             val m4bCover = mediaFileDao.getFilesForBook(bookId).firstOrNull {
                 it.role == BookMediaFileEntity.ROLE_M4B && it.fileId == audioKey
             }
-            if (updated != null && m4bCover?.pairedCoverFileId != null) {
-                bookDao.upsertBook(
-                    updated.copy(
-                        coverDriveFileId = m4bCover.pairedCoverFileId,
-                        coverThumbnailLink = m4bCover.pairedCoverThumbnailLink ?: updated.coverThumbnailLink
-                    )
+            if (m4bCover?.pairedCoverFileId != null) {
+                bookDao.updateBookCover(
+                    bookId = bookId,
+                    coverDriveFileId = m4bCover.pairedCoverFileId,
+                    coverThumbnailLink = m4bCover.pairedCoverThumbnailLink ?: current.coverThumbnailLink
                 )
             }
         }

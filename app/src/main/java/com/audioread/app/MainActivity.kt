@@ -92,6 +92,7 @@ private fun AudioReadRoot(
     )
 
     var startupChecked by remember { mutableStateOf(false) }
+    var initialStartRoute by remember { mutableStateOf(Routes.AUTH) }
     var isSignedIn by remember { mutableStateOf(false) }
     var isAuthorizing by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -112,11 +113,33 @@ private fun AudioReadRoot(
             }
         }
 
-        val token = container.authManager.getCachedOrSilentToken()
-        isSignedIn = !token.isNullOrBlank()
-        startupChecked = true
-
         val initialPrefs = container.preferencesRepository.preferences.first()
+        val cachedCount = container.libraryRepository.getCachedBookCount()
+
+        if (initialPrefs.driveSignedOut) {
+            isSignedIn = false
+            initialStartRoute = if (initialPrefs.localLibraryFolders.isNotEmpty() || cachedCount > 0) {
+                Routes.LIBRARY
+            } else {
+                Routes.AUTH
+            }
+            startupChecked = true
+        } else if (!initialPrefs.rootFolderId.isNullOrBlank() || initialPrefs.localLibraryFolders.isNotEmpty()) {
+            initialStartRoute = Routes.LIBRARY
+            startupChecked = true
+            if (!initialPrefs.rootFolderId.isNullOrBlank()) {
+                launch {
+                    val token = runCatching { container.authManager.getCachedOrSilentToken() }.getOrNull()
+                    isSignedIn = !token.isNullOrBlank()
+                }
+            }
+        } else {
+            val token = runCatching { container.authManager.getCachedOrSilentToken() }.getOrNull()
+            isSignedIn = !token.isNullOrBlank()
+            initialStartRoute = if (isSignedIn) Routes.PICKER else Routes.AUTH
+            startupChecked = true
+        }
+
         updateCoordinator.checkForUpdates(
             manual = false,
             userToken = initialPrefs.githubUpdateToken,
@@ -134,6 +157,7 @@ private fun AudioReadRoot(
             is AuthResult.Authorized -> {
                 isSignedIn = true
                 authError = null
+                scope.launch { container.preferencesRepository.updateDriveSignedOut(false) }
                 val dest = if (prefs.rootFolderId.isNullOrBlank()) Routes.PICKER else Routes.LIBRARY
                 navController.navigate(dest) {
                     popUpTo(0) { inclusive = true }
@@ -154,6 +178,7 @@ private fun AudioReadRoot(
                 is AuthResult.Authorized -> {
                     isAuthorizing = false
                     isSignedIn = true
+                    container.preferencesRepository.updateDriveSignedOut(false)
                     val dest = if (prefs.rootFolderId.isNullOrBlank()) Routes.PICKER else Routes.LIBRARY
                     navController.navigate(dest) {
                         popUpTo(0) { inclusive = true }
@@ -201,16 +226,9 @@ private fun AudioReadRoot(
                 CircularProgressIndicator()
             }
         } else {
-            val startDestination = when {
-                prefs.localLibraryFolders.isNotEmpty() -> Routes.LIBRARY
-                !isSignedIn -> Routes.AUTH
-                prefs.rootFolderId.isNullOrBlank() -> Routes.PICKER
-                else -> Routes.LIBRARY
-            }
-
             NavHost(
                 navController = navController,
-                startDestination = startDestination
+                startDestination = initialStartRoute
             ) {
                 composable(Routes.AUTH) {
                     AuthScreen(
@@ -244,7 +262,9 @@ private fun AudioReadRoot(
                         viewModel = libraryVm,
                         rootFolderId = rootId,
                         onOpenBook = { bookId ->
-                            navController.navigate(Routes.reader(bookId))
+                            navController.navigate(Routes.reader(bookId)) {
+                                launchSingleTop = true
+                            }
                         },
                         onOpenPlayer = { bookId ->
                             navController.navigate(Routes.player(bookId)) {
@@ -275,7 +295,8 @@ private fun AudioReadRoot(
                             navController.navigate(Routes.player(bookId)) {
                                 launchSingleTop = true
                             }
-                        }
+                        },
+                        onReauthorizeDrive = startDriveAuthorization
                     )
                 }
 
@@ -294,7 +315,8 @@ private fun AudioReadRoot(
                                 popUpTo(Routes.LIBRARY) { inclusive = false }
                                 launchSingleTop = true
                             }
-                        }
+                        },
+                        onReauthorizeDrive = startDriveAuthorization
                     )
                 }
 

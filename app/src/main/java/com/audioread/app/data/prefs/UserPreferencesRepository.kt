@@ -283,9 +283,10 @@ data class UserPreferences(
     val volumeBoostDb: Float = 0f,
     val skipSilenceEnabled: Boolean = false,
     val monoMixdownEnabled: Boolean = false,
-    // Updates
+    // Updates & Auth
     val githubUpdateToken: String = "",
-    val skippedUpdateVersion: String = ""
+    val skippedUpdateVersion: String = "",
+    val driveSignedOut: Boolean = false
 ) {
     fun toVoiceAudioConfig(): VoiceAudioConfig = VoiceAudioConfig(
         eqEnabled = eqEnabled,
@@ -330,6 +331,7 @@ class UserPreferencesRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val GITHUB_UPDATE_TOKEN = stringPreferencesKey("github_update_token")
         val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
+        val DRIVE_SIGNED_OUT = booleanPreferencesKey("drive_signed_out")
 
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val APP_SKIN = stringPreferencesKey("app_skin")
@@ -412,7 +414,8 @@ class UserPreferencesRepository(private val context: Context) {
             skipSilenceEnabled = prefs[Keys.SKIP_SILENCE_ENABLED] ?: false,
             monoMixdownEnabled = prefs[Keys.MONO_MIXDOWN_ENABLED] ?: false,
             githubUpdateToken = prefs[Keys.GITHUB_UPDATE_TOKEN].orEmpty(),
-            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION].orEmpty()
+            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION].orEmpty(),
+            driveSignedOut = prefs[Keys.DRIVE_SIGNED_OUT] ?: false
         )
     }
 
@@ -670,5 +673,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSkippedUpdateVersion(versionName: String) {
         context.dataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION] = versionName.trim() }
+    }
+
+    suspend fun updateDriveSignedOut(signedOut: Boolean) {
+        context.dataStore.edit { it[Keys.DRIVE_SIGNED_OUT] = signedOut }
     }
 }

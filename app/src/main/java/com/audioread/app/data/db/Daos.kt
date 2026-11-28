@@ -7,6 +7,19 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
+data class AudioTrackSizeRow(
+    val bookId: String,
+    val sortOrder: Int,
+    val sizeBytes: Long
+)
+
+data class AudioTrackDurationRow(
+    val bookId: String,
+    val audioKey: String,
+    val trackIndex: Int,
+    val endMs: Long
+)
+
 @Dao
 interface BookDao {
 
@@ -28,11 +41,56 @@ interface BookDao {
     @Query("SELECT COUNT(*) FROM books")
     suspend fun getBookCount(): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertBook(book: BookEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertBookIgnore(book: BookEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertBooks(books: List<BookEntity>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertBooksIgnore(books: List<BookEntity>): List<Long>
+
+    @Query(
+        """
+        UPDATE books SET
+            title = :title,
+            rawFolderName = :rawFolderName,
+            author = :author,
+            year = :year,
+            seriesPath = :seriesPath,
+            seriesSortKey = :seriesSortKey,
+            bookSortKey = :bookSortKey,
+            coverDriveFileId = :coverDriveFileId,
+            coverThumbnailLink = :coverThumbnailLink,
+            hasMapsSubfolder = :hasMapsSubfolder,
+            selectedEpubFileId = :selectedEpubFileId,
+            selectedAudioKey = :selectedAudioKey,
+            audioType = :audioType,
+            syncedEpochMs = :syncedEpochMs
+        WHERE bookId = :bookId
+        """
+    )
+    suspend fun updateBookScanMetadata(
+        bookId: String,
+        title: String,
+        rawFolderName: String,
+        author: String?,
+        year: String?,
+        seriesPath: String,
+        seriesSortKey: String,
+        bookSortKey: String,
+        coverDriveFileId: String?,
+        coverThumbnailLink: String?,
+        hasMapsSubfolder: Boolean,
+        selectedEpubFileId: String?,
+        selectedAudioKey: String?,
+        audioType: String,
+        syncedEpochMs: Long
+    )
+
+    @Query("UPDATE books SET coverDriveFileId = :coverDriveFileId, coverThumbnailLink = :coverThumbnailLink WHERE bookId = :bookId")
+    suspend fun updateBookCover(
+        bookId: String,
+        coverDriveFileId: String?,
+        coverThumbnailLink: String?
+    )
 
     @Query("DELETE FROM books WHERE bookId IN (:bookIds)")
     suspend fun deleteBooksByIds(bookIds: List<String>)
@@ -122,6 +180,9 @@ interface BookMediaFileDao {
     @Query("DELETE FROM book_media_files WHERE bookId = :bookId")
     suspend fun deleteForBook(bookId: String)
 
+    @Query("SELECT bookId, sortOrder, sizeBytes FROM book_media_files WHERE role = 'AUDIO_TRACK' ORDER BY bookId ASC, sortOrder ASC")
+    fun observeAllAudioTrackSizes(): Flow<List<AudioTrackSizeRow>>
+
     @Transaction
     suspend fun replaceForBook(bookId: String, files: List<BookMediaFileEntity>) {
         deleteForBook(bookId)
@@ -139,6 +200,17 @@ interface AudioChapterDao {
 
     @Query("SELECT * FROM audio_chapters WHERE bookId = :bookId AND audioKey = :audioKey ORDER BY chapterIndex ASC")
     suspend fun getChapters(bookId: String, audioKey: String): List<AudioChapterEntity>
+
+    @Query("SELECT bookId, audioKey, trackIndex, endMs FROM audio_chapters WHERE startMs = 0")
+    fun observeAllTrackZeroChapters(): Flow<List<AudioTrackDurationRow>>
+
+    @Query("UPDATE audio_chapters SET endMs = :endMs WHERE bookId = :bookId AND audioKey = :audioKey AND trackIndex = :trackIndex AND startMs = 0")
+    suspend fun updateTrackDuration(
+        bookId: String,
+        audioKey: String,
+        trackIndex: Int,
+        endMs: Long
+    )
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(chapters: List<AudioChapterEntity>)

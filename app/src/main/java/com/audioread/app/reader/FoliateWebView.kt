@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -126,7 +127,9 @@ class FoliateBridge(
     private val dispatchToMain: ((() -> Unit) -> Unit)? = null,
     private val onBookMetadataCallback: (EpubBookMetadata) -> Unit = {},
     private val onAutoScrollStoppedCallback: () -> Unit = {},
-    private val onFootnoteClickedCallback: (FootnotePayload) -> Unit = {}
+    private val onFootnoteClickedCallback: (FootnotePayload) -> Unit = {},
+    private val onLoadErrorCallback: (String) -> Unit = onErrorCallback,
+    private val onExternalLinkCallback: (String) -> Unit = {}
 ) {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -191,6 +194,16 @@ class FoliateBridge(
     @JavascriptInterface
     fun onError(message: String) {
         postToMain { onErrorCallback.invoke(message) }
+    }
+
+    @JavascriptInterface
+    fun onLoadError(message: String) {
+        postToMain { onLoadErrorCallback.invoke(message) }
+    }
+
+    @JavascriptInterface
+    fun onExternalLink(url: String) {
+        postToMain { onExternalLinkCallback.invoke(url) }
     }
 }
 
@@ -285,18 +298,24 @@ fun FoliateWebView(
     initialCfi: String?,
     settings: ReaderWebSettings,
     controller: FoliateController,
+    reloadNonce: Int = 0,
     onBookReady: () -> Unit,
     onTocLoaded: (List<EpubTocItem>) -> Unit,
     onRelocate: (RelocatePayload) -> Unit,
     onCenterTap: () -> Unit,
     onError: (String) -> Unit,
+    onLoadError: (String) -> Unit = onError,
     onBookMetadata: (EpubBookMetadata) -> Unit = {},
     onAutoScrollStopped: () -> Unit = {},
     onFootnoteClicked: (FootnotePayload) -> Unit = {},
+    onExternalLink: (String) -> Unit = {},
+    onWebViewDetached: () -> Unit = {},
+    onRenderProcessCrashed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var loadedBookKey by remember { mutableStateOf<String?>(null) }
     var bridgeInitialized by remember { mutableStateOf(false) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     val bridge = remember(controller) {
         FoliateBridge(
@@ -311,13 +330,16 @@ fun FoliateWebView(
             onErrorCallback = onError,
             onBookMetadataCallback = onBookMetadata,
             onAutoScrollStoppedCallback = onAutoScrollStopped,
-            onFootnoteClickedCallback = onFootnoteClicked
+            onFootnoteClickedCallback = onFootnoteClicked,
+            onLoadErrorCallback = onLoadError,
+            onExternalLinkCallback = onExternalLink
         )
     }
 
-    LaunchedEffect(epubUrl, bridgeInitialized) {
-        if (bridgeInitialized && epubUrl.isNotBlank() && loadedBookKey != epubUrl) {
-            loadedBookKey = epubUrl
+    val requestedBookKey = "$epubUrl#$reloadNonce"
+    LaunchedEffect(requestedBookKey, bridgeInitialized) {
+        if (bridgeInitialized && epubUrl.isNotBlank() && loadedBookKey != requestedBookKey) {
+            loadedBookKey = requestedBookKey
             controller.openBook(epubUrl, initialCfi, settings)
         }
     }
@@ -336,7 +358,19 @@ fun FoliateWebView(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            createConfiguredWebView(ctx, bridge, bgColorInt).also { wv ->
+            createConfiguredWebView(
+                context = ctx,
+                bridge = bridge,
+                bgColorInt = bgColorInt,
+                onExternalLink = { url -> mainHandler.post { onExternalLink(url) } },
+                onRenderProcessGoneCallback = {
+                    mainHandler.post {
+                        controller.webView = null
+                        controller.isBridgeReady = false
+                        onRenderProcessCrashed()
+                    }
+                }
+            ).also { wv ->
                 lastAppliedBg = bgColorInt
                 controller.webView = wv
                 wv.loadUrl("https://appassets.androidplatform.net/assets/reader/index.html")
@@ -359,6 +393,7 @@ fun FoliateWebView(
             }
             controller.webView = null
             controller.isBridgeReady = false
+            onWebViewDetached()
         }
     }
 }
@@ -367,7 +402,9 @@ fun FoliateWebView(
 private fun createConfiguredWebView(
     context: Context,
     bridge: FoliateBridge,
-    bgColorInt: Int
+    bgColorInt: Int,
+    onExternalLink: (String) -> Unit,
+    onRenderProcessGoneCallback: () -> Unit
 ): WebView {
     if (BuildConfig.DEBUG) {
         WebView.setWebContentsDebuggingEnabled(true)
@@ -426,6 +463,23 @@ private fun createConfiguredWebView(
         }
 
         webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return false
+                val host = uri.host?.lowercase().orEmpty()
+                if (host == "appassets.androidplatform.net") {
+                    return false
+                }
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                if (scheme == "http" || scheme == "https" || scheme == "mailto") {
+                    onExternalLink(uri.toString())
+                    return true
+                }
+                return false
+            }
+
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -436,8 +490,19 @@ private fun createConfiguredWebView(
                 val url = request?.url?.toString().orEmpty()
                 Log.e("AudioReadWebView", "WebView error on $url: $desc")
                 if (request?.isForMainFrame == true) {
-                    bridge.onError("Reader WebView load error: $desc")
+                    bridge.onLoadError("Reader WebView load error: $desc")
                 }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                Log.e("AudioReadWebView", "WebView render process gone (didCrash=${detail?.didCrash()})")
+                (view?.parent as? ViewGroup)?.removeView(view)
+                runCatching { view?.destroy() }
+                onRenderProcessGoneCallback()
+                return true
             }
 
             override fun shouldInterceptRequest(

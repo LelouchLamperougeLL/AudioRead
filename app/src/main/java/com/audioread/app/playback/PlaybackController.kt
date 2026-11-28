@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -60,6 +62,7 @@ class PlaybackController(
     private val libraryRepository: LibraryRepository
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val connectMutex = Mutex()
 
     private var controller: MediaController? = null
     private var pollJob: Job? = null
@@ -68,10 +71,31 @@ class PlaybackController(
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
-    suspend fun ensureConnected(): MediaController {
-        controller?.let { return it }
+    suspend fun ensureConnected(): MediaController = connectMutex.withLock {
+        controller?.let { return@withLock it }
         val token = SessionToken(appContext, ComponentName(appContext, AudiobookPlaybackService::class.java))
-        val future = MediaController.Builder(appContext, token).buildAsync()
+        val future = MediaController.Builder(appContext, token)
+            .setListener(object : MediaController.Listener {
+                override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                    val sleepRem = extras.getLong(
+                        PlaybackCustomCommands.EXTRA_SLEEP_REMAINING_MS,
+                        _uiState.value.sleepRemainingMs
+                    )
+                    val sleepEoc = extras.getBoolean(
+                        PlaybackCustomCommands.EXTRA_SLEEP_END_OF_CHAPTER,
+                        _uiState.value.sleepEndOfChapter
+                    )
+                    val coverPath = extras.getString(PlaybackCustomCommands.EXTRA_MEDIA_COVER_PATH)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            sleepRemainingMs = sleepRem,
+                            sleepEndOfChapter = sleepEoc,
+                            activeMediaCoverPath = coverPath ?: cur.activeMediaCoverPath
+                        )
+                    }
+                }
+            })
+            .buildAsync()
         val connected = suspendCancellableCoroutine<MediaController> { cont ->
             future.addListener(
                 {
@@ -87,7 +111,7 @@ class PlaybackController(
         }
         attachListener(connected)
         controller = connected
-        return connected
+        connected
     }
 
     private fun attachListener(mc: MediaController) {
@@ -124,12 +148,27 @@ class PlaybackController(
     }
 
     suspend fun loadBookById(bookId: String, autoPlay: Boolean = false) {
-        val book = libraryRepository.getBook(bookId) ?: return
-        val files = libraryRepository.getMediaFiles(book.bookId)
-        val chapters = libraryRepository.ensureAudioChaptersLoaded(book)
-        loadBookAudio(book, files, chapters)
-        if (autoPlay) {
-            play()
+        try {
+            val book = libraryRepository.getBook(bookId) ?: run {
+                _uiState.update { it.copy(errorMessage = "Audiobook not found in library.") }
+                return
+            }
+            val files = libraryRepository.getMediaFiles(book.bookId)
+            val chapters = libraryRepository.ensureAudioChaptersLoaded(book)
+            loadBookAudio(book, files, chapters)
+            if (autoPlay && _uiState.value.errorMessage == null) {
+                play()
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    errorMessage = e.localizedMessage ?: "Failed to load audiobook."
+                )
+            }
         }
     }
 
@@ -139,9 +178,15 @@ class PlaybackController(
         chapters: List<AudioChapterEntity>,
         forceReload: Boolean = false
     ) {
-        val audioKey = book.selectedAudioKey ?: return
+        val audioKey = book.selectedAudioKey ?: run {
+            _uiState.update { it.copy(errorMessage = "No audio edition selected for this book.") }
+            return
+        }
         val streamPairs = libraryRepository.audioMediaStreamUrls(book, mediaFiles)
-        if (streamPairs.isEmpty()) return
+        if (streamPairs.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "No playable audio files found for this book.") }
+            return
+        }
 
         val current = _uiState.value
         val sameBookAndAudio = current.activeBookId == book.bookId && current.activeAudioKey == audioKey
@@ -451,6 +496,20 @@ class PlaybackController(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun retryActiveBook() {
+        val bookId = _uiState.value.activeBookId ?: return
+        clearError()
+        scope.launch {
+            val book = libraryRepository.getBook(bookId) ?: return@launch
+            val files = libraryRepository.getMediaFiles(book.bookId)
+            val chapters = libraryRepository.ensureAudioChaptersLoaded(book)
+            loadBookAudio(book, files, chapters, forceReload = true)
+            if (_uiState.value.errorMessage == null) {
+                play()
+            }
+        }
     }
 
     private fun startPolling(mc: MediaController) {
