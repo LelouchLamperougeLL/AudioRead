@@ -15,12 +15,16 @@
 }
 -keep,includedescriptorclasses class com.audioread.app.data.drive.**$$serializer { *; }
 -keep,includedescriptorclasses class com.audioread.app.data.parser.**$$serializer { *; }
+-keep,includedescriptorclasses class com.audioread.app.data.prefs.**$$serializer { *; }
 -keep,includedescriptorclasses class com.audioread.app.reader.**$$serializer { *; }
 -keep,includedescriptorclasses class com.audioread.app.update.**$$serializer { *; }
 -keepclassmembers class com.audioread.app.data.drive.** {
     *** Companion;
 }
 -keepclassmembers class com.audioread.app.data.parser.** {
+    *** Companion;
+}
+-keepclassmembers class com.audioread.app.data.prefs.** {
     *** Companion;
 }
 -keepclassmembers class com.audioread.app.reader.** {

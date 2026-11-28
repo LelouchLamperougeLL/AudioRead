@@ -1059,6 +1059,12 @@ export class Paginator extends HTMLElement {
     }
     async #turnPage(dir, distance) {
         if (this.#locked) return
+        if (!this.scrolled) {
+            const atBoundary = dir === -1 ? (this.atStart && this.page <= 0) : (this.atEnd && this.page >= this.pages - 1)
+            if (!atBoundary) {
+                this.dispatchEvent(new CustomEvent('page-turn', { detail: { direction: dir } }))
+            }
+        }
         this.#locked = true
         const prev = dir === -1
         const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))

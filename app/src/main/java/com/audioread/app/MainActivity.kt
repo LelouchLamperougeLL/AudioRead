@@ -1,10 +1,12 @@
 package com.audioread.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -169,6 +171,26 @@ private fun AudioReadRoot(
         }
     }
 
+    val localRootPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                activity.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val displayName = resolveTreeDisplayName(activity, treeUri)
+            scope.launch {
+                container.preferencesRepository.addLocalLibraryFolder(treeUri.toString(), displayName)
+                navController.navigate(Routes.LIBRARY) {
+                    popUpTo(0) { inclusive = true }
+                }
+            }
+        }
+    }
+
     AudioReadTheme(
         appSkin = prefs.appSkin,
         themeMode = prefs.appThemeMode,
@@ -180,6 +202,7 @@ private fun AudioReadRoot(
             }
         } else {
             val startDestination = when {
+                prefs.localLibraryFolders.isNotEmpty() -> Routes.LIBRARY
                 !isSignedIn -> Routes.AUTH
                 prefs.rootFolderId.isNullOrBlank() -> Routes.PICKER
                 else -> Routes.LIBRARY
@@ -193,7 +216,8 @@ private fun AudioReadRoot(
                     AuthScreen(
                         isAuthorizing = isAuthorizing,
                         errorMessage = authError,
-                        onConnectDriveClick = startDriveAuthorization
+                        onConnectDriveClick = startDriveAuthorization,
+                        onUseLocalFolderClick = { localRootPickerLauncher.launch(null) }
                     )
                 }
 
@@ -279,7 +303,13 @@ private fun AudioReadRoot(
                         container = container,
                         updateCoordinator = updateCoordinator,
                         onNavigateBack = { navController.popBackStack() },
-                        onChangeFolder = { navController.navigate(Routes.PICKER) },
+                        onChangeFolder = {
+                            if (isSignedIn) {
+                                navController.navigate(Routes.PICKER)
+                            } else {
+                                startDriveAuthorization()
+                            }
+                        },
                         onSignedOut = {
                             isSignedIn = false
                             navController.navigate(Routes.AUTH) {
@@ -296,4 +326,27 @@ private fun AudioReadRoot(
             )
         }
     }
+}
+
+private fun resolveTreeDisplayName(context: android.content.Context, treeUri: Uri): String {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull().orEmpty()
+    if (docId.isNotBlank()) {
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        val queried = runCatching {
+            context.contentResolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        if (!queried.isNullOrBlank()) return queried
+        val tail = docId.substringAfterLast(':').substringAfterLast('/')
+        if (tail.isNotBlank()) return tail
+    }
+    return treeUri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifBlank { "Local Books" }
+        ?: "Local Books"
 }

@@ -15,6 +15,7 @@ object PlaybackCustomCommands {
     const val EXTRA_MINUTES = "extra_minutes"
     const val EXTRA_SLEEP_REMAINING_MS = "extra_sleep_remaining_ms"
     const val EXTRA_SLEEP_END_OF_CHAPTER = "extra_sleep_end_of_chapter"
+    const val EXTRA_MEDIA_COVER_PATH = "extra_media_cover_path"
 
     val CMD_SET_SLEEP_TIMER = SessionCommand(ACTION_SET_SLEEP_TIMER, Bundle.EMPTY)
     val CMD_SET_SLEEP_END_OF_CHAPTER = SessionCommand(ACTION_SET_SLEEP_END_OF_CHAPTER, Bundle.EMPTY)

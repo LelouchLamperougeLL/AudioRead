@@ -7,10 +7,13 @@ import com.audioread.app.AppContainer
 import com.audioread.app.data.db.BookEntity
 import com.audioread.app.data.db.BookMediaFileEntity
 import com.audioread.app.data.drive.ScanProgress
+import com.audioread.app.data.local.LocalMediaIds
 import com.audioread.app.data.prefs.LibraryGroupBy
 import com.audioread.app.data.prefs.LibraryLayoutMode
 import com.audioread.app.data.prefs.LibrarySortBy
+import com.audioread.app.data.prefs.LocalLibraryFolder
 import com.audioread.app.data.prefs.MiniPlayerStyle
+import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.playback.PlaybackUiState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +26,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class LibrarySourceFilter(val label: String) {
+    ALL("All"),
+    DRIVE("Drive"),
+    LOCAL("Local")
+}
+
 data class LibraryUiState(
     val rootFolderName: String? = null,
     val totalBookCount: Int = 0,
@@ -31,6 +40,9 @@ data class LibraryUiState(
     val fallbackAudioBook: BookEntity? = null,
     val sections: List<LibrarySection> = emptyList(),
     val searchQuery: String = "",
+    val sourceFilter: LibrarySourceFilter = LibrarySourceFilter.ALL,
+    val hasDriveBooks: Boolean = false,
+    val hasLocalBooks: Boolean = false,
     val isSyncing: Boolean = false,
     val isBackgroundSyncing: Boolean = false,
     val scanProgress: ScanProgress? = null,
@@ -45,13 +57,14 @@ class LibraryViewModel(
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
+    private val _sourceFilter = MutableStateFlow(LibrarySourceFilter.ALL)
     private val _isSyncing = MutableStateFlow(false)
     private val _isBackgroundSyncing = MutableStateFlow(false)
     private val _scanProgress = MutableStateFlow<ScanProgress?>(null)
     private val _syncError = MutableStateFlow<String?>(null)
     private val _selectedDetailBookId = MutableStateFlow<String?>(null)
 
-    private var hasAutoSynced = false
+    private var lastAutoSyncSignature: String? = null
 
     val uiState: StateFlow<LibraryUiState> = combine(
         container.preferencesRepository.preferences,
@@ -62,7 +75,8 @@ class LibraryViewModel(
         _isBackgroundSyncing,
         _scanProgress,
         _syncError,
-        container.authManager.authRequiredEvent
+        container.authManager.authRequiredEvent,
+        _sourceFilter
     ) { values ->
         val prefs = values[0] as UserPreferences
         @Suppress("UNCHECKED_CAST")
@@ -74,12 +88,22 @@ class LibraryViewModel(
         val progress = values[6] as ScanProgress?
         val error = values[7] as String?
         val authReq = values[8] as Boolean
+        val sourceFilter = values[9] as LibrarySourceFilter
+
+        val hasDriveBooks = allBooks.any { !LocalMediaIds.isLocalId(it.bookId) }
+        val hasLocalBooks = allBooks.any { LocalMediaIds.isLocalId(it.bookId) }
+
+        val sourceFiltered = when (sourceFilter) {
+            LibrarySourceFilter.ALL -> allBooks
+            LibrarySourceFilter.DRIVE -> allBooks.filter { !LocalMediaIds.isLocalId(it.bookId) }
+            LibrarySourceFilter.LOCAL -> allBooks.filter { LocalMediaIds.isLocalId(it.bookId) }
+        }
 
         val trimmedQuery = query.trim().lowercase()
         val queried = if (trimmedQuery.isEmpty()) {
-            allBooks
+            sourceFiltered
         } else {
-            allBooks.filter {
+            sourceFiltered.filter {
                 it.title.lowercase().contains(trimmedQuery) ||
                     (it.author?.lowercase()?.contains(trimmedQuery) == true) ||
                     it.seriesPath.lowercase().contains(trimmedQuery)
@@ -87,7 +111,7 @@ class LibraryViewModel(
         }
 
         val currentBooks = if (trimmedQuery.isEmpty()) {
-            allBooks
+            sourceFiltered
                 .filter { it.lastOpenedEpochMs > 0L || computeBookProgressFraction(it) > 0f }
                 .sortedByDescending { it.lastOpenedEpochMs }
                 .take(8)
@@ -114,6 +138,9 @@ class LibraryViewModel(
             fallbackAudioBook = fallbackAudioBook,
             sections = sections,
             searchQuery = query,
+            sourceFilter = sourceFilter,
+            hasDriveBooks = hasDriveBooks,
+            hasLocalBooks = hasLocalBooks,
             isSyncing = syncing,
             isBackgroundSyncing = backgroundSyncing,
             scanProgress = progress,
@@ -138,38 +165,45 @@ class LibraryViewModel(
         if (id == null) flowOf(emptyList()) else container.libraryRepository.observeMediaFiles(id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    fun maybeAutoSync(rootFolderId: String?) {
-        if (hasAutoSynced || rootFolderId.isNullOrBlank()) return
-        hasAutoSynced = true
+    fun maybeAutoSync(rootFolderId: String?, localFolders: List<LocalLibraryFolder> = emptyList()) {
+        val signature = "${rootFolderId.orEmpty()}|${localFolders.joinToString(",") { it.treeUri }}"
+        if (signature == lastAutoSyncSignature) return
+        if (rootFolderId.isNullOrBlank() && localFolders.isEmpty()) return
+        lastAutoSyncSignature = signature
         viewModelScope.launch {
             val cachedCount = container.libraryRepository.getCachedBookCount()
             if (cachedCount == 0) {
-                syncLibrary(rootFolderId, silent = false)
+                syncLibrary(rootFolderId, localFolders, silent = false)
             } else {
-                syncLibrary(rootFolderId, silent = true)
+                syncLibrary(rootFolderId, localFolders, silent = true)
             }
         }
     }
 
-    fun syncLibrary(rootFolderId: String, silent: Boolean = false) {
+    fun syncLibrary(
+        rootFolderId: String?,
+        localFolders: List<LocalLibraryFolder> = emptyList(),
+        silent: Boolean = false
+    ) {
         if (_isSyncing.value || _isBackgroundSyncing.value) return
+        if (rootFolderId.isNullOrBlank() && localFolders.isEmpty()) return
         viewModelScope.launch {
             if (silent) {
                 _isBackgroundSyncing.value = true
             } else {
                 _isSyncing.value = true
                 _syncError.value = null
-                _scanProgress.value = ScanProgress(0, 0, "Connecting to Google Drive...")
+                _scanProgress.value = ScanProgress(0, 0, "Scanning library folders...")
             }
             try {
-                container.libraryRepository.syncLibrary(rootFolderId) { progress ->
+                container.libraryRepository.syncAllLibraries(rootFolderId, localFolders) { progress ->
                     if (!silent) {
                         _scanProgress.value = progress
                     }
                 }
             } catch (e: Exception) {
                 if (!silent) {
-                    _syncError.value = e.localizedMessage ?: "Failed to sync Google Drive library."
+                    _syncError.value = e.localizedMessage ?: "Failed to sync library."
                 }
             } finally {
                 if (silent) {
@@ -180,6 +214,10 @@ class LibraryViewModel(
                 }
             }
         }
+    }
+
+    fun setSourceFilter(filter: LibrarySourceFilter) {
+        _sourceFilter.value = filter
     }
 
     fun setSearchQuery(query: String) {
@@ -233,6 +271,10 @@ class LibraryViewModel(
 
     fun updateMiniPlayerStyle(style: MiniPlayerStyle) {
         viewModelScope.launch { container.preferencesRepository.updateMiniPlayerStyle(style) }
+    }
+
+    fun updateReadingMode(mode: ReadingMode) {
+        viewModelScope.launch { container.preferencesRepository.updateReadingMode(mode) }
     }
 
     fun toggleMiniPlayerPlayPause(targetBookId: String) {

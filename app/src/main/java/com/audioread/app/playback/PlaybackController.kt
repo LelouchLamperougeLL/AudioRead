@@ -38,6 +38,8 @@ data class PlaybackUiState(
     val activeTitle: String = "",
     val activeAuthor: String? = null,
     val activeCoverUrl: String? = null,
+    val activeMediaCoverPath: String? = null,
+    val activeHighResCoverUrl: String? = null,
     val activeHasEpub: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -149,19 +151,39 @@ class PlaybackController(
             seekHistoryTracker.clear()
         }
 
+        val highResCoverUrl = libraryRepository.resolveHighResBookCoverUrl(book)
+        val cachedMediaCover = libraryRepository.getCachedMediaCoverPath(book.bookId, audioKey)
+
         _uiState.update {
             it.copy(
                 activeBookId = book.bookId,
                 activeAudioKey = audioKey,
                 activeTitle = book.title,
                 activeAuthor = book.author,
-                activeCoverUrl = book.coverThumbnailLink,
+                activeCoverUrl = highResCoverUrl ?: book.coverThumbnailLink,
+                activeMediaCoverPath = cachedMediaCover,
+                activeHighResCoverUrl = highResCoverUrl,
                 activeHasEpub = !book.selectedEpubFileId.isNullOrBlank(),
                 chapters = chapters,
                 playbackSpeed = book.playbackSpeed,
                 seekHistory = seekHistoryTracker.entries(),
                 errorMessage = null
             )
+        }
+
+        if (cachedMediaCover == null) {
+            scope.launch(Dispatchers.IO) {
+                val extracted = libraryRepository.extractAndCacheMediaCover(book, mediaFiles)
+                if (!extracted.isNullOrBlank()) {
+                    _uiState.update { cur ->
+                        if (cur.activeBookId == book.bookId && cur.activeAudioKey == audioKey) {
+                            cur.copy(activeMediaCoverPath = extracted)
+                        } else {
+                            cur
+                        }
+                    }
+                }
+            }
         }
 
         val mc = ensureConnected()
@@ -178,7 +200,9 @@ class PlaybackController(
             return
         }
 
-        val coverUri = book.coverThumbnailLink?.let { Uri.parse(it) }
+        val coverUri = (cachedMediaCover?.let { "file://$it" } ?: highResCoverUrl ?: book.coverThumbnailLink)?.let {
+            Uri.parse(it)
+        }
         val mediaItems = streamPairs.mapIndexed { idx, (url, itemTitle) ->
             MediaItem.Builder()
                 .setMediaId("${book.bookId}:$audioKey:$idx")
@@ -383,15 +407,16 @@ class PlaybackController(
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
+        val safeMinutes = minutes.coerceIn(1, 1440)
         scope.launch {
             val mc = runCatching { ensureConnected() }.getOrNull() ?: return@launch
             mc.sendCustomCommand(
                 PlaybackCustomCommands.CMD_SET_SLEEP_TIMER,
-                Bundle().apply { putInt(PlaybackCustomCommands.EXTRA_MINUTES, minutes) }
+                Bundle().apply { putInt(PlaybackCustomCommands.EXTRA_MINUTES, safeMinutes) }
             )
             _uiState.update {
                 it.copy(
-                    sleepRemainingMs = minutes * 60_000L,
+                    sleepRemainingMs = safeMinutes.toLong() * 60_000L,
                     sleepEndOfChapter = false
                 )
             }
@@ -450,6 +475,7 @@ class PlaybackController(
         val extras = mc.sessionExtras
         val sleepRem = extras.getLong(PlaybackCustomCommands.EXTRA_SLEEP_REMAINING_MS, _uiState.value.sleepRemainingMs)
         val sleepEoc = extras.getBoolean(PlaybackCustomCommands.EXTRA_SLEEP_END_OF_CHAPTER, _uiState.value.sleepEndOfChapter)
+        val mediaCoverPath = extras.getString(PlaybackCustomCommands.EXTRA_MEDIA_COVER_PATH)
         val historySnapshot = seekHistoryTracker.entries()
 
         _uiState.update { state ->
@@ -461,6 +487,7 @@ class PlaybackController(
                 currentPositionMs = posMs,
                 durationMs = durMs,
                 playbackSpeed = mc.playbackParameters.speed,
+                activeMediaCoverPath = mediaCoverPath ?: state.activeMediaCoverPath,
                 currentChapter = currentCh,
                 sleepRemainingMs = sleepRem,
                 sleepEndOfChapter = sleepEoc,

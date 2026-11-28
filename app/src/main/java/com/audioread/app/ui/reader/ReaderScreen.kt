@@ -10,7 +10,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,11 +32,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BrightnessHigh
@@ -46,17 +49,12 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
@@ -97,8 +95,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,15 +106,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.data.prefs.ReaderFlowMode
 import com.audioread.app.data.prefs.ReaderFontFamily
 import com.audioread.app.data.prefs.ReaderTheme
+import com.audioread.app.data.prefs.ReadingMode
+import com.audioread.app.data.prefs.RewindButtonStyle
 import com.audioread.app.data.prefs.UserPreferences
+import com.audioread.app.playback.AudioWaveformBus
 import com.audioread.app.reader.FoliateController
 import com.audioread.app.reader.FoliateWebView
+import com.audioread.app.reader.FootnotePayload
 import com.audioread.app.reader.ReaderWebSettings
 import com.audioread.app.ui.common.formatDurationMs
 import com.audioread.app.ui.library.BookDetailSheet
+import com.audioread.app.ui.player.ClearSkipButton
+import com.audioread.app.ui.player.PlayPauseMorphButton
+import com.audioread.app.ui.player.ReadingModeSwitcherPill
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -139,6 +148,7 @@ fun ReaderScreen(
     onOpenFullPlayer: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val waveformLevels by AudioWaveformBus.levels.collectAsStateWithLifecycle()
     val foliateController = remember { FoliateController() }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -218,12 +228,15 @@ fun ReaderScreen(
             marginPx = state.preferences.marginPx,
             paragraphSpacingEm = state.preferences.paragraphSpacingEm,
             textAlign = state.preferences.readerTextAlign,
-            hyphenation = state.preferences.readerHyphenation
+            hyphenation = state.preferences.readerHyphenation,
+            pageAnimation = state.preferences.readerPageAnimation
         )
     }
 
     val hasAudio = state.book?.selectedAudioKey != null
-    val hasPillVisible = hasAudio && showAudioPill && (chromeVisible || state.playbackState.isPlaying)
+    val readingMode = state.preferences.readingMode
+    val audioActiveInMode = hasAudio && readingMode != ReadingMode.READ_ONLY
+    val hasPillVisible = audioActiveInMode && showAudioPill && (chromeVisible || state.playbackState.isPlaying)
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -247,7 +260,9 @@ fun ReaderScreen(
                     onTocLoaded = viewModel::onTocLoaded,
                     onRelocate = viewModel::onRelocate,
                     onCenterTap = {
-                        if (chromeVisible) {
+                        if (state.activeFootnote != null) {
+                            viewModel.dismissFootnote()
+                        } else if (chromeVisible) {
                             chromeVisible = false
                             activeBottomTab = ReaderBottomTab.NONE
                         } else {
@@ -257,6 +272,7 @@ fun ReaderScreen(
                     onError = viewModel::onWebViewError,
                     onBookMetadata = viewModel::onBookMetadata,
                     onAutoScrollStopped = viewModel::onAutoScrollStopped,
+                    onFootnoteClicked = viewModel::onFootnoteClicked,
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
@@ -365,6 +381,32 @@ fun ReaderScreen(
                 }
             }
 
+            // Inline Footnote Popover Card (renders over reader without leaving page)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.activeFootnote != null,
+                enter = fadeIn() + slideInVertically { it / 3 },
+                exit = fadeOut() + slideOutVertically { it / 3 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = if (chromeVisible) 130.dp else 44.dp)
+                    .navigationBarsPadding()
+            ) {
+                state.activeFootnote?.let { footnote ->
+                    FootnotePopoverCard(
+                        footnote = footnote,
+                        readerBg = readerBgColor,
+                        readerFg = readerFgColor,
+                        isDarkTheme = effectiveTheme.isDark,
+                        onDismiss = viewModel::dismissFootnote,
+                        onJumpToNote = {
+                            viewModel.dismissFootnote()
+                            foliateController.goTo(footnote.href)
+                        }
+                    )
+                }
+            }
+
             // Minimal Auto-Hiding Top Bar
             androidx.compose.animation.AnimatedVisibility(
                 visible = chromeVisible,
@@ -397,7 +439,7 @@ fun ReaderScreen(
                             )
                         },
                         actions = {
-                            if (hasAudio) {
+                            if (audioActiveInMode) {
                                 Box {
                                     IconButton(onClick = { showSyncMenu = true }) {
                                         Icon(Icons.Rounded.Sync, contentDescription = "Chapter Sync")
@@ -489,7 +531,7 @@ fun ReaderScreen(
                                     if (state.hasMultipleEditions || state.mediaFiles.isNotEmpty()) {
                                         DropdownMenuItem(
                                             text = { Text("Editions & Files") },
-                                            leadingIcon = { Icon(Icons.Rounded.LibraryBooks, contentDescription = null) },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.LibraryBooks, contentDescription = null) },
                                             onClick = {
                                                 showOverflowMenu = false
                                                 showEditionsSheet = true
@@ -502,6 +544,7 @@ fun ReaderScreen(
                                             leadingIcon = { Icon(Icons.Rounded.OpenInFull, contentDescription = null) },
                                             onClick = {
                                                 showOverflowMenu = false
+                                                viewModel.updateReadingMode(ReadingMode.AUDIO_ONLY)
                                                 onOpenFullPlayer()
                                             }
                                         )
@@ -565,7 +608,7 @@ fun ReaderScreen(
                     )
                 }
 
-                // Inline Dock Panel above Bottom Bar (Progress / Themes / Typography)
+                // Inline Dock Panel above Bottom Bar
                 androidx.compose.animation.AnimatedVisibility(
                     visible = chromeVisible && activeBottomTab != ReaderBottomTab.NONE,
                     enter = fadeIn() + slideInVertically { it },
@@ -574,6 +617,18 @@ fun ReaderScreen(
                     when (activeBottomTab) {
                         ReaderBottomTab.PROGRESS -> BottomProgressDock(
                             state = state,
+                            audioActiveInMode = audioActiveInMode,
+                            onSelectReadingMode = { mode ->
+                                if (mode == ReadingMode.AUDIO_ONLY) {
+                                    viewModel.updateReadingMode(ReadingMode.AUDIO_ONLY)
+                                    onOpenFullPlayer?.invoke()
+                                } else {
+                                    viewModel.updateReadingMode(mode)
+                                    if (mode == ReadingMode.READ_AUDIO) {
+                                        showAudioPill = true
+                                    }
+                                }
+                            },
                             onPrevChapter = { viewModel.goToPreviousChapter(foliateController) },
                             onNextChapter = { viewModel.goToNextChapter(foliateController) },
                             onJumpFraction = { frac -> viewModel.jumpToBookFraction(frac, foliateController) },
@@ -614,16 +669,19 @@ fun ReaderScreen(
                     ReaderBottomActionBar(
                         activeTab = activeBottomTab,
                         hasAudio = hasAudio,
-                        isAudioPillShown = showAudioPill,
+                        isAudioActiveAndShown = audioActiveInMode && showAudioPill,
                         onOpenChapters = { showChaptersSheet = true },
                         onToggleTab = { target ->
                             activeBottomTab = if (activeBottomTab == target) ReaderBottomTab.NONE else target
                         },
                         onToggleAudioPill = {
-                            if (hasAudio) {
-                                showAudioPill = !showAudioPill
-                            } else {
+                            if (!hasAudio) {
                                 showEditionsSheet = true
+                            } else if (readingMode == ReadingMode.READ_ONLY) {
+                                viewModel.updateReadingMode(ReadingMode.READ_AUDIO)
+                                showAudioPill = true
+                            } else {
+                                showAudioPill = !showAudioPill
                             }
                         }
                     )
@@ -635,6 +693,7 @@ fun ReaderScreen(
     if (showExpandedAudio) {
         ExpandedAudioPlayerSheet(
             state = state,
+            waveformLevels = waveformLevels,
             onDismiss = { showExpandedAudio = false },
             onTogglePlayPause = viewModel::togglePlayPause,
             onSkipBack = viewModel::skipBack,
@@ -647,7 +706,18 @@ fun ReaderScreen(
             onSpeedChange = viewModel::setSpeed,
             onSetSleepMinutes = viewModel::setSleepTimerMinutes,
             onSetSleepEndOfChapter = viewModel::setSleepTimerEndOfChapter,
+            onExtendSleep = viewModel::extendSleepTimer,
             onCancelSleep = viewModel::cancelSleepTimer,
+            onToggleShakeExtend = viewModel::updateShakeToExtendSleep,
+            onRestoreSeekEntry = viewModel::restoreSeekEntry,
+            onJumpAudioChapter = viewModel::seekToChapter,
+            onToggleEq = viewModel::updateEqEnabled,
+            onSelectEqPreset = viewModel::applyVoiceEqPreset,
+            onChangeEqBandGain = viewModel::updateCustomEqBand,
+            onToggleVoiceLeveler = viewModel::updateVoiceLevelerEnabled,
+            onChangeVolumeBoost = viewModel::updateVolumeBoostDb,
+            onToggleSkipSilence = viewModel::updateSkipSilenceEnabled,
+            onToggleMonoMixdown = viewModel::updateMonoMixdownEnabled,
             onSyncAudioToText = viewModel::syncAudioToCurrentText,
             onSyncTextToAudio = {
                 viewModel.syncTextToCurrentAudio(foliateController)
@@ -656,6 +726,7 @@ fun ReaderScreen(
             onOpenFullPlayer = if (onOpenFullPlayer != null) {
                 {
                     showExpandedAudio = false
+                    viewModel.updateReadingMode(ReadingMode.AUDIO_ONLY)
                     onOpenFullPlayer()
                 }
             } else null
@@ -685,6 +756,7 @@ fun ReaderScreen(
             onSelectTextAlign = viewModel::updateTextAlign,
             onToggleHyphenation = viewModel::updateHyphenation,
             onSelectFlowMode = viewModel::updateFlowMode,
+            onSelectPageAnimation = viewModel::updatePageAnimation,
             onToggleKeepScreenOn = viewModel::updateKeepScreenOn,
             onToggleAutoDayNight = viewModel::updateAutoDayNight,
             onSelectDayTheme = viewModel::updateDayTheme,
@@ -705,10 +777,104 @@ fun ReaderScreen(
             mediaFiles = state.mediaFiles,
             onDismiss = { showEditionsSheet = false },
             onSelectAndOpen = { epubId, audioKey ->
+                viewModel.updateReadingMode(ReadingMode.READ_AUDIO)
                 viewModel.selectEditions(epubId, audioKey)
                 showEditionsSheet = false
-            }
+            },
+            onSelectAndReadOnly = { epubId, audioKey ->
+                viewModel.updateReadingMode(ReadingMode.READ_ONLY)
+                viewModel.selectEditions(epubId, audioKey)
+                showEditionsSheet = false
+            },
+            onSelectAndListen = if (onOpenFullPlayer != null) {
+                { epubId, audioKey ->
+                    viewModel.updateReadingMode(ReadingMode.AUDIO_ONLY)
+                    viewModel.selectEditions(epubId, audioKey)
+                    showEditionsSheet = false
+                    onOpenFullPlayer()
+                }
+            } else null
         )
+    }
+}
+
+@Composable
+private fun FootnotePopoverCard(
+    footnote: FootnotePayload,
+    readerBg: Color,
+    readerFg: Color,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onJumpToNote: () -> Unit
+) {
+    val cardBg = if (isDarkTheme) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        readerBg
+    }
+    val textColor = if (isDarkTheme) MaterialTheme.colorScheme.onSurface else readerFg
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardBg,
+        tonalElevation = 8.dp,
+        shadowElevation = 12.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (footnote.label.isNotBlank()) "Footnote ${footnote.label}" else "Footnote",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Close footnote",
+                        tint = textColor.copy(alpha = 0.72f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = footnote.text,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    color = textColor
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onJumpToNote) {
+                    Text("Jump to Note")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+        }
     }
 }
 
@@ -716,7 +882,7 @@ fun ReaderScreen(
 private fun ReaderBottomActionBar(
     activeTab: ReaderBottomTab,
     hasAudio: Boolean,
-    isAudioPillShown: Boolean,
+    isAudioActiveAndShown: Boolean,
     onOpenChapters: () -> Unit,
     onToggleTab: (ReaderBottomTab) -> Unit,
     onToggleAudioPill: () -> Unit
@@ -780,10 +946,10 @@ private fun ReaderBottomActionBar(
                     onClick = onToggleAudioPill,
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) {
-                    val active = hasAudio && isAudioPillShown
+                    val active = hasAudio && isAudioActiveAndShown
                     Icon(
                         imageVector = Icons.Rounded.Headphones,
-                        contentDescription = if (hasAudio) "Toggle Audio Player" else "Select Audio Edition",
+                        contentDescription = if (hasAudio) "Toggle Read+Audio Player" else "Select Audio Edition",
                         tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -795,6 +961,8 @@ private fun ReaderBottomActionBar(
 @Composable
 private fun BottomProgressDock(
     state: ReaderUiState,
+    audioActiveInMode: Boolean,
+    onSelectReadingMode: (ReadingMode) -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onJumpFraction: (Float) -> Unit,
@@ -806,6 +974,7 @@ private fun BottomProgressDock(
     var scrubFraction by remember { mutableFloatStateOf(state.currentEpubFraction.coerceIn(0f, 1f)) }
     val displayFraction = if (isScrubbing) scrubFraction else state.currentEpubFraction.coerceIn(0f, 1f)
     val displayPercent = (displayFraction * 100f).roundToInt().coerceIn(0, 100)
+    val hasAudio = state.book?.selectedAudioKey != null
 
     Surface(
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
@@ -820,6 +989,22 @@ private fun BottomProgressDock(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (hasAudio) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ReadingModeSwitcherPill(
+                        currentMode = state.preferences.readingMode,
+                        hasEpub = true,
+                        hasAudio = true,
+                        onSelectMode = onSelectReadingMode
+                    )
+                }
+            }
+
             // Bottom-reachable Chapter Previous / Title / Next row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -873,7 +1058,6 @@ private fun BottomProgressDock(
                 }
             }
 
-            // Book Progress Scrubber Slider
             Slider(
                 value = displayFraction,
                 onValueChange = { raw ->
@@ -887,8 +1071,7 @@ private fun BottomProgressDock(
                 valueRange = 0f..1f
             )
 
-            // Bottom Sync Pills if Audiobook paired
-            if (state.book?.selectedAudioKey != null) {
+            if (audioActiveInMode) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -941,7 +1124,6 @@ private fun BottomThemesDock(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // In-Reader Window Brightness Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -972,7 +1154,6 @@ private fun BottomThemesDock(
                 )
             }
 
-            // Color Header + Auto Day/Night Quick Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -993,7 +1174,6 @@ private fun BottomThemesDock(
                 )
             }
 
-            // 12 Curated Themes Strip
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 2.dp)
@@ -1061,7 +1241,6 @@ private fun BottomTypographyDock(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Font Size Slider Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1094,7 +1273,6 @@ private fun BottomTypographyDock(
                 }
             }
 
-            // Dual Sliders: Margins & Line Height
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -1129,7 +1307,6 @@ private fun BottomTypographyDock(
                 }
             }
 
-            // Font Family + More Settings Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1167,9 +1344,21 @@ private fun FloatingAudioMiniPill(
     onClosePill: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     val playback = state.playbackState
+    val prefs = state.preferences
     val dur = playback.durationMs.coerceAtLeast(1L)
     val progress = (playback.currentPositionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+
+    val coverModel: Any? = remember(
+        playback.activeMediaCoverPath,
+        playback.activeHighResCoverUrl,
+        state.book?.coverThumbnailLink
+    ) {
+        playback.activeMediaCoverPath?.let { File(it) }
+            ?: playback.activeHighResCoverUrl
+            ?: CoverArtUtils.upgradeDriveThumbnailUrl(state.book?.coverThumbnailLink, 400)
+    }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1186,11 +1375,12 @@ private fun FloatingAudioMiniPill(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (!state.book?.coverThumbnailLink.isNullOrBlank()) {
+                if (coverModel != null) {
                     AsyncImage(
-                        model = state.book?.coverThumbnailLink,
+                        model = coverModel,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1214,7 +1404,7 @@ private fun FloatingAudioMiniPill(
                     }
                 }
 
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(4.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1241,33 +1431,42 @@ private fun FloatingAudioMiniPill(
                     )
                 }
 
-                IconButton(onClick = onSkipBack, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.Replay10, contentDescription = "Skip back")
-                }
-
-                FilledIconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.size(42.dp)
-                ) {
-                    if (playback.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playback.isPlaying) "Pause" else "Play"
-                        )
+                ClearSkipButton(
+                    isForward = false,
+                    seconds = prefs.skipBackSeconds,
+                    roundedStyle = prefs.rewindButtonStyle == RewindButtonStyle.ROUNDED,
+                    buttonSize = 40.dp,
+                    canvasSize = 30.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkipBack()
                     }
-                }
+                )
 
-                IconButton(onClick = onSkipForward, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.Forward30, contentDescription = "Skip forward")
-                }
+                PlayPauseMorphButton(
+                    isPlaying = playback.isPlaying,
+                    isBuffering = playback.isBuffering,
+                    style = prefs.playButtonStyle,
+                    sizeDp = 42.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePlayPause()
+                    }
+                )
 
-                IconButton(onClick = onClosePill, modifier = Modifier.size(36.dp)) {
+                ClearSkipButton(
+                    isForward = true,
+                    seconds = prefs.skipForwardSeconds,
+                    roundedStyle = prefs.rewindButtonStyle == RewindButtonStyle.ROUNDED,
+                    buttonSize = 40.dp,
+                    canvasSize = 30.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkipForward()
+                    }
+                )
+
+                IconButton(onClick = onClosePill, modifier = Modifier.size(34.dp)) {
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = "Hide player pill",

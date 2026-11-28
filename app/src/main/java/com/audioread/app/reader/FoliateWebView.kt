@@ -34,6 +34,7 @@ import androidx.webkit.WebViewFeature
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFontFamily
 import com.audioread.app.data.prefs.ReaderFlowMode
+import com.audioread.app.data.prefs.ReaderPageAnimation
 import com.audioread.app.data.prefs.ReaderTextAlign
 import com.audioread.app.data.prefs.ReaderTheme
 import kotlinx.serialization.Serializable
@@ -41,6 +42,13 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.File
+
+@Serializable
+data class FootnotePayload(
+    val label: String = "",
+    val text: String = "",
+    val href: String = ""
+)
 
 @Serializable
 data class EpubBookMetadata(
@@ -74,7 +82,8 @@ data class ReaderWebSettings(
     val isDark: Boolean,
     val paragraphSpacingEm: Float = 0.65f,
     val textAlign: String = "initial",
-    val hyphenation: Boolean = true
+    val hyphenation: Boolean = true,
+    val pageAnimation: String = "page_flip"
 ) {
     companion object {
         fun from(
@@ -86,7 +95,8 @@ data class ReaderWebSettings(
             marginPx: Int,
             paragraphSpacingEm: Float = 0.65f,
             textAlign: ReaderTextAlign = ReaderTextAlign.PUBLISHER,
-            hyphenation: Boolean = true
+            hyphenation: Boolean = true,
+            pageAnimation: ReaderPageAnimation = ReaderPageAnimation.PAGE_FLIP
         ): ReaderWebSettings {
             return ReaderWebSettings(
                 background = theme.backgroundHex,
@@ -99,7 +109,8 @@ data class ReaderWebSettings(
                 isDark = theme.isDark,
                 paragraphSpacingEm = paragraphSpacingEm,
                 textAlign = textAlign.cssValue,
-                hyphenation = hyphenation
+                hyphenation = hyphenation,
+                pageAnimation = pageAnimation.id
             )
         }
     }
@@ -114,7 +125,8 @@ class FoliateBridge(
     private val onErrorCallback: (String) -> Unit,
     private val dispatchToMain: ((() -> Unit) -> Unit)? = null,
     private val onBookMetadataCallback: (EpubBookMetadata) -> Unit = {},
-    private val onAutoScrollStoppedCallback: () -> Unit = {}
+    private val onAutoScrollStoppedCallback: () -> Unit = {},
+    private val onFootnoteClickedCallback: (FootnotePayload) -> Unit = {}
 ) {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -167,6 +179,13 @@ class FoliateBridge(
     @JavascriptInterface
     fun onAutoScrollStopped() {
         postToMain { onAutoScrollStoppedCallback.invoke() }
+    }
+
+    @JavascriptInterface
+    fun onFootnoteClicked(payloadJson: String) {
+        val parsed = runCatching { json.decodeFromString<FootnotePayload>(payloadJson) }
+            .getOrNull() ?: return
+        postToMain { onFootnoteClickedCallback.invoke(parsed) }
     }
 
     @JavascriptInterface
@@ -273,6 +292,7 @@ fun FoliateWebView(
     onError: (String) -> Unit,
     onBookMetadata: (EpubBookMetadata) -> Unit = {},
     onAutoScrollStopped: () -> Unit = {},
+    onFootnoteClicked: (FootnotePayload) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var loadedBookKey by remember { mutableStateOf<String?>(null) }
@@ -290,7 +310,8 @@ fun FoliateWebView(
             onCenterTapCallback = onCenterTap,
             onErrorCallback = onError,
             onBookMetadataCallback = onBookMetadata,
-            onAutoScrollStoppedCallback = onAutoScrollStopped
+            onAutoScrollStoppedCallback = onAutoScrollStopped,
+            onFootnoteClickedCallback = onFootnoteClicked
         )
     }
 

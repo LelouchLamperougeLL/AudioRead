@@ -21,9 +21,25 @@
             width: 100%;
             height: 100%;
         }
+        #page-flip-overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 50;
+            opacity: 0;
+            perspective: 1400px;
+            overflow: hidden;
+        }
+        #page-flip-leaf {
+            width: 100%;
+            height: 100%;
+            transform-style: preserve-3d;
+            will-change: transform, opacity;
+        }
     </style>
 </head>
 <body>
+    <div id="page-flip-overlay"><div id="page-flip-leaf"></div></div>
     <script type="module" src="./bridge.js"></script>
 </body>
 </html>

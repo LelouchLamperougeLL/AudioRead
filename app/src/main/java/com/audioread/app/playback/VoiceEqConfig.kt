@@ -134,4 +134,26 @@ object VoiceEqConfig {
     fun serializeBandGains(gains: List<Float>): String {
         return normalizeGains(gains).joinToString(",")
     }
+
+    /**
+     * Switches EQ preset without resetting the listener's independent volume boost or leveler settings.
+     */
+    fun applyPresetPreservingBoost(current: VoiceAudioConfig, preset: VoiceEqPreset): VoiceAudioConfig {
+        return when (preset) {
+            VoiceEqPreset.OFF -> current.copy(
+                eqEnabled = false,
+                preset = VoiceEqPreset.OFF,
+                bandGainsDb = ZERO_GAINS
+            )
+            VoiceEqPreset.CUSTOM -> current.copy(
+                eqEnabled = true,
+                preset = VoiceEqPreset.CUSTOM
+            )
+            else -> current.copy(
+                eqEnabled = true,
+                preset = preset,
+                bandGainsDb = preset.defaultGainsDb
+            )
+        }
+    }
 }

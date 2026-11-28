@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.audioread.app.data.db.BookEntity
 import com.audioread.app.data.db.BookMediaFileEntity
+import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.ui.common.formatBytes
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,7 +50,8 @@ fun BookDetailSheet(
     mediaFiles: List<BookMediaFileEntity>,
     onDismiss: () -> Unit,
     onSelectAndOpen: (epubFileId: String?, audioKey: String?) -> Unit,
-    onSelectAndListen: ((epubFileId: String?, audioKey: String?) -> Unit)? = null
+    onSelectAndListen: ((epubFileId: String?, audioKey: String?) -> Unit)? = null,
+    onSelectAndReadOnly: ((epubFileId: String?, audioKey: String?) -> Unit)? = null
 ) {
     val epubs = remember(mediaFiles) {
         mediaFiles.filter { it.role == BookMediaFileEntity.ROLE_EPUB }.sortedBy { it.sortOrder }
@@ -83,7 +85,7 @@ fun BookDetailSheet(
             ) {
                 if (!book.coverThumbnailLink.isNullOrBlank()) {
                     AsyncImage(
-                        model = book.coverThumbnailLink,
+                        model = CoverArtUtils.upgradeDriveThumbnailUrl(book.coverThumbnailLink, 800),
                         contentDescription = book.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -212,26 +214,63 @@ fun BookDetailSheet(
             }
 
             Spacer(Modifier.height(4.dp))
-            Row(
+            val hasAudio = pickedAudioKey != null || multiTracks.isNotEmpty()
+            val hasEpub = epubs.isNotEmpty()
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = { onSelectAndOpen(pickedEpubId, pickedAudioKey) },
-                    modifier = Modifier.weight(1f).height(50.dp)
-                ) {
-                    Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Read & Listen")
-                }
-                if (onSelectAndListen != null && (pickedAudioKey != null || multiTracks.isNotEmpty())) {
-                    OutlinedButton(
-                        onClick = { onSelectAndListen(pickedEpubId, pickedAudioKey) },
-                        modifier = Modifier.weight(1f).height(50.dp)
+                if (hasEpub && hasAudio) {
+                    Button(
+                        onClick = { onSelectAndOpen(pickedEpubId, pickedAudioKey) },
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Read + Audio")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                (onSelectAndReadOnly ?: onSelectAndOpen)(pickedEpubId, pickedAudioKey)
+                            },
+                            modifier = Modifier.weight(1f).height(46.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Read Only")
+                        }
+                        if (onSelectAndListen != null) {
+                            OutlinedButton(
+                                onClick = { onSelectAndListen(pickedEpubId, pickedAudioKey) },
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Icon(Icons.Rounded.Headphones, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Audio Only")
+                            }
+                        }
+                    }
+                } else if (hasEpub) {
+                    Button(
+                        onClick = { (onSelectAndReadOnly ?: onSelectAndOpen)(pickedEpubId, pickedAudioKey) },
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open Book (Read Only)")
+                    }
+                } else if (hasAudio) {
+                    Button(
+                        onClick = { (onSelectAndListen ?: onSelectAndOpen)(pickedEpubId, pickedAudioKey) },
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
                     ) {
                         Icon(Icons.Rounded.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Audio Player")
+                        Text("Open Audiobook (Audio Only)")
                     }
                 }
             }

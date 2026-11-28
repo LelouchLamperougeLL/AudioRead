@@ -1,4 +1,4 @@
-import '../foliate/view.js'
+// AudioRead Foliate-js WebView Bridge
 
 function isBenignReaderError(msg) {
     if (!msg) return false
@@ -33,6 +33,8 @@ let autoScrollRafId = null
 let autoScrollLastTs = 0
 let autoScrollPxPerSec = 0
 let autoScrollCarry = 0
+let lastPageFlipAnimTs = 0
+let activeFlipAnimation = null
 
 let currentSettings = {
     background: '#F4ECD8',
@@ -46,6 +48,7 @@ let currentSettings = {
     paragraphSpacingEm: 0.65,
     textAlign: 'initial',
     hyphenation: true,
+    pageAnimation: 'page_flip',
 }
 
 function buildStylesCss(settings) {
@@ -121,13 +124,162 @@ function buildStylesCss(settings) {
 function applyRendererSettings(view, settings) {
     if (!view || !view.renderer) return
     const flow = settings.flow === 'scrolled' ? 'scrolled' : 'paginated'
+    const pageAnim = settings.pageAnimation || 'page_flip'
     view.renderer.setAttribute('flow', flow)
-    view.renderer.setAttribute('animated', 'true')
+    if (pageAnim === 'slide' && flow === 'paginated') {
+        view.renderer.setAttribute('animated', 'true')
+    } else {
+        view.renderer.removeAttribute('animated')
+    }
     view.renderer.setAttribute('gap', '5%')
     view.renderer.setAttribute('margin', `${settings.marginPx ?? 28}px`)
     view.renderer.setAttribute('max-column-count', '1')
     view.renderer.setStyles?.(buildStylesCss(settings))
     document.body.style.backgroundColor = settings.background
+}
+
+function playPageTurnAnimation(direction = 1) {
+    if (currentSettings.flow === 'scrolled') return
+    const mode = currentSettings.pageAnimation || 'page_flip'
+    if (mode === 'none' || mode === 'slide') return
+
+    const now = performance.now()
+    if (now - lastPageFlipAnimTs < 140) return
+    lastPageFlipAnimTs = now
+
+    const overlay = document.getElementById('page-flip-overlay')
+    const leaf = document.getElementById('page-flip-leaf')
+    if (!overlay || !leaf || typeof leaf.animate !== 'function') return
+
+    if (activeFlipAnimation) {
+        try { activeFlipAnimation.cancel() } catch (_) {}
+        activeFlipAnimation = null
+    }
+
+    const bg = currentSettings.background || '#FAF8F5'
+    overlay.style.opacity = '1'
+
+    if (mode === 'fade') {
+        leaf.style.transformOrigin = '50% 50%'
+        leaf.style.transform = 'none'
+        leaf.style.background = bg
+        activeFlipAnimation = leaf.animate(
+            [
+                { opacity: 0.48 },
+                { opacity: 0 },
+            ],
+            { duration: 190, easing: 'ease-out', fill: 'forwards' }
+        )
+    } else {
+        const isNext = direction >= 0
+        leaf.style.transformOrigin = isNext ? '0% 50%' : '100% 50%'
+        const shadowDir = isNext ? 'to right' : 'to left'
+        leaf.style.background = `linear-gradient(${shadowDir}, rgba(0,0,0,0.22) 0%, ${bg} 18%, ${bg} 92%, rgba(0,0,0,0.12) 100%)`
+        const midAngle = isNext ? -64 : 64
+        const endAngle = isNext ? -92 : 92
+        activeFlipAnimation = leaf.animate(
+            [
+                { transform: 'rotateY(0deg) scale(1)', opacity: 0.88 },
+                { transform: `rotateY(${midAngle}deg) scale(0.985)`, opacity: 0.62, offset: 0.55 },
+                { transform: `rotateY(${endAngle}deg) scale(0.97)`, opacity: 0 },
+            ],
+            { duration: 260, easing: 'cubic-bezier(0.22, 0.85, 0.32, 1)', fill: 'forwards' }
+        )
+    }
+
+    activeFlipAnimation.onfinish = () => {
+        overlay.style.opacity = '0'
+        activeFlipAnimation = null
+    }
+    activeFlipAnimation.oncancel = () => {
+        overlay.style.opacity = '0'
+        activeFlipAnimation = null
+    }
+}
+
+function isFootnoteAnchor(a, href) {
+    if (!a || !href) return false
+    const rawTypes = a.getAttributeNS?.('http://www.idpf.org/2007/ops', 'type') || ''
+    const types = new Set(rawTypes.toLowerCase().split(/\s+/).filter(Boolean))
+    const roles = new Set((a.getAttribute?.('role') || '').toLowerCase().split(/\s+/).filter(Boolean))
+
+    if (types.has('backlink') || roles.has('doc-backlink')) return false
+    if (types.has('noteref') || types.has('biblioref') || types.has('glossref')) return true
+    if (roles.has('doc-noteref') || roles.has('doc-biblioref') || roles.has('doc-glossref')) return true
+
+    const label = (a.textContent || '').trim()
+    const compactMarker = /^(?:\[\s*\d{1,3}\s*\]|\(\s*\d{1,3}\s*\)|[*†‡§]+|\d{1,3}[.)]?)$/.test(label)
+    let isSuper = Boolean(a.matches?.('sup') || a.closest?.('sup') || a.querySelector?.('sup'))
+    if (!isSuper) {
+        try {
+            const va = a.ownerDocument?.defaultView?.getComputedStyle?.(a)?.verticalAlign
+            isSuper = va === 'super' || va === 'top' || va === 'text-top'
+        } catch (_) {}
+    }
+
+    if (isSuper && label.length > 0 && label.length <= 16) return true
+    if (compactMarker && href.includes('#')) return true
+
+    const lowerHref = href.toLowerCase()
+    const hasNoteFrag = /#(fn|fnref|note|footnote|endnote|bib|gloss|ref)[_-]?\d*/i.test(lowerHref)
+    return hasNoteFrag && label.length > 0 && label.length <= 24
+}
+
+async function resolveAndSendFootnote(view, a, href) {
+    try {
+        const resolved = await view.resolveNavigation(href)
+        if (!resolved || typeof resolved.index !== 'number') {
+            await view.goTo(href)
+            return
+        }
+        const section = view.book?.sections?.[resolved.index]
+        const doc = await section?.createDocument?.()
+        if (!doc) {
+            await view.goTo(href)
+            return
+        }
+
+        let el = typeof resolved.anchor === 'function' ? resolved.anchor(doc) : null
+        if (el && el.nodeType === 3) el = el.parentElement
+        if (el) {
+            const inlineSel = 'a, span, sup, sub, em, strong, i, b, small, big'
+            const orig = el
+            while (el.matches?.(inlineSel)) {
+                const p = el.parentElement
+                if (!p) break
+                el = p
+            }
+            if (el === doc.body && orig.nextElementSibling && !orig.nextElementSibling.matches?.(inlineSel)) {
+                el = orig.nextElementSibling
+            }
+        }
+
+        let text = ''
+        if (el && el !== doc.body) {
+            const clone = el.cloneNode(true)
+            clone.querySelectorAll?.(
+                'a[role="doc-backlink"], a[epub\\:type~="backlink"], a.footnote-backref, a.backlink, a.nounderline'
+            ).forEach(b => b.remove())
+            text = (clone.innerText || clone.textContent || '')
+                .replace(/[↩↑]+/g, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+        }
+
+        const rawLabel = (a.textContent || '').trim().replace(/^[\[\(]|[\]\)]$/g, '')
+        if (text.length > 0 && window.AndroidBridge?.onFootnoteClicked) {
+            window.AndroidBridge.onFootnoteClicked(JSON.stringify({
+                label: rawLabel || 'Note',
+                text: text.slice(0, 2400),
+                href,
+            }))
+        } else {
+            await view.goTo(href)
+        }
+    } catch (fnErr) {
+        console.warn('Inline footnote fallback to goTo:', fnErr)
+        try { await view.goTo(href) } catch (_) {}
+    }
 }
 
 function extractLocalizedText(val) {
@@ -243,6 +395,15 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
             }
         })
 
+        view.addEventListener('link', e => {
+            const detail = e.detail
+            if (!detail || !detail.a || !detail.href) return
+            if (isFootnoteAnchor(detail.a, detail.href)) {
+                e.preventDefault()
+                resolveAndSendFootnote(view, detail.a, detail.href)
+            }
+        })
+
         view.addEventListener('relocate', ({ detail }) => {
             if (!detail) return
             const payload = {
@@ -257,6 +418,10 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
         })
 
         await view.open(epubUrl)
+
+        view.renderer?.addEventListener?.('page-turn', e => {
+            playPageTurnAnimation(e.detail?.direction ?? 1)
+        })
 
         view.book?.transformTarget?.addEventListener('data', ({ detail }) => {
             detail.data = Promise.resolve(detail.data).catch(err => {

@@ -264,7 +264,7 @@ fun VoiceEqualizerSheet(
                 horizontalArrangement = Arrangement.End
             ) {
                 TextButton(onClick = { onSelectPreset(VoiceEqPreset.OFF) }) {
-                    Text("Reset to Flat")
+                    Text("Reset EQ Bands")
                 }
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = onDismiss) {

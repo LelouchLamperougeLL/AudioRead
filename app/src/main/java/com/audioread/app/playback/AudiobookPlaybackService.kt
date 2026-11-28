@@ -13,7 +13,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -28,6 +30,7 @@ import androidx.media3.session.SessionResult
 import com.audioread.app.AudioReadApp
 import com.audioread.app.MainActivity
 import com.audioread.app.data.db.AudioChapterEntity
+import com.audioread.app.data.parser.CoverArtUtils
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -47,12 +50,14 @@ class AudiobookPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
 
     private val monoProcessor = MonoDownmixAudioProcessor()
+    private val waveformProcessor = AudioWaveformProcessor()
     private val voiceEffectsEngine = VoiceAudioEffectsEngine()
     private var shakeDetector: ShakeSleepDetector? = null
 
     private var activeBookId: String? = null
     private var activeAudioKey: String? = null
     private var activeChapters: List<AudioChapterEntity> = emptyList()
+    private var activeMediaCoverPath: String? = null
 
     private var progressJob: Job? = null
     private var prefsJob: Job? = null
@@ -78,7 +83,8 @@ class AudiobookPlaybackService : MediaSessionService() {
             }
         }
 
-        val dataSourceFactory = OkHttpDataSource.Factory(container.authOkHttpClient)
+        val okHttpFactory = OkHttpDataSource.Factory(container.authOkHttpClient)
+        val dataSourceFactory = DefaultDataSource.Factory(this, okHttpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -90,7 +96,7 @@ class AudiobookPlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(monoProcessor))
+                    .setAudioProcessors(arrayOf(monoProcessor, waveformProcessor))
                     .build()
             }
         }
@@ -126,6 +132,7 @@ class AudiobookPlaybackService : MediaSessionService() {
                     maybeApplyAutoRewindOnResume(exoPlayer)
                     startProgressPersistence()
                 } else {
+                    AudioWaveformBus.resetToIdle()
                     lastPauseElapsedMs = SystemClock.elapsedRealtime()
                     persistProgressNow()
                 }
@@ -133,6 +140,20 @@ class AudiobookPlaybackService : MediaSessionService() {
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 voiceEffectsEngine.attachToSession(audioSessionId)
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                val artBytes = mediaMetadata.artworkData ?: return
+                val bId = activeBookId ?: return
+                val aKey = activeAudioKey ?: return
+                if (!CoverArtUtils.looksLikeValidImage(artBytes)) return
+                serviceScope.launch {
+                    val saved = container.libraryRepository.saveEmbeddedMediaCover(bId, aKey, artBytes)
+                    if (!saved.isNullOrBlank() && activeBookId == bId && activeAudioKey == aKey) {
+                        activeMediaCoverPath = saved
+                        broadcastSleepExtras()
+                    }
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -244,6 +265,7 @@ class AudiobookPlaybackService : MediaSessionService() {
         sleepJob?.cancel()
         shakeDetector?.release()
         shakeDetector = null
+        AudioWaveformBus.resetToIdle()
         voiceEffectsEngine.release()
         mediaSession?.release()
         mediaSession = null
@@ -295,7 +317,7 @@ class AudiobookPlaybackService : MediaSessionService() {
         }
         player?.volume = 1.0f
         sleepEndOfChapter = false
-        sleepRemainingMs = minutes * 60_000L
+        sleepRemainingMs = minutes.toLong() * 60_000L
         broadcastSleepExtras()
         updateShakeDetectorState()
 
@@ -412,6 +434,7 @@ class AudiobookPlaybackService : MediaSessionService() {
         val bundle = Bundle().apply {
             putLong(PlaybackCustomCommands.EXTRA_SLEEP_REMAINING_MS, sleepRemainingMs)
             putBoolean(PlaybackCustomCommands.EXTRA_SLEEP_END_OF_CHAPTER, sleepEndOfChapter)
+            activeMediaCoverPath?.let { putString(PlaybackCustomCommands.EXTRA_MEDIA_COVER_PATH, it) }
         }
         mediaSession?.setSessionExtras(bundle)
     }
@@ -455,6 +478,10 @@ class AudiobookPlaybackService : MediaSessionService() {
                     val audioKey = args.getString(PlaybackCustomCommands.EXTRA_AUDIO_KEY)
                     activeBookId = bookId
                     activeAudioKey = audioKey
+                    activeMediaCoverPath = if (!bookId.isNullOrBlank() && !audioKey.isNullOrBlank()) {
+                        (application as AudioReadApp).container.libraryRepository.getCachedMediaCoverPath(bookId, audioKey)
+                    } else null
+                    broadcastSleepExtras()
                     if (!bookId.isNullOrBlank() && !audioKey.isNullOrBlank()) {
                         val container = (application as AudioReadApp).container
                         serviceScope.launch(Dispatchers.IO) {

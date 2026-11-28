@@ -1,6 +1,8 @@
 package com.audioread.app.data.repository
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import com.audioread.app.data.db.AudioChapterDao
 import com.audioread.app.data.db.AudioChapterEntity
 import com.audioread.app.data.db.AudioReadDatabase
@@ -13,15 +15,23 @@ import com.audioread.app.data.db.ChapterLinkEntity
 import com.audioread.app.data.drive.DriveApi
 import com.audioread.app.data.drive.LibraryScanner
 import com.audioread.app.data.drive.ScanProgress
+import com.audioread.app.data.local.LocalLibraryScanner
+import com.audioread.app.data.local.LocalMediaIds
 import com.audioread.app.data.parser.BookMetadataParser
+import com.audioread.app.data.parser.ByteRangeReader
 import com.audioread.app.data.parser.ChapterMatcher
 import com.audioread.app.data.parser.ChapterTxtParser
+import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.parser.Mp4ChapterParser
+import com.audioread.app.data.parser.Mp4CoverArtExtractor
+import com.audioread.app.data.prefs.LocalLibraryFolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
 
 data class EpubCacheStats(
     val fileCount: Int,
@@ -41,6 +51,9 @@ class LibraryRepository(
     private val scanner = LibraryScanner(driveApi)
     private val epubsDir: File
         get() = File(appContext.filesDir, "epubs").apply { mkdirs() }
+    private val coversDir: File
+        get() = File(appContext.filesDir, "covers").apply { mkdirs() }
+    private val localScanner by lazy { LocalLibraryScanner(appContext, coversDir) }
 
     fun observeAllBooks(): Flow<List<BookEntity>> = bookDao.observeAllBooks()
 
@@ -68,17 +81,19 @@ class LibraryRepository(
         rootFolderId: String,
         onProgress: (ScanProgress) -> Unit = {}
     ): Int = withContext(Dispatchers.IO) {
-        val existingMap = bookDao.getAllBooksOnce().associateBy { it.bookId }
+        val existingDriveMap = bookDao.getAllBooksOnce()
+            .filterNot { LocalMediaIds.isLocalId(it.bookId) }
+            .associateBy { it.bookId }
         val scanned = scanner.scanLibrary(
             rootFolderId = rootFolderId,
-            existingBooks = existingMap,
+            existingBooks = existingDriveMap,
             onProgress = onProgress
         )
 
         val scannedIds = scanned.map { it.book.bookId }.toSet()
-        val staleIds = existingMap.keys.filter { it !in scannedIds }
-        if (staleIds.isNotEmpty()) {
-            bookDao.deleteBooksByIds(staleIds)
+        val staleDriveIds = existingDriveMap.keys.filter { it !in scannedIds }
+        if (staleDriveIds.isNotEmpty()) {
+            bookDao.deleteBooksByIds(staleDriveIds)
         }
 
         if (scanned.isNotEmpty()) {
@@ -90,19 +105,111 @@ class LibraryRepository(
         scanned.size
     }
 
+    suspend fun syncLocalLibraries(
+        localFolders: List<LocalLibraryFolder>,
+        onProgress: (ScanProgress) -> Unit = {}
+    ): Int = withContext(Dispatchers.IO) {
+        val existingLocalMap = bookDao.getAllBooksOnce()
+            .filter { LocalMediaIds.isLocalId(it.bookId) }
+            .associateBy { it.bookId }
+
+        if (localFolders.isEmpty()) {
+            if (existingLocalMap.isNotEmpty()) {
+                bookDao.deleteBooksByIds(existingLocalMap.keys.toList())
+            }
+            return@withContext 0
+        }
+
+        val scanned = localScanner.scanFolders(
+            folders = localFolders,
+            existingBooks = existingLocalMap,
+            onProgress = onProgress
+        )
+
+        val scannedIds = scanned.map { it.book.bookId }.toSet()
+        val staleLocalIds = existingLocalMap.keys.filter { it !in scannedIds }
+        if (staleLocalIds.isNotEmpty()) {
+            bookDao.deleteBooksByIds(staleLocalIds)
+        }
+
+        if (scanned.isNotEmpty()) {
+            bookDao.upsertBooks(scanned.map { it.book })
+            for (item in scanned) {
+                mediaFileDao.replaceForBook(item.book.bookId, item.mediaFiles)
+            }
+        }
+        scanned.size
+    }
+
+    suspend fun syncAllLibraries(
+        rootFolderId: String?,
+        localFolders: List<LocalLibraryFolder>,
+        onProgress: (ScanProgress) -> Unit = {}
+    ): Int = withContext(Dispatchers.IO) {
+        var total = 0
+        if (!rootFolderId.isNullOrBlank()) {
+            total += syncLibrary(rootFolderId, onProgress)
+        }
+        total += syncLocalLibraries(localFolders, onProgress)
+        total
+    }
+
     suspend fun ensureEpubCached(
         bookId: String,
         epubFileId: String,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
-        val destFile = File(epubsDir, "$epubFileId.epub")
+        val destFile = File(epubsDir, LocalMediaIds.epubCacheFileName(epubFileId))
         if (destFile.exists() && destFile.length() > 0L) {
             bookDao.updateSelectedEpubAndCache(bookId, epubFileId, destFile.absolutePath)
             return@withContext destFile
         }
-        driveApi.downloadFile(epubFileId, destFile, onProgress)
+        if (LocalMediaIds.isLocalId(epubFileId)) {
+            copyLocalDocumentToFile(
+                documentUriStr = LocalMediaIds.extractLocalUri(epubFileId),
+                destFile = destFile,
+                onProgress = onProgress
+            )
+        } else {
+            driveApi.downloadFile(epubFileId, destFile, onProgress)
+        }
         bookDao.updateSelectedEpubAndCache(bookId, epubFileId, destFile.absolutePath)
         destFile
+    }
+
+    private fun copyLocalDocumentToFile(
+        documentUriStr: String,
+        destFile: File,
+        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
+    ) {
+        val uri = Uri.parse(documentUriStr)
+        destFile.parentFile?.mkdirs()
+        val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
+        if (tmpFile.exists()) tmpFile.delete()
+        val totalBytes = appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use {
+            it.length.takeIf { len -> len > 0L } ?: 0L
+        } ?: 0L
+        val input = appContext.contentResolver.openInputStream(uri)
+            ?: throw java.io.IOException("Cannot open local EPUB: $documentUriStr")
+        var copied = 0L
+        onProgress(0L, totalBytes)
+        input.use { src ->
+            tmpFile.outputStream().use { out ->
+                val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val read = src.read(buf)
+                    if (read < 0) break
+                    out.write(buf, 0, read)
+                    copied += read
+                    onProgress(copied, totalBytes)
+                }
+            }
+        }
+        if (destFile.exists()) destFile.delete()
+        if (!tmpFile.renameTo(destFile)) {
+            tmpFile.copyTo(destFile, overwrite = true)
+            tmpFile.delete()
+        }
     }
 
     suspend fun ensureAudioChaptersLoaded(
@@ -122,7 +229,15 @@ class LibraryRepository(
 
                 val txtId = m4b.pairedChapterTxtFileId
                 val parsed = if (!txtId.isNullOrBlank()) {
-                    val txtContent = runCatching { driveApi.downloadText(txtId) }.getOrNull()
+                    val txtContent = runCatching {
+                        if (LocalMediaIds.isLocalId(txtId)) {
+                            appContext.contentResolver.openInputStream(Uri.parse(LocalMediaIds.extractLocalUri(txtId)))
+                                ?.bufferedReader()
+                                ?.use { it.readText() }
+                        } else {
+                            driveApi.downloadText(txtId)
+                        }
+                    }.getOrNull()
                     if (!txtContent.isNullOrBlank()) {
                         ChapterTxtParser.parse(txtContent, book.audioDurationMs)
                     } else {
@@ -132,7 +247,8 @@ class LibraryRepository(
                     emptyList()
                 }.ifEmpty {
                     runCatching {
-                        Mp4ChapterParser.parse(driveApi.createRangeReader(m4b.fileId), book.audioDurationMs)
+                        val reader = createByteRangeReader(m4b.fileId)
+                        Mp4ChapterParser.parse(reader, book.audioDurationMs)
                     }.getOrDefault(emptyList())
                 }
 
@@ -299,17 +415,122 @@ class LibraryRepository(
     }
 
     fun epubAssetRelativeUrl(epubFileId: String): String {
-        return "https://appassets.androidplatform.net/epubs/$epubFileId.epub"
+        return "https://appassets.androidplatform.net/epubs/${LocalMediaIds.epubCacheFileName(epubFileId)}"
+    }
+
+    fun resolveHighResBookCoverUrl(book: BookEntity): String? {
+        val coverId = book.coverDriveFileId
+        if (!coverId.isNullOrBlank()) {
+            return if (LocalMediaIds.isLocalId(coverId)) {
+                LocalMediaIds.extractLocalUri(coverId)
+            } else {
+                driveApi.mediaStreamUrl(coverId)
+            }
+        }
+        return CoverArtUtils.upgradeDriveThumbnailUrl(book.coverThumbnailLink, 1200)
+    }
+
+    fun getCachedMediaCoverPath(bookId: String, audioKey: String): String? {
+        val file = File(coversDir, LocalMediaIds.mediaCoverCacheFileName(bookId, audioKey))
+        return file.takeIf { it.exists() && it.length() > 12L }?.absolutePath
+    }
+
+    suspend fun saveEmbeddedMediaCover(
+        bookId: String,
+        audioKey: String,
+        bytes: ByteArray
+    ): String? = withContext(Dispatchers.IO) {
+        if (!CoverArtUtils.looksLikeValidImage(bytes)) return@withContext null
+        coversDir.mkdirs()
+        val dest = File(coversDir, LocalMediaIds.mediaCoverCacheFileName(bookId, audioKey))
+        dest.writeBytes(bytes)
+        dest.absolutePath
+    }
+
+    suspend fun extractAndCacheMediaCover(
+        book: BookEntity,
+        files: List<BookMediaFileEntity>
+    ): String? = withContext(Dispatchers.IO) {
+        val audioKey = book.selectedAudioKey ?: return@withContext null
+        getCachedMediaCoverPath(book.bookId, audioKey)?.let { return@withContext it }
+
+        val targetFileId = when (book.audioType) {
+            BookEntity.AUDIO_TYPE_SINGLE_M4B -> {
+                files.firstOrNull {
+                    it.role == BookMediaFileEntity.ROLE_M4B && it.fileId == audioKey
+                }?.fileId ?: files.firstOrNull { it.role == BookMediaFileEntity.ROLE_M4B }?.fileId
+            }
+            BookEntity.AUDIO_TYPE_MULTI_FILE -> {
+                files.firstOrNull { it.role == BookMediaFileEntity.ROLE_AUDIO_TRACK }?.fileId
+            }
+            else -> null
+        } ?: return@withContext null
+
+        val extractedBytes: ByteArray? = if (LocalMediaIds.isLocalId(targetFileId)) {
+            val uri = Uri.parse(LocalMediaIds.extractLocalUri(targetFileId))
+            val retriever = MediaMetadataRetriever()
+            val mmrBytes = runCatching {
+                retriever.setDataSource(appContext, uri)
+                retriever.embeddedPicture
+            }.getOrNull()
+            runCatching { retriever.release() }
+            if (CoverArtUtils.looksLikeValidImage(mmrBytes)) {
+                mmrBytes
+            } else {
+                runCatching { Mp4CoverArtExtractor.extract(createByteRangeReader(targetFileId)) }.getOrNull()
+            }
+        } else if (book.audioType == BookEntity.AUDIO_TYPE_SINGLE_M4B) {
+            runCatching { Mp4CoverArtExtractor.extract(createByteRangeReader(targetFileId)) }.getOrNull()
+        } else {
+            null
+        }
+
+        if (CoverArtUtils.looksLikeValidImage(extractedBytes)) {
+            saveEmbeddedMediaCover(book.bookId, audioKey, extractedBytes!!)
+        } else {
+            null
+        }
+    }
+
+    private fun createByteRangeReader(fileId: String): ByteRangeReader {
+        if (!LocalMediaIds.isLocalId(fileId)) {
+            return driveApi.createRangeReader(fileId)
+        }
+        val uri = Uri.parse(LocalMediaIds.extractLocalUri(fileId))
+        return ByteRangeReader { offset, length ->
+            withContext(Dispatchers.IO) {
+                if (length <= 0) return@withContext ByteArray(0)
+                val pfd = appContext.contentResolver.openFileDescriptor(uri, "r")
+                    ?: return@withContext ByteArray(0)
+                pfd.use { fd ->
+                    FileInputStream(fd.fileDescriptor).channel.use { channel ->
+                        val size = channel.size()
+                        if (offset >= size) return@withContext ByteArray(0)
+                        val clampedLen = length.toLong().coerceAtMost(size - offset).toInt()
+                        val buf = ByteBuffer.allocate(clampedLen)
+                        channel.read(buf, offset)
+                        buf.array()
+                    }
+                }
+            }
+        }
     }
 
     fun audioMediaStreamUrls(book: BookEntity, files: List<BookMediaFileEntity>): List<Pair<String, String>> {
+        fun resolveMediaUri(fileId: String): String {
+            return if (LocalMediaIds.isLocalId(fileId)) {
+                LocalMediaIds.extractLocalUri(fileId)
+            } else {
+                driveApi.mediaStreamUrl(fileId)
+            }
+        }
         return when (book.audioType) {
             BookEntity.AUDIO_TYPE_SINGLE_M4B -> {
                 val m4b = files.firstOrNull {
                     it.role == BookMediaFileEntity.ROLE_M4B && it.fileId == book.selectedAudioKey
                 } ?: files.firstOrNull { it.role == BookMediaFileEntity.ROLE_M4B }
                 if (m4b != null) {
-                    listOf(driveApi.mediaStreamUrl(m4b.fileId) to book.title)
+                    listOf(resolveMediaUri(m4b.fileId) to book.title)
                 } else {
                     emptyList()
                 }
@@ -317,7 +538,7 @@ class LibraryRepository(
             BookEntity.AUDIO_TYPE_MULTI_FILE -> {
                 files.filter { it.role == BookMediaFileEntity.ROLE_AUDIO_TRACK }
                     .sortedBy { it.sortOrder }
-                    .map { driveApi.mediaStreamUrl(it.fileId) to BookMetadataParser.stripExtension(it.fileName) }
+                    .map { resolveMediaUri(it.fileId) to BookMetadataParser.stripExtension(it.fileName) }
             }
             else -> emptyList()
         }

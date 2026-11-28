@@ -1,8 +1,9 @@
 package com.audioread.app.ui.reader
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,28 +26,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,12 +56,11 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,8 +74,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,19 +88,41 @@ import androidx.core.text.HtmlCompat
 import coil.compose.AsyncImage
 import com.audioread.app.data.db.AudioChapterEntity
 import com.audioread.app.data.db.ChapterLinkEntity
+import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFlowMode
+import com.audioread.app.data.prefs.ReaderPageAnimation
 import com.audioread.app.data.prefs.ReaderTextAlign
 import com.audioread.app.data.prefs.ReaderTheme
+import com.audioread.app.data.prefs.RewindButtonStyle
 import com.audioread.app.data.prefs.UserPreferences
+import com.audioread.app.playback.SeekHistoryEntry
+import com.audioread.app.playback.VoiceEqPreset
 import com.audioread.app.ui.common.formatDurationMs
+import com.audioread.app.ui.common.formatRemainingHuman
+import com.audioread.app.ui.player.ChapterDottedSeekBar
+import com.audioread.app.ui.player.ClearSkipButton
+import com.audioread.app.ui.player.CoverPaletteColors
+import com.audioread.app.ui.player.CoverPaletteExtractor
+import com.audioread.app.ui.player.InlineMediaVolumeBar
+import com.audioread.app.ui.player.LiveAudioWaveformGraph
+import com.audioread.app.ui.player.PlayPauseMorphButton
+import com.audioread.app.ui.player.PlayerChaptersSheet
+import com.audioread.app.ui.player.SeekHistorySheet
+import com.audioread.app.ui.player.SleepTimerSheet
+import com.audioread.app.ui.player.SpeedControlSheet
+import com.audioread.app.ui.player.VoiceEqualizerSheet
+import com.audioread.app.ui.player.computeChapterDotFractions
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpandedAudioPlayerSheet(
     state: ReaderUiState,
+    waveformLevels: FloatArray,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipBack: () -> Unit,
@@ -105,267 +133,468 @@ fun ExpandedAudioPlayerSheet(
     onSpeedChange: (Float) -> Unit,
     onSetSleepMinutes: (Int) -> Unit,
     onSetSleepEndOfChapter: () -> Unit,
+    onExtendSleep: (Int) -> Unit,
     onCancelSleep: () -> Unit,
+    onToggleShakeExtend: (Boolean) -> Unit,
+    onRestoreSeekEntry: (SeekHistoryEntry) -> Unit,
+    onJumpAudioChapter: (AudioChapterEntity) -> Unit,
+    onToggleEq: (Boolean) -> Unit,
+    onSelectEqPreset: (VoiceEqPreset) -> Unit,
+    onChangeEqBandGain: (Int, Float) -> Unit,
+    onToggleVoiceLeveler: (Boolean) -> Unit,
+    onChangeVolumeBoost: (Float) -> Unit,
+    onToggleSkipSilence: (Boolean) -> Unit,
+    onToggleMonoMixdown: (Boolean) -> Unit,
     onSyncAudioToText: () -> Unit,
     onSyncTextToAudio: () -> Unit,
     onOpenFullPlayer: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val playback = state.playbackState
+    val prefs = state.preferences
     val currentChapter = playback.currentChapter
-    val durationMs = playback.durationMs.coerceAtLeast(1L)
+    val trackDurationMs = (playback.durationMs.takeIf { it > 0L } ?: (state.book?.audioDurationMs ?: 0L)).coerceAtLeast(1L)
 
-    var showSleepDialog by remember { mutableStateOf(false) }
+    var showEqSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showSleepSheet by remember { mutableStateOf(false) }
+    var showSeekHistorySheet by remember { mutableStateOf(false) }
+    var showAudioChaptersSheet by remember { mutableStateOf(false) }
+
+    // High-res embedded media cover first -> book high-res cover -> upgraded thumbnail
+    val mediaCoverFileUri = playback.activeMediaCoverPath?.let { "file://$it" }
+    val highResUrl = remember(mediaCoverFileUri, playback.activeHighResCoverUrl, state.book?.coverThumbnailLink, playback.activeCoverUrl) {
+        mediaCoverFileUri
+            ?: playback.activeHighResCoverUrl
+            ?: CoverArtUtils.upgradeDriveThumbnailUrl(state.book?.coverThumbnailLink, 1000)
+            ?: CoverArtUtils.upgradeDriveThumbnailUrl(playback.activeCoverUrl, 1000)
+    }
+    val coverModel: Any? = remember(playback.activeMediaCoverPath, highResUrl) {
+        playback.activeMediaCoverPath?.let { File(it) } ?: highResUrl
+    }
+
+    var paletteColors by remember { mutableStateOf<CoverPaletteColors?>(null) }
+    LaunchedEffect(highResUrl) {
+        paletteColors = CoverPaletteExtractor.extract(context, highResUrl)
+    }
+
+    val glowPrimary by animateColorAsState(
+        targetValue = paletteColors?.glowPrimary ?: MaterialTheme.colorScheme.primary,
+        label = "sheetGlowPrimary"
+    )
+    val glowSecondary by animateColorAsState(
+        targetValue = paletteColors?.glowSecondary ?: MaterialTheme.colorScheme.secondary,
+        label = "sheetGlowSecondary"
+    )
+
     var isScrubbing by remember { mutableStateOf(false) }
-    var scrubMs by remember { mutableFloatStateOf(playback.currentPositionMs.toFloat()) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    val liveFraction = (playback.currentPositionMs.toFloat() / trackDurationMs.toFloat()).coerceIn(0f, 1f)
+    val shownFraction = if (isScrubbing) scrubFraction else liveFraction
+    val shownPosMs = (shownFraction * trackDurationMs.toFloat()).roundToLong().coerceIn(0L, trackDurationMs)
 
-    val displayPosMs = if (isScrubbing) scrubMs.toLong() else playback.currentPositionMs
+    val rawRemainingMs = (trackDurationMs - shownPosMs).coerceAtLeast(0L)
+    val displayRemainingMs = if (prefs.showSpeedAdjustedTime && trackDurationMs > 0L) {
+        (rawRemainingMs.toDouble() / playback.playbackSpeed.coerceIn(0.5f, 3.0f).toDouble()).roundToLong()
+    } else {
+        rawRemainingMs
+    }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                if (!state.book?.coverThumbnailLink.isNullOrBlank()) {
-                    AsyncImage(
-                        model = state.book?.coverThumbnailLink,
-                        contentDescription = state.book?.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(width = 56.dp, height = 84.dp)
-                            .clip(MaterialTheme.shapes.small)
+    val chapterDots = remember(playback.chapters, trackDurationMs, playback.currentTrackIndex) {
+        computeChapterDotFractions(
+            chapters = playback.chapters,
+            totalDurationMs = trackDurationMs,
+            currentTrackIndex = playback.currentTrackIndex
+        )
+    }
+
+    val audioEffectsActive = prefs.eqEnabled || prefs.voiceLevelerEnabled || prefs.volumeBoostDb > 0.1f
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            )
+        }
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Subtle Cover Glow matching full-screen AudioPlayerScreen
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glowPrimary.copy(alpha = 0.22f),
+                            glowSecondary.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.25f, size.height * 0.14f),
+                        radius = size.width * 0.9f
                     )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.book?.title.orEmpty(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = currentChapter?.title ?: "Audiobook Stream",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (playback.sleepRemainingMs > 0L || playback.sleepEndOfChapter) {
-                        val label = if (playback.sleepEndOfChapter) {
-                            "Sleep: End of chapter (${formatDurationMs(playback.sleepRemainingMs)})"
-                        } else {
-                            "Sleep in ${formatDurationMs(playback.sleepRemainingMs)}"
-                        }
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-                if (onOpenFullPlayer != null) {
-                    IconButton(onClick = onOpenFullPlayer) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInFull,
-                            contentDescription = "Open full audiobook player",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
+                )
             }
 
-            // Timeline seekbar
-            Column {
-                Slider(
-                    value = displayPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                    onValueChange = {
-                        isScrubbing = true
-                        scrubMs = it
-                    },
-                    onValueChangeFinished = {
-                        isScrubbing = false
-                        onSeekToMs(scrubMs.toLong())
-                    },
-                    valueRange = 0f..durationMs.toFloat()
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Header: High-res cover + Book/Chapter + Full Screen trigger
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(formatDurationMs(displayPosMs), style = MaterialTheme.typography.labelSmall)
-                    val remaining = (durationMs - displayPosMs).coerceAtLeast(0L)
-                    Text("-${formatDurationMs(remaining)}", style = MaterialTheme.typography.labelSmall)
-                }
-            }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(64.dp)
+                    ) {
+                        if (coverModel != null) {
+                            AsyncImage(
+                                model = coverModel,
+                                contentDescription = state.book?.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Headphones,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
 
-            // Transport controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onPrevChapter) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous chapter", modifier = Modifier.size(30.dp))
-                }
-                IconButton(onClick = onSkipBack) {
-                    Icon(Icons.Rounded.Replay10, contentDescription = "Back 15s", modifier = Modifier.size(30.dp))
-                }
-                FilledIconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.size(64.dp)
-                ) {
-                    if (playback.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            strokeWidth = 2.5.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = state.book?.title.orEmpty(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    } else {
-                        Icon(
-                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(34.dp)
+                        val previewChapter = if (isScrubbing && playback.chapters.isNotEmpty()) {
+                            playback.chapters.lastOrNull {
+                                it.trackIndex == playback.currentTrackIndex && it.startMs <= shownPosMs
+                            } ?: currentChapter
+                        } else {
+                            currentChapter
+                        }
+                        Text(
+                            text = previewChapter?.title ?: "Audiobook Stream",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (playback.sleepRemainingMs > 0L || playback.sleepEndOfChapter) {
+                            val label = if (playback.sleepEndOfChapter) {
+                                "Sleep: End of chapter (${formatDurationMs(playback.sleepRemainingMs)})"
+                            } else {
+                                "Sleep in ${formatDurationMs(playback.sleepRemainingMs)}"
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+
+                    if (onOpenFullPlayer != null) {
+                        IconButton(onClick = onOpenFullPlayer, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInFull,
+                                contentDescription = "Open full audiobook player",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                // Dotted Chapter-Start Seekbar
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ChapterDottedSeekBar(
+                        currentFraction = shownFraction,
+                        chapterDotFractions = chapterDots,
+                        onScrubFraction = { frac ->
+                            isScrubbing = true
+                            scrubFraction = frac
+                        },
+                        onScrubFinished = { frac ->
+                            isScrubbing = false
+                            val targetMs = (frac * trackDurationMs.toFloat()).roundToLong().coerceIn(0L, trackDurationMs)
+                            onSeekToMs(targetMs)
+                        }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatDurationMs(shownPosMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (playback.durationMs > 0L || (state.book?.audioDurationMs ?: 0L) > 0L) {
+                            Text(
+                                text = formatRemainingHuman(displayRemainingMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = formatDurationMs(trackDurationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                IconButton(onClick = onSkipForward) {
-                    Icon(Icons.Rounded.Forward30, contentDescription = "Forward 30s", modifier = Modifier.size(30.dp))
-                }
-                IconButton(onClick = onNextChapter) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next chapter", modifier = Modifier.size(30.dp))
-                }
-            }
 
-            // Chapter Sync Actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onSyncTextToAudio,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                // Shared Transport Row (identical to Full Screen Audio Player)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Text -> Audio", maxLines = 1)
+                    IconButton(onClick = onPrevChapter, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous chapter", modifier = Modifier.size(28.dp))
+                    }
+                    ClearSkipButton(
+                        isForward = false,
+                        seconds = prefs.skipBackSeconds,
+                        roundedStyle = prefs.rewindButtonStyle == RewindButtonStyle.ROUNDED,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSkipBack()
+                        }
+                    )
+                    PlayPauseMorphButton(
+                        isPlaying = playback.isPlaying,
+                        isBuffering = playback.isBuffering,
+                        style = prefs.playButtonStyle,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTogglePlayPause()
+                        },
+                        sizeDp = 66.dp
+                    )
+                    ClearSkipButton(
+                        isForward = true,
+                        seconds = prefs.skipForwardSeconds,
+                        roundedStyle = prefs.rewindButtonStyle == RewindButtonStyle.ROUNDED,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSkipForward()
+                        }
+                    )
+                    IconButton(onClick = onNextChapter, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next chapter", modifier = Modifier.size(28.dp))
+                    }
                 }
-                OutlinedButton(
-                    onClick = onSyncAudioToText,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+
+                // Compact Active Waveform Graph
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.Headphones, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Audio -> Text", maxLines = 1)
+                    LiveAudioWaveformGraph(
+                        levels = waveformLevels,
+                        isPlaying = playback.isPlaying,
+                        primaryColor = glowPrimary,
+                        secondaryColor = glowSecondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
-            }
 
-            HorizontalDivider()
+                if (prefs.showPlayerVolumeControl) {
+                    InlineMediaVolumeBar(modifier = Modifier.fillMaxWidth())
+                }
 
-            // Speed controls
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Shared 5-Action Utility Bar (Full Parity with AudioPlayerScreen)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Playback Speed", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        String.format(Locale.US, "%.2fx", playback.playbackSpeed),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Slider(
-                    value = playback.playbackSpeed,
-                    onValueChange = { raw ->
-                        val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.5f, 3.0f)
-                        onSpeedChange(snapped)
-                    },
-                    valueRange = 0.5f..3.0f
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f).forEach { preset ->
-                        FilterChip(
-                            selected = kotlin.math.abs(playback.playbackSpeed - preset) < 0.03f,
-                            onClick = { onSpeedChange(preset) },
-                            label = { Text("${preset}x") }
+                    TextButton(
+                        onClick = { showSpeedSheet = true },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text(
+                            text = "${playback.playbackSpeed}x",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(onClick = { showEqSheet = true }, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "Voice Equalizer & Boost",
+                                tint = if (audioEffectsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (audioEffectsActive) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                    }
+
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(onClick = { showSleepSheet = true }, modifier = Modifier.size(48.dp)) {
+                            val sleepActive = playback.sleepRemainingMs > 0L || playback.sleepEndOfChapter
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = "Sleep Timer",
+                                tint = if (sleepActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (playback.sleepRemainingMs > 0L || playback.sleepEndOfChapter) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { showSeekHistorySheet = true },
+                        enabled = playback.seekHistory.isNotEmpty(),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "Undo Seek History",
+                            tint = if (playback.seekHistory.isNotEmpty()) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            }
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showAudioChaptersSheet = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = "Audio Chapters"
                         )
                     }
                 }
-            }
 
-            // Sleep Timer trigger
-            OutlinedButton(
-                onClick = { showSleepDialog = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                val text = when {
-                    playback.sleepEndOfChapter -> "Sleep Timer: End of Chapter (${formatDurationMs(playback.sleepRemainingMs)})"
-                    playback.sleepRemainingMs > 0L -> "Sleep Timer: ${formatDurationMs(playback.sleepRemainingMs)}"
-                    else -> "Sleep Timer: Off"
+                // Cohesive Text <-> Audio Chapter Sync Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onSyncTextToAudio,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Text -> Audio", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onSyncAudioToText,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Headphones, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Audio -> Text", maxLines = 1)
+                    }
                 }
-                Text(text)
             }
         }
     }
 
-    if (showSleepDialog) {
-        AlertDialog(
-            onDismissRequest = { showSleepDialog = false },
-            title = { Text("Sleep Timer") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(15, 30, 45, 60).forEach { mins ->
-                        TextButton(
-                            onClick = {
-                                onSetSleepMinutes(mins)
-                                showSleepDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("$mins minutes")
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            onSetSleepEndOfChapter()
-                            showSleepDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("End of current chapter")
-                    }
-                    if (playback.sleepRemainingMs > 0L || playback.sleepEndOfChapter) {
-                        TextButton(
-                            onClick = {
-                                onCancelSleep()
-                                showSleepDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Turn Off Timer", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSleepDialog = false }) { Text("Close") }
+    if (showEqSheet) {
+        VoiceEqualizerSheet(
+            preferences = prefs,
+            onDismiss = { showEqSheet = false },
+            onToggleEq = onToggleEq,
+            onSelectPreset = onSelectEqPreset,
+            onChangeBandGain = onChangeEqBandGain,
+            onToggleVoiceLeveler = onToggleVoiceLeveler,
+            onChangeVolumeBoost = onChangeVolumeBoost,
+            onToggleSkipSilence = onToggleSkipSilence,
+            onToggleMonoMixdown = onToggleMonoMixdown
+        )
+    }
+
+    if (showSpeedSheet) {
+        SpeedControlSheet(
+            playbackSpeed = playback.playbackSpeed,
+            onDismiss = { showSpeedSheet = false },
+            onSpeedChange = onSpeedChange
+        )
+    }
+
+    if (showSleepSheet) {
+        SleepTimerSheet(
+            sleepRemainingMs = playback.sleepRemainingMs,
+            sleepEndOfChapter = playback.sleepEndOfChapter,
+            shakeToExtendSleep = prefs.shakeToExtendSleep,
+            onDismiss = { showSleepSheet = false },
+            onSetSleepMinutes = onSetSleepMinutes,
+            onSetSleepEndOfChapter = onSetSleepEndOfChapter,
+            onExtendSleep = onExtendSleep,
+            onCancelSleep = onCancelSleep,
+            onToggleShakeExtend = onToggleShakeExtend
+        )
+    }
+
+    if (showSeekHistorySheet) {
+        SeekHistorySheet(
+            entries = playback.seekHistory,
+            onDismiss = { showSeekHistorySheet = false },
+            onRestore = { entry ->
+                onRestoreSeekEntry(entry)
+                showSeekHistorySheet = false
+            }
+        )
+    }
+
+    if (showAudioChaptersSheet) {
+        PlayerChaptersSheet(
+            chapters = playback.chapters,
+            activeChapterIndex = currentChapter?.chapterIndex ?: -1,
+            showChapterNumbers = prefs.showChapterNumbers,
+            onDismiss = { showAudioChaptersSheet = false },
+            onSelectChapter = { ch ->
+                onJumpAudioChapter(ch)
+                showAudioChaptersSheet = false
             }
         )
     }
@@ -404,9 +633,10 @@ fun ChaptersAndPairingSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (!state.book?.coverThumbnailLink.isNullOrBlank()) {
+                val thumbUrl = CoverArtUtils.upgradeDriveThumbnailUrl(state.book?.coverThumbnailLink, 400)
+                if (!thumbUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = state.book?.coverThumbnailLink,
+                        model = thumbUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -420,7 +650,7 @@ fun ChaptersAndPairingSheet(
                         modifier = Modifier.size(width = 40.dp, height = 58.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -452,7 +682,7 @@ fun ChaptersAndPairingSheet(
                 }
             }
 
-            TabRow(selectedTabIndex = selectedTab) {
+            PrimaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
@@ -736,6 +966,7 @@ fun MoreTypographySheet(
     onSelectTextAlign: (ReaderTextAlign) -> Unit,
     onToggleHyphenation: (Boolean) -> Unit,
     onSelectFlowMode: (ReaderFlowMode) -> Unit,
+    onSelectPageAnimation: (ReaderPageAnimation) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onToggleAutoDayNight: (Boolean) -> Unit,
     onSelectDayTheme: (ReaderTheme) -> Unit,
@@ -781,6 +1012,20 @@ fun MoreTypographySheet(
                             selected = preferences.readerTextAlign == align,
                             onClick = { onSelectTextAlign(align) },
                             label = { Text(align.label) }
+                        )
+                    }
+                }
+            }
+
+            // Page Turn Animation
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Page Turn Animation", style = MaterialTheme.typography.bodyLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReaderPageAnimation.entries.forEach { anim ->
+                        FilterChip(
+                            selected = preferences.readerPageAnimation == anim,
+                            onClick = { onSelectPageAnimation(anim) },
+                            label = { Text(anim.label) }
                         )
                     }
                 }
@@ -935,6 +1180,7 @@ fun BookInfoSheet(
         val raw = meta?.description.orEmpty()
         if (raw.isBlank()) "" else HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
     }
+    val highResCover = CoverArtUtils.upgradeDriveThumbnailUrl(book?.coverThumbnailLink, 800)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -949,9 +1195,9 @@ fun BookInfoSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (!book?.coverThumbnailLink.isNullOrBlank()) {
+                if (!highResCover.isNullOrBlank()) {
                     AsyncImage(
-                        model = book?.coverThumbnailLink,
+                        model = highResCover,
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

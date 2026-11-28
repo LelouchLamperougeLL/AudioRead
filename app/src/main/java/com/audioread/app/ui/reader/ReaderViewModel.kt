@@ -11,12 +11,17 @@ import com.audioread.app.data.db.ChapterLinkEntity
 import com.audioread.app.data.parser.EpubTocItem
 import com.audioread.app.data.prefs.ReaderFlowMode
 import com.audioread.app.data.prefs.ReaderFontFamily
+import com.audioread.app.data.prefs.ReaderPageAnimation
 import com.audioread.app.data.prefs.ReaderTextAlign
 import com.audioread.app.data.prefs.ReaderTheme
+import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.playback.PlaybackUiState
+import com.audioread.app.playback.SeekHistoryEntry
+import com.audioread.app.playback.VoiceEqPreset
 import com.audioread.app.reader.EpubBookMetadata
 import com.audioread.app.reader.FoliateController
+import com.audioread.app.reader.FootnotePayload
 import com.audioread.app.reader.RelocatePayload
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -52,6 +57,7 @@ data class ReaderUiState(
     val currentPageTotal: Int = 0,
     val bookMetadata: EpubBookMetadata? = null,
     val isAutoScrolling: Boolean = false,
+    val activeFootnote: FootnotePayload? = null,
     val playbackState: PlaybackUiState = PlaybackUiState(),
     val preferences: UserPreferences = UserPreferences(),
     val errorMessage: String? = null
@@ -76,6 +82,7 @@ class ReaderViewModel(
     private val _currentLocation = MutableStateFlow(RelocatePayload())
     private val _bookMetadata = MutableStateFlow<EpubBookMetadata?>(null)
     private val _isAutoScrolling = MutableStateFlow(false)
+    private val _activeFootnote = MutableStateFlow<FootnotePayload?>(null)
     private val _errorMessage = MutableStateFlow<String?>(null)
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -119,7 +126,8 @@ class ReaderViewModel(
         container.preferencesRepository.preferences,
         _errorMessage,
         _bookMetadata,
-        _isAutoScrolling
+        _isAutoScrolling,
+        _activeFootnote
     ) { values ->
         val book = values[0] as BookEntity?
         @Suppress("UNCHECKED_CAST")
@@ -142,6 +150,7 @@ class ReaderViewModel(
         val err = values[14] as String?
         val meta = values[15] as EpubBookMetadata?
         val autoScrolling = values[16] as Boolean
+        val footnote = values[17] as FootnotePayload?
 
         ReaderUiState(
             book = book,
@@ -162,6 +171,7 @@ class ReaderViewModel(
             currentPageTotal = loc.pageTotal,
             bookMetadata = meta,
             isAutoScrolling = autoScrolling,
+            activeFootnote = footnote,
             playbackState = playback,
             preferences = prefs,
             errorMessage = err
@@ -291,6 +301,14 @@ class ReaderViewModel(
 
     fun onAutoScrollStopped() {
         _isAutoScrolling.value = false
+    }
+
+    fun onFootnoteClicked(footnote: FootnotePayload) {
+        _activeFootnote.value = footnote
+    }
+
+    fun dismissFootnote() {
+        _activeFootnote.value = null
     }
 
     fun syncAudioToCurrentText() {
@@ -507,6 +525,49 @@ class ReaderViewModel(
         foliateController.nextSection()
     }
 
+    fun updatePageAnimation(animation: ReaderPageAnimation) {
+        viewModelScope.launch { container.preferencesRepository.updateReaderPageAnimation(animation) }
+    }
+
+    fun updateReadingMode(mode: ReadingMode) {
+        if (mode == ReadingMode.READ_ONLY) {
+            container.playbackController.pause()
+        }
+        viewModelScope.launch { container.preferencesRepository.updateReadingMode(mode) }
+    }
+
+    fun updateEqEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateEqEnabled(enabled) }
+    }
+
+    fun applyVoiceEqPreset(preset: VoiceEqPreset) {
+        viewModelScope.launch { container.preferencesRepository.applyVoiceEqPreset(preset) }
+    }
+
+    fun updateCustomEqBand(bandIndex: Int, gainDb: Float) {
+        viewModelScope.launch { container.preferencesRepository.updateCustomEqBand(bandIndex, gainDb) }
+    }
+
+    fun updateVoiceLevelerEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateVoiceLevelerEnabled(enabled) }
+    }
+
+    fun updateVolumeBoostDb(boostDb: Float) {
+        viewModelScope.launch { container.preferencesRepository.updateVolumeBoostDb(boostDb) }
+    }
+
+    fun updateSkipSilenceEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateSkipSilenceEnabled(enabled) }
+    }
+
+    fun updateMonoMixdownEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateMonoMixdownEnabled(enabled) }
+    }
+
+    fun updateShakeToExtendSleep(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateShakeToExtendSleep(enabled) }
+    }
+
     fun togglePlayPause() = container.playbackController.togglePlayPause()
     fun skipBack() = container.playbackController.skipBack(uiState.value.preferences.skipBackSeconds)
     fun skipForward() = container.playbackController.skipForward(uiState.value.preferences.skipForwardSeconds)
@@ -519,7 +580,9 @@ class ReaderViewModel(
     fun setSpeed(speed: Float) = container.playbackController.setSpeed(speed)
     fun setSleepTimerMinutes(minutes: Int) = container.playbackController.setSleepTimerMinutes(minutes)
     fun setSleepTimerEndOfChapter() = container.playbackController.setSleepTimerEndOfChapter()
+    fun extendSleepTimer(addMinutes: Int = 10) = container.playbackController.extendSleepTimer(addMinutes)
     fun cancelSleepTimer() = container.playbackController.cancelSleepTimer()
+    fun restoreSeekEntry(entry: SeekHistoryEntry) = container.playbackController.restoreSeekEntry(entry)
 
     override fun onCleared() {
         saveProgressJob?.cancel()

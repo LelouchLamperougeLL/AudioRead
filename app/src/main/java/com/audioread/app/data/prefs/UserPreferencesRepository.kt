@@ -14,6 +14,9 @@ import com.audioread.app.playback.VoiceEqConfig
 import com.audioread.app.playback.VoiceEqPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "audioread_prefs")
 
@@ -199,9 +202,38 @@ enum class RewindButtonStyle(val id: String, val label: String) {
     }
 }
 
+enum class ReaderPageAnimation(val id: String, val label: String) {
+    PAGE_FLIP("page_flip", "Page Flip"),
+    SLIDE("slide", "Slide"),
+    FADE("fade", "Fade"),
+    NONE("none", "Instant");
+
+    companion object {
+        fun fromId(id: String?): ReaderPageAnimation = entries.firstOrNull { it.id == id } ?: PAGE_FLIP
+    }
+}
+
+enum class ReadingMode(val id: String, val label: String) {
+    READ_ONLY("read_only", "Read Only"),
+    READ_AUDIO("read_audio", "Read + Audio"),
+    AUDIO_ONLY("audio_only", "Audio Only");
+
+    companion object {
+        fun fromId(id: String?): ReadingMode = entries.firstOrNull { it.id == id } ?: READ_AUDIO
+    }
+}
+
+@Serializable
+data class LocalLibraryFolder(
+    val treeUri: String,
+    val displayName: String
+)
+
 data class UserPreferences(
     val rootFolderId: String? = null,
     val rootFolderName: String? = null,
+    val localLibraryFolders: List<LocalLibraryFolder> = emptyList(),
+    val readingMode: ReadingMode = ReadingMode.READ_AUDIO,
     // Reader
     val readerTheme: ReaderTheme = ReaderTheme.SEPIA,
     val readerAutoDayNight: Boolean = false,
@@ -216,6 +248,7 @@ data class UserPreferences(
     val readerTextAlign: ReaderTextAlign = ReaderTextAlign.PUBLISHER,
     val readerHyphenation: Boolean = true,
     val flowMode: ReaderFlowMode = ReaderFlowMode.PAGINATED,
+    val readerPageAnimation: ReaderPageAnimation = ReaderPageAnimation.PAGE_FLIP,
     val autoScrollSpeedPxPerSec: Int = 45,
     val keepScreenOn: Boolean = false,
     // App Appearance
@@ -267,9 +300,13 @@ data class UserPreferences(
 
 class UserPreferencesRepository(private val context: Context) {
 
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
     private object Keys {
         val ROOT_FOLDER_ID = stringPreferencesKey("root_folder_id")
         val ROOT_FOLDER_NAME = stringPreferencesKey("root_folder_name")
+        val LOCAL_LIBRARY_FOLDERS = stringPreferencesKey("local_library_folders")
+        val READING_MODE = stringPreferencesKey("reading_mode")
         val READER_THEME = stringPreferencesKey("reader_theme")
         val READER_AUTO_DAY_NIGHT = booleanPreferencesKey("reader_auto_day_night")
         val READER_DAY_THEME = stringPreferencesKey("reader_day_theme")
@@ -283,6 +320,7 @@ class UserPreferencesRepository(private val context: Context) {
         val READER_TEXT_ALIGN = stringPreferencesKey("reader_text_align")
         val READER_HYPHENATION = booleanPreferencesKey("reader_hyphenation")
         val FLOW_MODE = stringPreferencesKey("flow_mode")
+        val READER_PAGE_ANIMATION = stringPreferencesKey("reader_page_animation")
         val AUTO_SCROLL_SPEED_PX = intPreferencesKey("auto_scroll_speed_px")
         val DEFAULT_SPEED = floatPreferencesKey("default_playback_speed")
         val SKIP_BACK_SEC = intPreferencesKey("skip_back_seconds")
@@ -324,6 +362,10 @@ class UserPreferencesRepository(private val context: Context) {
         UserPreferences(
             rootFolderId = prefs[Keys.ROOT_FOLDER_ID],
             rootFolderName = prefs[Keys.ROOT_FOLDER_NAME],
+            localLibraryFolders = prefs[Keys.LOCAL_LIBRARY_FOLDERS]?.let { raw ->
+                runCatching { json.decodeFromString<List<LocalLibraryFolder>>(raw) }.getOrNull()
+            }.orEmpty(),
+            readingMode = ReadingMode.fromId(prefs[Keys.READING_MODE]),
             readerTheme = ReaderTheme.fromId(prefs[Keys.READER_THEME]),
             readerAutoDayNight = prefs[Keys.READER_AUTO_DAY_NIGHT] ?: false,
             readerDayTheme = ReaderTheme.fromIdOr(prefs[Keys.READER_DAY_THEME], ReaderTheme.SEPIA),
@@ -339,6 +381,7 @@ class UserPreferencesRepository(private val context: Context) {
             readerTextAlign = ReaderTextAlign.fromId(prefs[Keys.READER_TEXT_ALIGN]),
             readerHyphenation = prefs[Keys.READER_HYPHENATION] ?: true,
             flowMode = ReaderFlowMode.fromId(prefs[Keys.FLOW_MODE]),
+            readerPageAnimation = ReaderPageAnimation.fromId(prefs[Keys.READER_PAGE_ANIMATION]),
             autoScrollSpeedPxPerSec = (prefs[Keys.AUTO_SCROLL_SPEED_PX] ?: 45).coerceIn(15, 160),
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
             appThemeMode = AppThemeMode.fromId(prefs[Keys.APP_THEME_MODE]),
@@ -385,6 +428,37 @@ class UserPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.ROOT_FOLDER_ID)
             prefs.remove(Keys.ROOT_FOLDER_NAME)
         }
+    }
+
+    suspend fun addLocalLibraryFolder(treeUri: String, displayName: String) {
+        val cleanUri = treeUri.trim()
+        if (cleanUri.isBlank()) return
+        val label = displayName.trim().ifBlank { "Local Books" }
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.LOCAL_LIBRARY_FOLDERS]?.let { raw ->
+                runCatching { json.decodeFromString<List<LocalLibraryFolder>>(raw) }.getOrNull()
+            }.orEmpty().filterNot { it.treeUri == cleanUri }
+            val updated = current + LocalLibraryFolder(treeUri = cleanUri, displayName = label)
+            prefs[Keys.LOCAL_LIBRARY_FOLDERS] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeLocalLibraryFolder(treeUri: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.LOCAL_LIBRARY_FOLDERS]?.let { raw ->
+                runCatching { json.decodeFromString<List<LocalLibraryFolder>>(raw) }.getOrNull()
+            }.orEmpty()
+            val updated = current.filterNot { it.treeUri == treeUri }
+            prefs[Keys.LOCAL_LIBRARY_FOLDERS] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun updateReadingMode(mode: ReadingMode) {
+        context.dataStore.edit { it[Keys.READING_MODE] = mode.id }
+    }
+
+    suspend fun updateReaderPageAnimation(animation: ReaderPageAnimation) {
+        context.dataStore.edit { it[Keys.READER_PAGE_ANIMATION] = animation.id }
     }
 
     suspend fun updateReaderTheme(theme: ReaderTheme) {
@@ -543,8 +617,6 @@ class UserPreferencesRepository(private val context: Context) {
                 val preset = VoiceEqPreset.VOICE_CLARITY
                 it[Keys.EQ_PRESET] = preset.id
                 it[Keys.EQ_BAND_GAINS] = VoiceEqConfig.serializeBandGains(preset.defaultGainsDb)
-                it[Keys.VOICE_LEVELER_ENABLED] = preset.defaultLeveler
-                it[Keys.VOLUME_BOOST_DB] = preset.defaultBoostDb
             }
         }
     }
@@ -555,13 +627,9 @@ class UserPreferencesRepository(private val context: Context) {
             if (preset == VoiceEqPreset.OFF) {
                 it[Keys.EQ_ENABLED] = false
                 it[Keys.EQ_BAND_GAINS] = VoiceEqConfig.serializeBandGains(VoiceEqConfig.ZERO_GAINS)
-                it[Keys.VOICE_LEVELER_ENABLED] = false
-                it[Keys.VOLUME_BOOST_DB] = 0f
             } else if (preset != VoiceEqPreset.CUSTOM) {
                 it[Keys.EQ_ENABLED] = true
                 it[Keys.EQ_BAND_GAINS] = VoiceEqConfig.serializeBandGains(preset.defaultGainsDb)
-                it[Keys.VOICE_LEVELER_ENABLED] = preset.defaultLeveler
-                it[Keys.VOLUME_BOOST_DB] = preset.defaultBoostDb
             } else {
                 it[Keys.EQ_ENABLED] = true
             }

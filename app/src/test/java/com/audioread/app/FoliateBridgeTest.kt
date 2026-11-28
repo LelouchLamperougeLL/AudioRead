@@ -16,6 +16,7 @@ class FoliateBridgeTest {
         val relocations = mutableListOf<RelocatePayload>()
         val loadedMetadata = mutableListOf<EpubBookMetadata>()
         var autoScrollStopCount = 0
+        val footnotes = mutableListOf<FootnotePayload>()
 
         val bridge = FoliateBridge(
             onBridgeReadyCallback = { bridgeReadyCount++ },
@@ -26,7 +27,8 @@ class FoliateBridgeTest {
             onErrorCallback = { errors += it },
             dispatchToMain = { block -> block() },
             onBookMetadataCallback = { loadedMetadata += it },
-            onAutoScrollStoppedCallback = { autoScrollStopCount++ }
+            onAutoScrollStoppedCallback = { autoScrollStopCount++ },
+            onFootnoteClickedCallback = { footnotes += it }
         )
 
         bridge.onBridgeInitialized()
@@ -43,6 +45,10 @@ class FoliateBridgeTest {
             """{"title":"Project Hail Mary","author":"Andy Weir","publisher":"Ballantine","language":"en","published":"2021","description":"Ryland Grace wakes up alone."}"""
         )
         bridge.onAutoScrollStopped()
+        bridge.onFootnoteClicked(
+            """{"label":"4","text":"A chaise is a light two-wheeled carriage.","href":"notes.xhtml#fn4"}"""
+        )
+        bridge.onFootnoteClicked("""not valid json""")
 
         assertEquals(1, bridgeReadyCount)
         assertEquals(1, bookReadyCount)
@@ -66,5 +72,10 @@ class FoliateBridgeTest {
         assertEquals("Andy Weir", loadedMetadata[0].author)
         assertEquals("Ballantine", loadedMetadata[0].publisher)
         assertEquals(1, autoScrollStopCount)
+
+        assertEquals(1, footnotes.size)
+        assertEquals("4", footnotes[0].label)
+        assertEquals("A chaise is a light two-wheeled carriage.", footnotes[0].text)
+        assertEquals("notes.xhtml#fn4", footnotes[0].href)
     }
 }

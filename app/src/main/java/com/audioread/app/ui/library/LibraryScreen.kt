@@ -99,10 +99,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.audioread.app.data.db.BookEntity
+import com.audioread.app.data.local.LocalMediaIds
+import com.audioread.app.data.parser.CoverArtUtils
 import com.audioread.app.data.prefs.LibraryGroupBy
 import com.audioread.app.data.prefs.LibraryLayoutMode
 import com.audioread.app.data.prefs.LibrarySortBy
 import com.audioread.app.data.prefs.MiniPlayerStyle
+import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.ui.common.formatDurationMs
 import com.audioread.app.ui.common.formatRemainingCompact
@@ -127,8 +130,8 @@ fun LibraryScreen(
     val collapsedSections = remember { mutableStateMapOf<String, Boolean>() }
     var showOrganizeSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(rootFolderId) {
-        viewModel.maybeAutoSync(rootFolderId)
+    LaunchedEffect(rootFolderId, state.preferences.localLibraryFolders) {
+        viewModel.maybeAutoSync(rootFolderId, state.preferences.localLibraryFolders)
     }
 
     val openBookSmart: (BookEntity) -> Unit = { book ->
@@ -136,7 +139,24 @@ fun LibraryScreen(
             if (viewModel.needsEditionPicker(book.bookId)) {
                 viewModel.openBookDetails(book.bookId)
             } else {
-                onOpenBook(book.bookId)
+                when (state.preferences.readingMode) {
+                    ReadingMode.AUDIO_ONLY -> {
+                        if (!book.selectedAudioKey.isNullOrBlank()) {
+                            onOpenPlayer(book.bookId)
+                        } else {
+                            onOpenBook(book.bookId)
+                        }
+                    }
+                    ReadingMode.READ_ONLY, ReadingMode.READ_AUDIO -> {
+                        if (!book.selectedEpubFileId.isNullOrBlank()) {
+                            onOpenBook(book.bookId)
+                        } else if (!book.selectedAudioKey.isNullOrBlank()) {
+                            onOpenPlayer(book.bookId)
+                        } else {
+                            viewModel.openBookDetails(book.bookId)
+                        }
+                    }
+                }
             }
         }
     }
@@ -158,17 +178,28 @@ fun LibraryScreen(
     val activeBookId = state.playbackState.activeBookId ?: state.fallbackAudioBook?.bookId
     val hasMiniPlayer = activeBookId != null
 
+    val subtitleText = remember(state.rootFolderName, state.preferences.localLibraryFolders) {
+        val localCount = state.preferences.localLibraryFolders.size
+        when {
+            !state.rootFolderName.isNullOrBlank() && localCount > 0 -> "${state.rootFolderName} + $localCount local"
+            !state.rootFolderName.isNullOrBlank() -> state.rootFolderName
+            localCount == 1 -> state.preferences.localLibraryFolders.first().displayName
+            localCount > 1 -> "$localCount local folders"
+            else -> null
+        }
+    }
+
     Scaffold(
         topBar = {
             LibrarySearchTopBar(
                 totalBooks = state.totalBookCount,
-                folderName = state.rootFolderName,
+                folderName = subtitleText,
                 searchQuery = state.searchQuery,
                 isSyncing = state.isSyncing,
                 isBackgroundSyncing = state.isBackgroundSyncing,
                 onSearchChange = viewModel::setSearchQuery,
                 onOpenOrganize = { showOrganizeSheet = true },
-                onSync = { viewModel.syncLibrary(rootFolderId, silent = false) },
+                onSync = { viewModel.syncLibrary(rootFolderId, state.preferences.localLibraryFolders, silent = false) },
                 onOpenSettings = onOpenSettings
             )
         }
@@ -264,6 +295,23 @@ fun LibraryScreen(
                     }
                 }
 
+                if (state.hasDriveBooks && state.hasLocalBooks) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LibrarySourceFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = state.sourceFilter == filter,
+                                onClick = { viewModel.setSourceFilter(filter) },
+                                label = { Text(filter.label) }
+                            )
+                        }
+                    }
+                }
+
                 if (state.books.isEmpty() && !state.isSyncing) {
                     Box(
                         modifier = Modifier
@@ -276,12 +324,24 @@ fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = if (state.searchQuery.isNotBlank()) "No matching books" else "No books synced yet",
+                                text = when {
+                                    state.searchQuery.isNotBlank() -> "No matching books"
+                                    state.sourceFilter != LibrarySourceFilter.ALL -> "No ${state.sourceFilter.label.lowercase()} books found"
+                                    else -> "No books synced yet"
+                                },
                                 style = MaterialTheme.typography.titleMedium
                             )
-                            if (state.searchQuery.isBlank()) {
-                                Button(onClick = { viewModel.syncLibrary(rootFolderId) }) {
-                                    Text("Scan Google Drive Folder")
+                            if (state.searchQuery.isBlank() && state.sourceFilter == LibrarySourceFilter.ALL) {
+                                Button(
+                                    onClick = {
+                                        viewModel.syncLibrary(
+                                            rootFolderId,
+                                            state.preferences.localLibraryFolders,
+                                            silent = false
+                                        )
+                                    }
+                                ) {
+                                    Text("Scan Library Folders")
                                 }
                             }
                         }
@@ -323,6 +383,7 @@ fun LibraryScreen(
                                         BookGridCard(
                                             book = book,
                                             speedAdjustedTime = state.preferences.showSpeedAdjustedTime,
+                                            showLocalBadge = state.hasDriveBooks && state.hasLocalBooks && LocalMediaIds.isLocalId(book.bookId),
                                             onClick = { openBookSmart(book) },
                                             onLongClick = { viewModel.openBookDetails(book.bookId) },
                                             modifier = Modifier.width(142.dp)
@@ -358,10 +419,12 @@ fun LibraryScreen(
                                     items = section.books,
                                     key = { "${section.key}_${it.bookId}" }
                                 ) { book ->
+                                    val showLocal = state.hasDriveBooks && state.hasLocalBooks && LocalMediaIds.isLocalId(book.bookId)
                                     if (useGrid) {
                                         BookGridCard(
                                             book = book,
                                             speedAdjustedTime = state.preferences.showSpeedAdjustedTime,
+                                            showLocalBadge = showLocal,
                                             onClick = { openBookSmart(book) },
                                             onLongClick = { viewModel.openBookDetails(book.bookId) }
                                         )
@@ -370,6 +433,7 @@ fun LibraryScreen(
                                             book = book,
                                             speedAdjustedTime = state.preferences.showSpeedAdjustedTime,
                                             showSeriesSubtitle = state.preferences.libraryGroupBy != LibraryGroupBy.SERIES,
+                                            showLocalBadge = showLocal,
                                             onClick = { openBookSmart(book) },
                                             onLongClick = { viewModel.openBookDetails(book.bookId) }
                                         )
@@ -414,12 +478,21 @@ fun LibraryScreen(
             onDismiss = { viewModel.closeBookDetails() },
             onSelectAndOpen = { epubId, audioKey ->
                 val bId = detailBook!!.bookId
+                viewModel.updateReadingMode(ReadingMode.READ_AUDIO)
+                viewModel.selectEditions(bId, epubId, audioKey)
+                viewModel.closeBookDetails()
+                onOpenBook(bId)
+            },
+            onSelectAndReadOnly = { epubId, audioKey ->
+                val bId = detailBook!!.bookId
+                viewModel.updateReadingMode(ReadingMode.READ_ONLY)
                 viewModel.selectEditions(bId, epubId, audioKey)
                 viewModel.closeBookDetails()
                 onOpenBook(bId)
             },
             onSelectAndListen = { epubId, audioKey ->
                 val bId = detailBook!!.bookId
+                viewModel.updateReadingMode(ReadingMode.AUDIO_ONLY)
                 viewModel.selectEditions(bId, epubId, audioKey)
                 viewModel.closeBookDetails()
                 onOpenPlayer(bId)
@@ -626,6 +699,7 @@ private fun SectionHeaderRow(
 private fun BookGridCard(
     book: BookEntity,
     speedAdjustedTime: Boolean,
+    showLocalBadge: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -635,6 +709,9 @@ private fun BookGridCard(
     }
     val remainingMs = remember(book.lastAudioPositionMs, book.audioDurationMs, book.playbackSpeed, speedAdjustedTime) {
         computeRemainingAudioMs(book, speedAdjustedTime)
+    }
+    val coverModel = remember(book.coverThumbnailLink) {
+        resolveLibraryCoverModel(mediaCoverPath = null, coverUrl = book.coverThumbnailLink, sizePx = 600)
     }
 
     Column(
@@ -655,9 +732,9 @@ private fun BookGridCard(
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
         ) {
-            if (!book.coverThumbnailLink.isNullOrBlank()) {
+            if (coverModel != null) {
                 AsyncImage(
-                    model = book.coverThumbnailLink,
+                    model = coverModel,
                     contentDescription = book.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -672,6 +749,24 @@ private fun BookGridCard(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(36.dp)
+                    )
+                }
+            }
+
+            if (showLocalBadge) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = "LOCAL",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -780,17 +875,41 @@ private fun PieProgressRing(
     }
 }
 
+private fun resolveLibraryCoverModel(
+    mediaCoverPath: String?,
+    coverUrl: String?,
+    sizePx: Int = 600
+): Any? {
+    val localCover = mediaCoverPath
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { java.io.File(it) }
+        ?.takeIf { it.exists() && it.length() > 0L }
+    if (localCover != null) return localCover
+
+    val rawUrl = coverUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (rawUrl.startsWith("/")) {
+        val file = java.io.File(rawUrl)
+        if (file.exists() && file.length() > 0L) return file
+    }
+    return CoverArtUtils.upgradeDriveThumbnailUrl(rawUrl, sizePx)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BookListRow(
     book: BookEntity,
     speedAdjustedTime: Boolean,
     showSeriesSubtitle: Boolean,
+    showLocalBadge: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val progress = computeBookProgressFraction(book)
     val remainingMs = computeRemainingAudioMs(book, speedAdjustedTime)
+    val coverModel = remember(book.coverThumbnailLink) {
+        resolveLibraryCoverModel(mediaCoverPath = null, coverUrl = book.coverThumbnailLink, sizePx = 300)
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -813,9 +932,9 @@ private fun BookListRow(
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
-                if (!book.coverThumbnailLink.isNullOrBlank()) {
+                if (coverModel != null) {
                     AsyncImage(
-                        model = book.coverThumbnailLink,
+                        model = coverModel,
                         contentDescription = book.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -862,6 +981,20 @@ private fun BookListRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (showLocalBadge) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "LOCAL",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     if (progress > 0f) {
                         Text(
                             text = "${(progress * 100f).roundToInt()}%",
@@ -919,7 +1052,19 @@ private fun LibraryMiniPlayer(
         val ch = fallback?.lastEpubChapterLabel
         if (!ch.isNullOrBlank()) ch else "Resume · ${formatDurationMs(fallback?.lastAudioPositionMs ?: 0L)}"
     }
-    val coverUrl = if (isLive) activePlayback.activeCoverUrl else fallback?.coverThumbnailLink
+    val coverModel = remember(
+        isLive,
+        activePlayback.activeMediaCoverPath,
+        activePlayback.activeHighResCoverUrl,
+        activePlayback.activeCoverUrl,
+        fallback?.coverThumbnailLink
+    ) {
+        resolveLibraryCoverModel(
+            mediaCoverPath = if (isLive) activePlayback.activeMediaCoverPath else null,
+            coverUrl = if (isLive) (activePlayback.activeHighResCoverUrl ?: activePlayback.activeCoverUrl) else fallback?.coverThumbnailLink,
+            sizePx = 400
+        )
+    }
     val isPlaying = isLive && activePlayback.isPlaying
     val isBuffering = isLive && activePlayback.isBuffering
 
@@ -958,9 +1103,9 @@ private fun LibraryMiniPlayer(
                         .background(MaterialTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!coverUrl.isNullOrBlank()) {
+                    if (coverModel != null) {
                         AsyncImage(
-                            model = coverUrl,
+                            model = coverModel,
                             contentDescription = title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

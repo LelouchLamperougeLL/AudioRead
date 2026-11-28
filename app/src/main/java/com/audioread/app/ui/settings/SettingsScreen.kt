@@ -1,5 +1,11 @@
 package com.audioread.app.ui.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -65,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +88,7 @@ import com.audioread.app.data.prefs.LibrarySortBy
 import com.audioread.app.data.prefs.MiniPlayerStyle
 import com.audioread.app.data.prefs.PlayButtonStyle
 import com.audioread.app.data.prefs.PlayerBackgroundStyle
+import com.audioread.app.data.prefs.ReadingMode
 import com.audioread.app.data.prefs.RewindButtonStyle
 import com.audioread.app.data.prefs.UserPreferences
 import com.audioread.app.data.repository.EpubCacheStats
@@ -104,6 +113,7 @@ fun SettingsScreen(
         initialValue = UserPreferences()
     )
     val updateState by updateCoordinator.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var cacheStats by remember { mutableStateOf(EpubCacheStats(0, 0L)) }
@@ -111,6 +121,29 @@ fun SettingsScreen(
     var showTokenDialog by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
     var tokenDraft by remember(prefs.githubUpdateToken) { mutableStateOf(prefs.githubUpdateToken) }
+
+    val localFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val displayName = resolveLocalTreeDisplayName(context, treeUri)
+            scope.launch {
+                container.preferencesRepository.addLocalLibraryFolder(treeUri.toString(), displayName)
+                val updatedList = prefs.localLibraryFolders.filterNot { it.treeUri == treeUri.toString() } +
+                    com.audioread.app.data.prefs.LocalLibraryFolder(treeUri.toString(), displayName)
+                val count = runCatching {
+                    container.libraryRepository.syncLocalLibraries(updatedList)
+                }.getOrDefault(0)
+                snackbarHostState.showSnackbar("Added \"$displayName\" ($count local books)")
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         cacheStats = container.libraryRepository.getEpubCacheStats()
@@ -319,6 +352,17 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                Text("Default Open Mode", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReadingMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = prefs.readingMode == mode,
+                            onClick = { scope.launch { container.preferencesRepository.updateReadingMode(mode) } },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
             }
             ListItem(
                 headlineContent = { Text("Speed-Adjusted Time Remaining") },
@@ -513,7 +557,7 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text("Root Folder") },
                 supportingContent = {
-                    Text(prefs.rootFolderName ?: "Not selected")
+                    Text(prefs.rootFolderName ?: "Not connected (tap to select or connect)")
                 },
                 leadingContent = { Icon(Icons.Rounded.Folder, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onChangeFolder)
@@ -527,13 +571,58 @@ fun SettingsScreen(
                     scope.launch {
                         runCatching {
                             val count = container.libraryRepository.syncLibrary(rootId)
-                            snackbarHostState.showSnackbar("Synced $count books")
+                            snackbarHostState.showSnackbar("Synced $count Drive books")
                         }.onFailure { e ->
                             snackbarHostState.showSnackbar(e.localizedMessage ?: "Sync failed")
                         }
                     }
                 }
             )
+            HorizontalDivider()
+
+            // 6. LOCAL DEVICE LIBRARY
+            SettingsSectionTitle("Local Device Library")
+            ListItem(
+                headlineContent = { Text("Add Local Book Folder") },
+                supportingContent = { Text("Scan device EPUBs & M4B/MP3 audiobooks alongside Drive") },
+                leadingContent = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
+                modifier = Modifier.clickable { localFolderLauncher.launch(null) }
+            )
+            prefs.localLibraryFolders.forEach { folder ->
+                ListItem(
+                    headlineContent = { Text(folder.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text("Device folder") },
+                    leadingContent = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                    trailingContent = {
+                        IconButton(onClick = {
+                            scope.launch {
+                                container.preferencesRepository.removeLocalLibraryFolder(folder.treeUri)
+                                val remaining = prefs.localLibraryFolders.filterNot { it.treeUri == folder.treeUri }
+                                runCatching { container.libraryRepository.syncLocalLibraries(remaining) }
+                                snackbarHostState.showSnackbar("Removed \"${folder.displayName}\"")
+                            }
+                        }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove local folder")
+                        }
+                    }
+                )
+            }
+            if (prefs.localLibraryFolders.isNotEmpty()) {
+                ListItem(
+                    headlineContent = { Text("Scan Local Folders Now") },
+                    leadingContent = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        scope.launch {
+                            runCatching {
+                                val count = container.libraryRepository.syncLocalLibraries(prefs.localLibraryFolders)
+                                snackbarHostState.showSnackbar("Scanned $count local books")
+                            }.onFailure { e ->
+                                snackbarHostState.showSnackbar(e.localizedMessage ?: "Local scan failed")
+                            }
+                        }
+                    }
+                )
+            }
             HorizontalDivider()
 
             // 6. READER & STORAGE
@@ -702,4 +791,27 @@ private fun SettingsSectionTitle(title: String) {
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
     )
+}
+
+private fun resolveLocalTreeDisplayName(context: Context, treeUri: Uri): String {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull().orEmpty()
+    if (docId.isNotBlank()) {
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        val queried = runCatching {
+            context.contentResolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        if (!queried.isNullOrBlank()) return queried
+        val tail = docId.substringAfterLast(':').substringAfterLast('/')
+        if (tail.isNotBlank()) return tail
+    }
+    return treeUri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifBlank { "Local Books" }
+        ?: "Local Books"
 }
