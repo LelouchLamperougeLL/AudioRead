@@ -40,7 +40,7 @@ jobs:
               echo "APP_VERSION_NAME=${LATEST_TAG#v}" >> "$GITHUB_ENV"
             else
               GRADLE_VER=$(sed -nE 's/.*APP_VERSION_NAME"\) \?: "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
-              echo "APP_VERSION_NAME=${GRADLE_VER:-1.5.0}" >> "$GITHUB_ENV"
+              echo "APP_VERSION_NAME=${GRADLE_VER:-1.5.1}" >> "$GITHUB_ENV"
             fi
           fi
 

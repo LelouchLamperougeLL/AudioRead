@@ -10,16 +10,16 @@ android {
     namespace = "com.audioread.app"
     compileSdk = 35
 
-    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.5.0").trim().removePrefix("v")
+    val rawVersionName = (System.getenv("APP_VERSION_NAME") ?: "1.5.1").trim().removePrefix("v")
     val versionParts = rawVersionName.substringBefore("-").split(".")
         .mapNotNull { it.toIntOrNull() }
     val computedVersionCode = if (versionParts.isNotEmpty()) {
         val major = versionParts.getOrElse(0) { 1 }
         val minor = versionParts.getOrElse(1) { 5 }
-        val patch = versionParts.getOrElse(2) { 0 }
+        val patch = versionParts.getOrElse(2) { 1 }
         (major * 10_000 + minor * 100 + patch).coerceAtLeast(1)
     } else {
-        10_500
+        10_501
     }
 
     defaultConfig {
