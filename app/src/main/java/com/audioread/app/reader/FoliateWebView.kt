@@ -77,7 +77,38 @@ data class RelocatePayload(
     val tocHref: String = "",
     val tocLabel: String = "",
     val pageCurrent: Int = 0,
-    val pageTotal: Int = 0
+    val pageTotal: Int = 0,
+    val sectionIndex: Int = -1,
+    val sectionHref: String = ""
+)
+
+@Serializable
+data class ReadAloudSentenceJs(
+    val id: String = "",
+    val text: String = ""
+)
+
+/** Reply of AudioReadHost.raSegment: the sentences of one EPUB section for text-to-speech. */
+@Serializable
+data class ReadAloudSegments(
+    val requestId: Int = 0,
+    val ok: Boolean = false,
+    val error: String? = null,
+    val sectionIndex: Int = -1,
+    val href: String = "",
+    val sentences: List<ReadAloudSentenceJs> = emptyList(),
+    val firstVisible: Int = 0,
+    val nextIndex: Int = -1
+)
+
+/** Reply of AudioReadHost.raLocate: the narration sentence on screen / under the selection. */
+@Serializable
+data class ReadAloudLocated(
+    val requestId: Int = 0,
+    val ok: Boolean = false,
+    val href: String = "",
+    val sectionHref: String = "",
+    val id: String = ""
 )
 
 @Serializable
@@ -141,7 +172,9 @@ class FoliateBridge(
     private val onExternalLinkCallback: (String) -> Unit = {},
     private val onTextSelectedCallback: (ReaderSelection) -> Unit = {},
     private val onSelectionClearedCallback: () -> Unit = {},
-    private val onAnnotationTappedCallback: (String) -> Unit = {}
+    private val onAnnotationTappedCallback: (String) -> Unit = {},
+    private val onReadAloudSegmentsCallback: (ReadAloudSegments) -> Unit = {},
+    private val onReadAloudLocatedCallback: (ReadAloudLocated) -> Unit = {}
 ) {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -235,6 +268,19 @@ class FoliateBridge(
     fun onAnnotationTapped(cfi: String) {
         if (cfi.isBlank()) return
         postToMain { onAnnotationTappedCallback.invoke(cfi) }
+    }
+
+    // Read-aloud replies complete suspended requests; no main-thread hop needed.
+    @JavascriptInterface
+    fun onReadAloudSegments(payloadJson: String) {
+        val parsed = runCatching { json.decodeFromString<ReadAloudSegments>(payloadJson) }.getOrNull() ?: return
+        onReadAloudSegmentsCallback.invoke(parsed)
+    }
+
+    @JavascriptInterface
+    fun onReadAloudLocated(payloadJson: String) {
+        val parsed = runCatching { json.decodeFromString<ReadAloudLocated>(payloadJson) }.getOrNull() ?: return
+        onReadAloudLocatedCallback.invoke(parsed)
     }
 }
 
@@ -353,6 +399,84 @@ class FoliateController {
             null
         )
     }
+
+    // ---------------- Read aloud (narration sync + TTS) ----------------
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val requestIds = java.util.concurrent.atomic.AtomicInteger(1)
+    private val pendingSegments = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.CompletableDeferred<ReadAloudSegments>>()
+    private val pendingLocates = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.CompletableDeferred<ReadAloudLocated>>()
+
+    val isAttached: Boolean get() = webView != null && isBridgeReady
+
+    private fun evalOnMain(script: String) {
+        mainHandler.post { webView?.evaluateJavascript(script, null) }
+    }
+
+    fun readAloudSetSentences(href: String, sentences: List<ReadAloudSentenceJs>) {
+        val hrefLit = JSONObject.quote(href)
+        val listLit = JSONObject.quote(json.encodeToString(sentences))
+        evalOnMain("window.AudioReadHost && window.AudioReadHost.raSetSentences($hrefLit, $listLit);")
+    }
+
+    /** [mode]: "follow" (turn pages while the reader follows along), "force", or "quiet". */
+    fun readAloudHighlight(href: String, id: String, mode: String = "follow") {
+        val hrefLit = JSONObject.quote(href)
+        val idLit = JSONObject.quote(id)
+        val modeLit = JSONObject.quote(mode)
+        evalOnMain("window.AudioReadHost && window.AudioReadHost.raHighlight($hrefLit, $idLit, $modeLit);")
+    }
+
+    fun readAloudClear() {
+        evalOnMain("window.AudioReadHost && window.AudioReadHost.raClear();")
+    }
+
+    fun readAloudFollowNext() {
+        evalOnMain("window.AudioReadHost && window.AudioReadHost.raFollowNext();")
+    }
+
+    fun readAloudSetHighlightColor(cssColor: String) {
+        val lit = JSONObject.quote(cssColor)
+        evalOnMain("window.AudioReadHost && window.AudioReadHost.raSetHighlightColor($lit);")
+    }
+
+    /** Sentences of section [sectionIndex] (or of the section on screen when negative). */
+    suspend fun readAloudSegment(sectionIndex: Int, language: String? = null, timeoutMs: Long = 15_000L): ReadAloudSegments? {
+        if (!isAttached) return null
+        val id = requestIds.getAndIncrement()
+        val deferred = kotlinx.coroutines.CompletableDeferred<ReadAloudSegments>()
+        pendingSegments[id] = deferred
+        val langLit = JSONObject.quote(language.orEmpty())
+        evalOnMain("window.AudioReadHost && window.AudioReadHost.raSegment($id, $sectionIndex, $langLit);")
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            pendingSegments.remove(id)
+        }
+    }
+
+    /** The narration sentence at the top of the page, or under the text selection. */
+    suspend fun readAloudLocate(href: String, useSelection: Boolean, timeoutMs: Long = 5_000L): ReadAloudLocated? {
+        if (!isAttached) return null
+        val id = requestIds.getAndIncrement()
+        val deferred = kotlinx.coroutines.CompletableDeferred<ReadAloudLocated>()
+        pendingLocates[id] = deferred
+        val hrefLit = JSONObject.quote(href)
+        evalOnMain("window.AudioReadHost && window.AudioReadHost.raLocate($id, $hrefLit, $useSelection);")
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            pendingLocates.remove(id)
+        }
+    }
+
+    internal fun deliverSegments(reply: ReadAloudSegments) {
+        pendingSegments[reply.requestId]?.complete(reply)
+    }
+
+    internal fun deliverLocated(reply: ReadAloudLocated) {
+        pendingLocates[reply.requestId]?.complete(reply)
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -421,7 +545,9 @@ fun FoliateWebView(
             onExternalLinkCallback = { latestOnExternalLink(it) },
             onTextSelectedCallback = { latestOnTextSelected(it) },
             onSelectionClearedCallback = { latestOnSelectionCleared() },
-            onAnnotationTappedCallback = { latestOnAnnotationTapped(it) }
+            onAnnotationTappedCallback = { latestOnAnnotationTapped(it) },
+            onReadAloudSegmentsCallback = { controller.deliverSegments(it) },
+            onReadAloudLocatedCallback = { controller.deliverLocated(it) }
         )
     }
 

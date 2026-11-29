@@ -1,5 +1,6 @@
 import '../foliate/view.js'
 import { Overlayer } from '../foliate/overlayer.js'
+import { installReadAloud } from './readaloud.js'
 
 // AudioRead Foliate-js WebView Bridge
 
@@ -518,6 +519,7 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
         stopAutoScroll()
         clearSelection(false)
         annotationMap.clear()
+        readAloud.raReset()
         if (settingsJson) {
             currentSettings = { ...currentSettings, ...JSON.parse(settingsJson) }
         }
@@ -606,6 +608,7 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
                     window.AndroidBridge?.onSelectionCleared?.()
                 }
             }
+            const shownIndex = view.renderer?.getContents?.()?.[0]?.index
             const payload = {
                 cfi: detail.cfi ?? '',
                 fraction: typeof detail.fraction === 'number' ? detail.fraction : 0,
@@ -613,6 +616,8 @@ async function openBook(epubUrl, lastCfi, settingsJson) {
                 tocLabel: detail.tocItem?.label ?? '',
                 pageCurrent: detail.location?.current ?? 0,
                 pageTotal: detail.location?.total ?? 0,
+                sectionIndex: typeof shownIndex === 'number' ? shownIndex : -1,
+                sectionHref: typeof shownIndex === 'number' ? (view.book?.sections?.[shownIndex]?.id ?? '') : '',
             }
             window.AndroidBridge?.onRelocate?.(JSON.stringify(payload))
         })
@@ -860,7 +865,10 @@ function clearSelection(notifyHost = false) {
     }
 }
 
+const readAloud = installReadAloud(() => activeView)
+
 window.AudioReadHost = {
+    ...readAloud,
     openBook,
     goTo,
     goToFraction,

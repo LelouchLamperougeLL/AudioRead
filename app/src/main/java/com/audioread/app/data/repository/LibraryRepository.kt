@@ -502,6 +502,32 @@ class LibraryRepository(
         destFile
     }
 
+    /**
+     * Downloads (Drive) or copies (local) a file from a book's Sync/ folder into
+     * filesDir/sync. Regenerated files get new Drive ids, so the cache key is the file id;
+     * a size mismatch (a local file rewritten in place) forces a fresh copy.
+     */
+    suspend fun ensureSyncFileCached(
+        file: BookMediaFileEntity,
+        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): File = withContext(Dispatchers.IO) {
+        val dir = File(appContext.filesDir, "sync").apply { mkdirs() }
+        val ext = file.fileName.substringAfterLast('.', "bin").lowercase()
+        val dest = File(dir, "${LocalMediaIds.sha256Hex(file.fileId).take(24)}.$ext")
+        val sizeMatches = file.sizeBytes <= 0L || dest.length() == file.sizeBytes
+        if (dest.exists() && dest.length() > 0L && sizeMatches) return@withContext dest
+        if (LocalMediaIds.isLocalId(file.fileId)) {
+            copyLocalDocumentToFile(
+                documentUriStr = LocalMediaIds.extractLocalUri(file.fileId),
+                destFile = dest,
+                onProgress = onProgress
+            )
+        } else {
+            driveApi.downloadFile(file.fileId, dest, onProgress)
+        }
+        dest
+    }
+
     private fun copyLocalDocumentToFile(
         documentUriStr: String,
         destFile: File,

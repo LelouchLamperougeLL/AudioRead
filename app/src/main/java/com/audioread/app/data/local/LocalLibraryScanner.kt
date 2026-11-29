@@ -125,9 +125,13 @@ class LocalLibraryScanner(
                 }
 
                 val hasMapsSubfolder = subFolders.any { it.name.trim().lowercase() in auxiliaryFolderNames }
-                val nonAuxSubFolders = subFolders.filterNot { it.name.trim().lowercase() in auxiliaryFolderNames }
+                val syncFolder = subFolders.firstOrNull { it.name.trim().lowercase() == BookMediaFileEntity.SYNC_FOLDER_NAME }
+                val nonAuxSubFolders = subFolders.filterNot {
+                    val name = it.name.trim().lowercase()
+                    name in auxiliaryFolderNames || name == BookMediaFileEntity.SYNC_FOLDER_NAME
+                }
 
-                val candidates = buildBooksFromFolder(
+                val builtCandidates = buildBooksFromFolder(
                     treeUriStr = folder.treeUri,
                     folderDocId = folderDocId,
                     folderName = folderName,
@@ -140,6 +144,29 @@ class LocalLibraryScanner(
                     defaultPlaybackSpeed = defaultPlaybackSpeed,
                     nowEpochMs = nowEpochMs
                 )
+                // Sync/ read-along artefacts belong to the book(s) of this folder.
+                val syncDocs = if (syncFolder != null && builtCandidates.isNotEmpty()) {
+                    queryChildDocumentsStrict(treeUri, syncFolder.documentId).orEmpty()
+                        .filter { !it.isDirectory && BookMediaFileEntity.syncRoleFor(it.name) != null }
+                        .sortedBy { it.name.lowercase() }
+                } else {
+                    emptyList()
+                }
+                val candidates = if (syncDocs.isEmpty()) builtCandidates else builtCandidates.map { candidate ->
+                    candidate.copy(
+                        mediaFiles = candidate.mediaFiles + syncDocs.mapIndexed { idx, doc ->
+                            BookMediaFileEntity(
+                                fileId = LocalMediaIds.toLocalFileId(doc.uriString),
+                                bookId = candidate.book.bookId,
+                                fileName = doc.name,
+                                role = BookMediaFileEntity.syncRoleFor(doc.name)!!,
+                                editionLabel = BookMetadataParser.stripExtension(doc.name),
+                                sizeBytes = doc.sizeBytes,
+                                sortOrder = idx
+                            )
+                        }
+                    )
+                }
 
                 for (candidate in candidates) {
                     if (seenBookIds.add(candidate.book.bookId)) {

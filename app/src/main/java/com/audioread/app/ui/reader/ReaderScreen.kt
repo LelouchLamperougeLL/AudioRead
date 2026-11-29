@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreVert
@@ -192,6 +193,26 @@ fun ReaderScreen(
     }
     val readerFgColor = remember(effectiveTheme.foregroundHex) {
         Color(android.graphics.Color.parseColor(effectiveTheme.foregroundHex))
+    }
+
+    // Read aloud: book narration sentence sync + text-to-speech
+    val readAloud = viewModel.readAloud
+    val readAloudState by readAloud.state.collectAsStateWithLifecycle()
+    var showTtsSheet by remember { mutableStateOf(false) }
+    var showVoicePicker by remember { mutableStateOf(false) }
+    DisposableEffect(foliateController) {
+        readAloud.attach(foliateController)
+        onDispose { readAloud.detach(foliateController) }
+    }
+    LaunchedEffect(effectiveTheme.isDark) { readAloud.setDarkTheme(effectiveTheme.isDark) }
+    LaunchedEffect(readAloudState.ttsActive) { if (!readAloudState.ttsActive) showTtsSheet = false }
+    LaunchedEffect(showVoicePicker) { if (showVoicePicker) readAloud.loadVoices() }
+    LaunchedEffect(Unit) {
+        readAloud.messages.collect { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+    val readAloudCover: Any? = remember(state.playbackState.activeMediaCoverPath, state.book?.coverThumbnailLink) {
+        state.playbackState.activeMediaCoverPath?.let { File(it) }
+            ?: CoverArtUtils.upgradeDriveThumbnailUrl(state.book?.coverThumbnailLink, 400)
     }
 
     val view = LocalView.current
@@ -334,7 +355,9 @@ fun ReaderScreen(
     val hasAudio = state.book?.selectedAudioKey != null
     val readingMode = state.preferences.readingMode
     val audioActiveInMode = hasAudio && readingMode != ReadingMode.READ_ONLY
-    val hasPillVisible = audioActiveInMode && showAudioPill && (chromeVisible || state.playbackState.isPlaying)
+    val hasPillVisible = audioActiveInMode && showAudioPill && !readAloudState.ttsActive &&
+        (chromeVisible || state.playbackState.isPlaying)
+    val ttsPillVisible = readAloudState.ttsActive
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -730,6 +753,28 @@ fun ReaderScreen(
                     )
                 }
 
+                // Read-aloud (text-to-speech) Mini Pill
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = ttsPillVisible,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it }
+                ) {
+                    ReadAloudMiniPill(
+                        state = readAloudState,
+                        bookTitle = state.book?.title.orEmpty(),
+                        coverModel = readAloudCover,
+                        playButtonStyle = state.preferences.playButtonStyle,
+                        onExpand = { showTtsSheet = true },
+                        onPrevious = readAloud::ttsPreviousSentence,
+                        onTogglePlayPause = readAloud::ttsTogglePlayPause,
+                        onNext = readAloud::ttsNextSentence,
+                        onClose = readAloud::stopTts,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .then(if (!chromeVisible) Modifier.navigationBarsPadding() else Modifier)
+                    )
+                }
+
                 // Floating Audiobook Mini-Player Pill
                 androidx.compose.animation.AnimatedVisibility(
                     visible = hasPillVisible,
@@ -830,6 +875,18 @@ fun ReaderScreen(
                             } else {
                                 showAudioPill = !showAudioPill
                             }
+                        },
+                        isReadAloudActive = readAloudState.ttsActive,
+                        onReadAloud = {
+                            when {
+                                readAloudState.ttsActive -> showTtsSheet = true
+                                readAloudState.syncStatus == SyncStatus.READY ||
+                                    readAloudState.syncStatus == SyncStatus.LOADING -> showVoicePicker = true
+                                else -> {
+                                    readAloud.startTts()
+                                    showTtsSheet = true
+                                }
+                            }
                         }
                     )
                 }
@@ -923,7 +980,75 @@ fun ReaderScreen(
             } else null,
             onRetryAudio = viewModel::retryAudio,
             onDismissAudioError = viewModel::clearAudioError,
-            onReauthorizeDrive = onReauthorizeDrive
+            onReauthorizeDrive = onReauthorizeDrive,
+            readAloud = readAloudState,
+            readAloudFontSp = state.preferences.readAloudFontSp,
+            onReadAloudFontSize = viewModel::updateReadAloudFontSp,
+            onOpenVoicePicker = { showVoicePicker = true },
+            onSyncNarrationToPage = {
+                viewModel.syncNarrationToPage()
+                showExpandedAudio = false
+            },
+            onNarrationPrevSentence = { readAloud.narrationStep(-1) },
+            onNarrationNextSentence = { readAloud.narrationStep(1) }
+        )
+    }
+
+    if (showTtsSheet && readAloudState.ttsActive) {
+        TtsPlayerSheet(
+            state = readAloudState,
+            bookTitle = state.book?.title.orEmpty(),
+            coverModel = readAloudCover,
+            fontSp = state.preferences.readAloudFontSp,
+            playButtonStyle = state.preferences.playButtonStyle,
+            shakeToExtendSleep = state.preferences.shakeToExtendSleep,
+            onDismiss = { showTtsSheet = false },
+            onFontSize = viewModel::updateReadAloudFontSp,
+            onTogglePlayPause = readAloud::ttsTogglePlayPause,
+            onPreviousSentence = readAloud::ttsPreviousSentence,
+            onNextSentence = readAloud::ttsNextSentence,
+            onPreviousSection = readAloud::ttsPreviousSection,
+            onNextSection = readAloud::ttsNextSection,
+            onReadFromPage = {
+                readAloud.ttsReadFromPage()
+                showTtsSheet = false
+            },
+            onSpeedChange = readAloud::ttsSetSpeed,
+            onOpenVoicePicker = { showVoicePicker = true },
+            onSetSleepMinutes = readAloud::ttsSetSleepMinutes,
+            onSetSleepEndOfChapter = readAloud::ttsSetSleepEndOfChapter,
+            onCancelSleep = readAloud::ttsCancelSleep,
+            onToggleShakeExtend = viewModel::updateShakeToExtendSleep,
+            onStop = {
+                readAloud.stopTts()
+                showTtsSheet = false
+            }
+        )
+    }
+
+    if (showVoicePicker) {
+        VoicePickerSheet(
+            state = readAloudState,
+            bookLanguage = state.bookMetadata?.language,
+            favorites = state.preferences.ttsFavoriteVoices,
+            narrationSelected = !readAloudState.ttsActive && readAloudState.narrationReady,
+            onDismiss = { showVoicePicker = false },
+            onSelectNarration = { option ->
+                readAloud.selectNarration(option, viewModel::selectNarrationAudio)
+                showVoicePicker = false
+                showTtsSheet = false
+            },
+            onSelectVoice = { voice ->
+                readAloud.stopPreview()
+                readAloud.selectVoice(voice)
+                showVoicePicker = false
+                showExpandedAudio = false
+                showTtsSheet = true
+            },
+            onPreview = readAloud::previewVoice,
+            onStopPreview = readAloud::stopPreview,
+            onToggleFavorite = readAloud::toggleFavorite,
+            onRefresh = { readAloud.loadVoices(force = true) }
         )
     }
 
@@ -1164,7 +1289,9 @@ private fun ReaderBottomActionBar(
     isAudioActiveAndShown: Boolean,
     onOpenChapters: () -> Unit,
     onToggleTab: (ReaderBottomTab) -> Unit,
-    onToggleAudioPill: () -> Unit
+    onToggleAudioPill: () -> Unit,
+    isReadAloudActive: Boolean = false,
+    onReadAloud: () -> Unit = {}
 ) {
     GlassPanel(
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
@@ -1219,6 +1346,16 @@ private fun ReaderBottomActionBar(
                         imageVector = Icons.Rounded.TextFormat,
                         contentDescription = "Typography & Layout",
                         tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onReadAloud,
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = "Read aloud",
+                        tint = if (isReadAloudActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 }
                 IconButton(

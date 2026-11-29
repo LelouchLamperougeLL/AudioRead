@@ -20,6 +20,7 @@
         android:largeHeap="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.AudioRead">
 
         <provider
@@ -52,6 +53,19 @@
             </intent-filter>
         </service>
 
+        <!-- Text-to-speech read-aloud. Not exported and no MediaSessionService intent filter:
+             only the app drives it, and media-button resumption stays with the audiobook player. -->
+        <service
+            android:name=".readaloud.ReadAloudService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
     </application>
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
 </manifest>

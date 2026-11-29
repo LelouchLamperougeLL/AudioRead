@@ -13,11 +13,16 @@ import com.audioread.app.data.drive.OkHttpDriveApiClient
 import com.audioread.app.data.prefs.UserPreferencesRepository
 import com.audioread.app.data.repository.LibraryRepository
 import com.audioread.app.data.repository.SyncCoordinator
+import com.audioread.app.data.sync.SyncRepository
 import com.audioread.app.playback.PlaybackController
+import com.audioread.app.readaloud.TtsReadAloudPlayer
+import com.audioread.app.tts.OpenAiTtsConfig
+import com.audioread.app.tts.TtsEngines
 import com.audioread.app.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +47,21 @@ class AppContainer(appContext: Context) {
     val syncCoordinator: SyncCoordinator = SyncCoordinator(appScope, libraryRepository, preferencesRepository)
     val playbackController: PlaybackController = PlaybackController(appContext, libraryRepository)
     val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)
+
+    // Read aloud: sentence sync for book narration + text-to-speech voices.
+    val syncRepository: SyncRepository = SyncRepository(libraryRepository)
+    val ttsEngines: TtsEngines by lazy {
+        TtsEngines(appContext) {
+            val prefs = preferencesRepository.preferences.first()
+            OpenAiTtsConfig(
+                baseUrl = prefs.openAiTtsBaseUrl,
+                apiKey = prefs.openAiTtsApiKey,
+                model = prefs.openAiTtsModel,
+                voices = prefs.openAiTtsVoices
+            )
+        }
+    }
+    val ttsReadAloudPlayer: TtsReadAloudPlayer by lazy { TtsReadAloudPlayer(appContext, ttsEngines) }
 }
 
 class AudioReadApp : Application(), ImageLoaderFactory {

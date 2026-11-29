@@ -162,7 +162,14 @@ fun ExpandedAudioPlayerSheet(
     onOpenFullPlayer: (() -> Unit)? = null,
     onRetryAudio: (() -> Unit)? = null,
     onDismissAudioError: (() -> Unit)? = null,
-    onReauthorizeDrive: (() -> Unit)? = null
+    onReauthorizeDrive: (() -> Unit)? = null,
+    readAloud: ReadAloudUiState? = null,
+    readAloudFontSp: Int = 18,
+    onReadAloudFontSize: (Int) -> Unit = {},
+    onOpenVoicePicker: () -> Unit = {},
+    onSyncNarrationToPage: () -> Unit = {},
+    onNarrationPrevSentence: () -> Unit = {},
+    onNarrationNextSentence: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -235,6 +242,7 @@ fun ExpandedAudioPlayerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -316,6 +324,18 @@ fun ExpandedAudioPlayerSheet(
                         )
                     }
                 }
+            }
+
+            if (readAloud != null) {
+                NarrationReadAlongSection(
+                    state = readAloud,
+                    fontSp = readAloudFontSp,
+                    onFontSize = onReadAloudFontSize,
+                    onOpenVoicePicker = onOpenVoicePicker,
+                    onSyncToPage = onSyncNarrationToPage,
+                    onPreviousSentence = onNarrationPrevSentence,
+                    onNextSentence = onNarrationNextSentence
+                )
             }
 
             val audioError = playback.errorMessage

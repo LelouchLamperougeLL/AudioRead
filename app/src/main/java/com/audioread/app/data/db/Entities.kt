@@ -70,6 +70,24 @@ data class BookMediaFileEntity(
         const val ROLE_AUDIO_TRACK = "AUDIO_TRACK"
         const val ROLE_CHAPTER_TXT = "CHAPTER_TXT"
         const val ROLE_COVER = "COVER"
+
+        // Files from the book's "Sync" subfolder (written by align-library.mjs / Storyteller)
+        const val ROLE_SYNC_MANIFEST = "SYNC_MANIFEST"
+        const val ROLE_SYNC_GNP = "SYNC_GNP"
+        const val ROLE_SYNC_EPUB = "SYNC_EPUB"
+
+        const val SYNC_FOLDER_NAME = "sync"
+
+        /** Maps a file inside a book's Sync/ folder to its role, or null when it is not a sync artefact. */
+        fun syncRoleFor(fileName: String): String? {
+            val lower = fileName.trim().lowercase()
+            return when {
+                lower == "manifest.json" -> ROLE_SYNC_MANIFEST
+                lower.endsWith(".gnp") -> ROLE_SYNC_GNP
+                lower.endsWith(".marked.epub") -> ROLE_SYNC_EPUB
+                else -> null
+            }
+        }
     }
 }
 

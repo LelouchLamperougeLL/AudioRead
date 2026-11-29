@@ -100,7 +100,8 @@ class LibraryScanner(
             }
 
             val hasMapsSubfolder = subFolders.any { it.name.trim().lowercase() in auxiliaryFolderNames }
-            val bookCandidate = buildBookResultIfApplicable(
+            val syncFolder = subFolders.firstOrNull { it.name.trim().lowercase() == BookMediaFileEntity.SYNC_FOLDER_NAME }
+            val builtCandidate = buildBookResultIfApplicable(
                 folderId = folderId,
                 folderName = folderName,
                 files = files,
@@ -110,6 +111,22 @@ class LibraryScanner(
                 defaultPlaybackSpeed = defaultPlaybackSpeed,
                 nowEpochMs = nowEpochMs
             )
+            // Sync/ holds read-along artefacts (manifest.json, *.gnp, *.marked.epub) for this
+            // book. It is attached to the book instead of being walked as a book of its own.
+            val bookCandidate = if (builtCandidate != null && syncFolder != null) {
+                val syncChildren = try {
+                    driveApi.listChildren(syncFolder.effectiveId)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                builtCandidate.copy(
+                    mediaFiles = builtCandidate.mediaFiles + syncMediaFiles(folderId, syncChildren)
+                )
+            } else {
+                builtCandidate
+            }
 
             if (bookCandidate != null) {
                 results += bookCandidate
@@ -128,7 +145,8 @@ class LibraryScanner(
             }
 
             for (sub in subFolders) {
-                if (sub.name.trim().lowercase() in auxiliaryFolderNames) {
+                val subName = sub.name.trim().lowercase()
+                if (subName in auxiliaryFolderNames || subName == BookMediaFileEntity.SYNC_FOLDER_NAME) {
                     continue
                 }
                 walkFolder(
@@ -177,6 +195,26 @@ class LibraryScanner(
         } ?: return folderId
         return meta.effectiveId
     }
+
+    private fun syncMediaFiles(bookId: String, syncChildren: List<DriveFile>): List<BookMediaFileEntity> =
+        syncChildren
+            .filter { !it.isFolder }
+            .mapNotNull { file ->
+                val role = BookMediaFileEntity.syncRoleFor(file.name) ?: return@mapNotNull null
+                file to role
+            }
+            .sortedBy { it.first.name.lowercase() }
+            .mapIndexed { idx, (file, role) ->
+                BookMediaFileEntity(
+                    fileId = file.effectiveId,
+                    bookId = bookId,
+                    fileName = file.name,
+                    role = role,
+                    editionLabel = BookMetadataParser.stripExtension(file.name),
+                    sizeBytes = file.sizeBytes,
+                    sortOrder = idx
+                )
+            }
 
     private fun buildBookResultIfApplicable(
         folderId: String,

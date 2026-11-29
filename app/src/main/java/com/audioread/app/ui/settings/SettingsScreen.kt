@@ -557,6 +557,52 @@ fun SettingsScreen(
             )
             HorizontalDivider()
 
+            // READ ALOUD (book narration sync + text-to-speech)
+            SettingsSectionTitle("Read Aloud")
+            ListItem(
+                headlineContent = { Text("Follow Text While Reading Aloud") },
+                supportingContent = { Text("Turn pages with the highlighted sentence (narration and text-to-speech)") },
+                trailingContent = {
+                    Switch(
+                        checked = prefs.readAloudFollowText,
+                        onCheckedChange = { enabled ->
+                            scope.launch { container.preferencesRepository.updateReadAloudFollowText(enabled) }
+                        }
+                    )
+                }
+            )
+            var showOpenAiDialog by remember { mutableStateOf(false) }
+            ListItem(
+                headlineContent = { Text("OpenAI-compatible Voices") },
+                supportingContent = {
+                    Text(
+                        prefs.openAiTtsBaseUrl.ifBlank {
+                            "Not set. Point to any /v1/audio/speech server, e.g. a free self-hosted Kokoro-FastAPI (OpenAI itself is paid)."
+                        }
+                    )
+                },
+                modifier = Modifier.clickable { showOpenAiDialog = true }
+            )
+            if (showOpenAiDialog) {
+                OpenAiTtsDialog(
+                    initialBaseUrl = prefs.openAiTtsBaseUrl,
+                    initialApiKey = prefs.openAiTtsApiKey,
+                    initialModel = prefs.openAiTtsModel,
+                    initialVoices = prefs.openAiTtsVoices,
+                    onDismiss = { showOpenAiDialog = false },
+                    onSave = { url, key, model, voices ->
+                        showOpenAiDialog = false
+                        scope.launch {
+                            container.preferencesRepository.updateOpenAiTtsConfig(url, key, model, voices)
+                            snackbarHostState.showSnackbar(
+                                if (url.isBlank()) "OpenAI-compatible voices turned off" else "Saved OpenAI-compatible TTS server"
+                            )
+                        }
+                    }
+                )
+            }
+            HorizontalDivider()
+
             // 5. GOOGLE DRIVE LIBRARY
             SettingsSectionTitle("Google Drive Library")
             ListItem(
@@ -812,6 +858,83 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun OpenAiTtsDialog(
+    initialBaseUrl: String,
+    initialApiKey: String,
+    initialModel: String,
+    initialVoices: String,
+    onDismiss: () -> Unit,
+    onSave: (baseUrl: String, apiKey: String, model: String, voices: String) -> Unit
+) {
+    var baseUrl by remember { mutableStateOf(initialBaseUrl) }
+    var apiKey by remember { mutableStateOf(initialApiKey) }
+    var model by remember { mutableStateOf(initialModel) }
+    var voices by remember { mutableStateOf(initialVoices) }
+    var keyVisible by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("OpenAI-compatible TTS") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "Any server with POST /audio/speech works. Free option: run Kokoro-FastAPI on your PC and use http://<pc-ip>:8880/v1. Leave the URL empty to hide these voices.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("Base URL (…/v1)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("API key (optional)") },
+                    singleLine = true,
+                    visualTransformation = if (keyVisible) {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    } else {
+                        androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { keyVisible = !keyVisible }) {
+                            Icon(
+                                imageVector = if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (keyVisible) "Hide key" else "Show key"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("Model (default tts-1; Kokoro: kokoro)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = voices,
+                    onValueChange = { voices = it },
+                    label = { Text("Voices, comma separated (optional)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(baseUrl, apiKey, model, voices) }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

@@ -512,12 +512,19 @@ class PlaybackController(
         }
     }
 
+    /** Position poll interval while playing; the reader lowers it for sentence-level sync. */
+    @Volatile
+    var pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
+        set(value) {
+            field = value.coerceIn(100L, DEFAULT_POLL_INTERVAL_MS)
+        }
+
     private fun startPolling(mc: MediaController) {
         if (pollJob?.isActive == true) return
         pollJob = scope.launch {
             while (isActive && mc.isPlaying) {
                 refreshStateFromPlayer(mc)
-                delay(500L)
+                delay(pollIntervalMs)
             }
         }
     }
@@ -564,5 +571,9 @@ class PlaybackController(
         val trackMatches = chapters.filter { it.trackIndex == trackIndex }
         if (trackMatches.isEmpty()) return null
         return trackMatches.lastOrNull { it.startMs <= positionMs } ?: trackMatches.first()
+    }
+
+    companion object {
+        const val DEFAULT_POLL_INTERVAL_MS = 500L
     }
 }

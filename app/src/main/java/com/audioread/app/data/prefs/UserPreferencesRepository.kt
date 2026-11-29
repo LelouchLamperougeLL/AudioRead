@@ -289,7 +289,17 @@ data class UserPreferences(
     val driveSignedOut: Boolean = false,
     // Reader Highlights
     val lastHighlightStyle: String = "SOLID",
-    val lastHighlightColor: String = "YELLOW"
+    val lastHighlightColor: String = "YELLOW",
+    // Read aloud (book narration sync + text-to-speech)
+    val ttsVoiceKey: String = "",
+    val ttsSpeed: Float = 1.0f,
+    val ttsFavoriteVoices: Set<String> = emptySet(),
+    val readAloudFontSp: Int = 18,
+    val readAloudFollowText: Boolean = true,
+    val openAiTtsBaseUrl: String = "",
+    val openAiTtsApiKey: String = "",
+    val openAiTtsModel: String = "",
+    val openAiTtsVoices: String = ""
 ) {
     fun toVoiceAudioConfig(): VoiceAudioConfig = VoiceAudioConfig(
         eqEnabled = eqEnabled,
@@ -363,6 +373,16 @@ class UserPreferencesRepository(private val context: Context) {
         val VOLUME_BOOST_DB = floatPreferencesKey("volume_boost_db")
         val SKIP_SILENCE_ENABLED = booleanPreferencesKey("skip_silence_enabled")
         val MONO_MIXDOWN_ENABLED = booleanPreferencesKey("mono_mixdown_enabled")
+
+        val TTS_VOICE_KEY = stringPreferencesKey("tts_voice_key")
+        val TTS_SPEED = floatPreferencesKey("tts_speed")
+        val TTS_FAVORITE_VOICES = stringPreferencesKey("tts_favorite_voices")
+        val READ_ALOUD_FONT_SP = intPreferencesKey("read_aloud_font_sp")
+        val READ_ALOUD_FOLLOW_TEXT = booleanPreferencesKey("read_aloud_follow_text")
+        val OPENAI_TTS_BASE_URL = stringPreferencesKey("openai_tts_base_url")
+        val OPENAI_TTS_API_KEY = stringPreferencesKey("openai_tts_api_key")
+        val OPENAI_TTS_MODEL = stringPreferencesKey("openai_tts_model")
+        val OPENAI_TTS_VOICES = stringPreferencesKey("openai_tts_voices")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -422,8 +442,52 @@ class UserPreferencesRepository(private val context: Context) {
             skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION].orEmpty(),
             driveSignedOut = prefs[Keys.DRIVE_SIGNED_OUT] ?: false,
             lastHighlightStyle = prefs[Keys.LAST_HIGHLIGHT_STYLE] ?: "SOLID",
-            lastHighlightColor = prefs[Keys.LAST_HIGHLIGHT_COLOR] ?: "YELLOW"
+            lastHighlightColor = prefs[Keys.LAST_HIGHLIGHT_COLOR] ?: "YELLOW",
+            ttsVoiceKey = prefs[Keys.TTS_VOICE_KEY].orEmpty(),
+            ttsSpeed = (prefs[Keys.TTS_SPEED] ?: 1.0f).coerceIn(0.5f, 3.0f),
+            ttsFavoriteVoices = prefs[Keys.TTS_FAVORITE_VOICES].orEmpty()
+                .split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
+            readAloudFontSp = (prefs[Keys.READ_ALOUD_FONT_SP] ?: 18).coerceIn(12, 32),
+            readAloudFollowText = prefs[Keys.READ_ALOUD_FOLLOW_TEXT] ?: true,
+            openAiTtsBaseUrl = prefs[Keys.OPENAI_TTS_BASE_URL].orEmpty(),
+            openAiTtsApiKey = prefs[Keys.OPENAI_TTS_API_KEY].orEmpty(),
+            openAiTtsModel = prefs[Keys.OPENAI_TTS_MODEL].orEmpty(),
+            openAiTtsVoices = prefs[Keys.OPENAI_TTS_VOICES].orEmpty()
         )
+    }
+
+    suspend fun updateTtsVoiceKey(key: String) {
+        context.dataStore.edit { it[Keys.TTS_VOICE_KEY] = key }
+    }
+
+    suspend fun updateTtsSpeed(speed: Float) {
+        context.dataStore.edit { it[Keys.TTS_SPEED] = speed.coerceIn(0.5f, 3.0f) }
+    }
+
+    suspend fun toggleTtsFavoriteVoice(key: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.TTS_FAVORITE_VOICES].orEmpty()
+                .split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+            if (!current.add(key)) current.remove(key)
+            prefs[Keys.TTS_FAVORITE_VOICES] = current.sorted().joinToString("\n")
+        }
+    }
+
+    suspend fun updateReadAloudFontSp(sp: Int) {
+        context.dataStore.edit { it[Keys.READ_ALOUD_FONT_SP] = sp.coerceIn(12, 32) }
+    }
+
+    suspend fun updateReadAloudFollowText(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.READ_ALOUD_FOLLOW_TEXT] = enabled }
+    }
+
+    suspend fun updateOpenAiTtsConfig(baseUrl: String, apiKey: String, model: String, voices: String) {
+        context.dataStore.edit {
+            it[Keys.OPENAI_TTS_BASE_URL] = baseUrl.trim()
+            it[Keys.OPENAI_TTS_API_KEY] = apiKey.trim()
+            it[Keys.OPENAI_TTS_MODEL] = model.trim()
+            it[Keys.OPENAI_TTS_VOICES] = voices.trim()
+        }
     }
 
     suspend fun setRootFolder(folderId: String, folderName: String) {

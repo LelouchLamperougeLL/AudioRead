@@ -58,6 +58,7 @@ data class ReaderUiState(
     val audioChapters: List<AudioChapterEntity> = emptyList(),
     val chapterLinks: List<ChapterLinkEntity> = emptyList(),
     val currentEpubHref: String = "",
+    val currentSectionHref: String = "",
     val currentEpubChapterLabel: String = "",
     val currentEpubFraction: Float = 0f,
     val currentPageCurrent: Int = 0,
@@ -211,6 +212,7 @@ class ReaderViewModel(
             audioChapters = chapters,
             chapterLinks = links,
             currentEpubHref = loc.tocHref,
+            currentSectionHref = loc.sectionHref,
             currentEpubChapterLabel = loc.tocLabel.ifBlank { book?.lastEpubChapterLabel.orEmpty() },
             currentEpubFraction = if (loc.cfi.isNotBlank()) loc.fraction else (book?.lastEpubFraction ?: 0f),
             currentPageCurrent = loc.pageCurrent,
@@ -232,6 +234,9 @@ class ReaderViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = ReaderUiState()
     )
+
+    /** Book narration sentence sync + text-to-speech for this reader. */
+    val readAloud = ReaderReadAloud(bookId, container, viewModelScope, uiState)
 
     init {
         viewModelScope.launch {
@@ -329,6 +334,7 @@ class ReaderViewModel(
 
     fun onBookReady() {
         _isBookReady.value = true
+        readAloud.onBookReady()
     }
 
     fun onTocLoaded(toc: List<EpubTocItem>) {
@@ -568,6 +574,23 @@ class ReaderViewModel(
     }
 
     fun jumpAudioToSelection(foliateController: FoliateController) {
+        if (readAloud.state.value.narrationReady) {
+            viewModelScope.launch {
+                val synced = readAloud.syncNarrationToPage(useSelection = true, autoPlay = true)
+                clearSelection(foliateController)
+                if (synced) {
+                    _snackbarMessages.tryEmit("Narrating from the selected sentence")
+                } else {
+                    jumpAudioToSelectionByChapter()
+                }
+            }
+            return
+        }
+        clearSelection(foliateController)
+        jumpAudioToSelectionByChapter()
+    }
+
+    private fun jumpAudioToSelectionByChapter() {
         val state = uiState.value
         val target = interpolateAudioTargetForSelection(
             currentEpubFraction = state.currentEpubFraction,
@@ -578,7 +601,6 @@ class ReaderViewModel(
             totalAudioDurationMs = state.playbackState.durationMs.takeIf { it > 0L }
                 ?: (state.book?.audioDurationMs ?: 0L)
         )
-        clearSelection(foliateController)
         if (target != null) {
             container.playbackController.seekTo(
                 trackIndex = target.first,
@@ -906,7 +928,30 @@ class ReaderViewModel(
     fun cancelSleepTimer() = container.playbackController.cancelSleepTimer()
     fun restoreSeekEntry(entry: SeekHistoryEntry) = container.playbackController.restoreSeekEntry(entry)
 
+    // ---------------- Read aloud (narration sync + TTS) ----------------
+
+    fun updateReadAloudFontSp(sp: Int) {
+        viewModelScope.launch { container.preferencesRepository.updateReadAloudFontSp(sp) }
+    }
+
+    fun updateReadAloudFollowText(enabled: Boolean) {
+        viewModelScope.launch { container.preferencesRepository.updateReadAloudFollowText(enabled) }
+    }
+
+    fun syncNarrationToPage() {
+        viewModelScope.launch {
+            if (!readAloud.syncNarrationToPage(useSelection = false, autoPlay = true)) {
+                _snackbarMessages.tryEmit("No synced sentence on this page")
+            }
+        }
+    }
+
+    fun selectNarrationAudio(audioKey: String) {
+        selectEditions(uiState.value.book?.selectedEpubFileId, audioKey)
+    }
+
     override fun onCleared() {
+        readAloud.onCleared()
         saveProgressJob?.cancel()
         val loc = _currentLocation.value
         if (loc.cfi.isNotBlank()) {
