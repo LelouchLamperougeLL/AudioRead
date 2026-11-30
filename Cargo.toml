@@ -57,6 +57,9 @@ swift-rs = { path = "packages/swift-rs" }
 # The Linux CEF runtime crate exists only on feat/cef; .cargo/cef.toml takes it
 # from there. Other builds only need it to resolve. See the stub's manifest.
 tauri-runtime-cef = { path = "packages/tauri-runtime-cef-stub" }
+# Upstream turso_ext 0.6.1 checks host cfg!(target_os = "windows") in build.rs,
+# which links -ladvapi32 into Android cross-compiles on Windows hosts.
+turso_ext = { path = "packages/turso_ext" }
 
 [profile.release]
 # The Android library is 95% of the APK, and one codegen unit is the one knob
