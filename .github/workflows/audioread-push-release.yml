@@ -134,6 +134,9 @@ jobs:
           java-version: 17
 
       - uses: android-actions/setup-android@v3
+        with:
+          # The legacy `tools` default package no longer exists in the SDK repo.
+          packages: 'platform-tools'
 
       - name: Install Android NDK 28
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
