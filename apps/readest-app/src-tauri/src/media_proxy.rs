@@ -61,6 +61,29 @@ type ProxyBody = BoxBody<Bytes, std::io::Error>;
 // request) forever. The response BODY is never timed out - a long track stream
 // is expected.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_GOOGLE_REDIRECTS: usize = 2;
+
+/// Only Google Drive media downloads (`https://www.googleapis.com`) are allowed
+/// to redirect within Google's pre-signed CDN domain (`*.googleusercontent.com`).
+/// Other upstreams remain strictly single-hop (`Policy::none`) against CWE-918.
+fn is_google_media_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    lower == "www.googleapis.com"
+        || (lower.ends_with(".googleusercontent.com")
+            && lower.len() > ".googleusercontent.com".len())
+}
+
+fn allowed_google_media_redirect(current: &Url, location: &str) -> Option<Url> {
+    if current.scheme() != "https" || !current.host_str().is_some_and(is_google_media_host) {
+        return None;
+    }
+    let next = current.join(location).ok()?;
+    let valid = next.scheme() == "https"
+        && next.host_str().is_some_and(is_google_media_host)
+        && next.username().is_empty()
+        && next.password().is_none();
+    valid.then_some(next)
+}
 
 /// How the proxy may reach one upstream origin.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -519,16 +542,40 @@ async fn forward(
         );
         return Err(StatusCode::FORBIDDEN);
     };
-    let host = target.host_str().unwrap_or_default().to_owned();
-
-    let mut upstream = clients.for_grant(&grant).get(target.clone());
-    if let Some(value) = grant.auth {
-        upstream = upstream.header(AUTHORIZATION, value);
-    }
-    if let Some(range) = req.headers().get(RANGE) {
-        upstream = upstream.header(RANGE, range.clone());
-    }
-    let res = send_with_timeout(upstream, HEADER_TIMEOUT, &host).await?;
+    let mut redirect_hops = 0usize;
+    let initial_origin = target.origin().ascii_serialization();
+    let range_header = req.headers().get(RANGE).cloned();
+    let mut current_url = target.clone();
+    let res = loop {
+        let host = current_url.host_str().unwrap_or_default().to_owned();
+        let mut upstream = clients.for_grant(&grant).get(current_url.clone());
+        // Never leak Bearer tokens across domains when following Google Drive CDN redirects.
+        if current_url.origin().ascii_serialization() == initial_origin {
+            if let Some(ref value) = grant.auth {
+                upstream = upstream.header(AUTHORIZATION, value.clone());
+            }
+        }
+        if let Some(ref range) = range_header {
+            upstream = upstream.header(RANGE, range.clone());
+        }
+        let candidate = send_with_timeout(upstream, HEADER_TIMEOUT, &host).await?;
+        if candidate.status().is_redirection() {
+            if let Some(next_url) = candidate
+                .headers()
+                .get(hyper::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|loc| allowed_google_media_redirect(&current_url, loc))
+            {
+                if redirect_hops < MAX_GOOGLE_REDIRECTS {
+                    redirect_hops += 1;
+                    current_url = next_url;
+                    continue;
+                }
+            }
+        }
+        break candidate;
+    };
+    let host = current_url.host_str().unwrap_or_default().to_owned();
 
     let status = res.status();
     if !status.is_success() {
@@ -1123,5 +1170,29 @@ mod tests {
         assert!(!allow[&home].self_signed);
         // The token registered earlier survives a call that doesn't resend it.
         assert_eq!(allow[&home].auth.as_deref(), Some("Bearer t"));
+    }
+
+    #[test]
+    fn google_media_redirect_allows_only_https_googleusercontent() {
+        let drive = Url::parse("https://www.googleapis.com/drive/v3/files/abc?alt=media").unwrap();
+        let ok = allowed_google_media_redirect(
+            &drive,
+            "https://doc-0k-2c-docs.googleusercontent.com/docs/securesc/abc/123?e=download",
+        );
+        assert!(ok.is_some());
+
+        // Non-Google origins cannot redirect even to googleusercontent.
+        let abs = Url::parse("https://abs.example/api/items/1").unwrap();
+        assert!(allowed_google_media_redirect(
+            &abs,
+            "https://doc-0k-2c-docs.googleusercontent.com/x"
+        )
+        .is_none());
+
+        // Reject downgrade to HTTP, spoofed suffix, or embedded credentials.
+        assert!(allowed_google_media_redirect(&drive, "http://evil.googleusercontent.com/x").is_none());
+        assert!(allowed_google_media_redirect(&drive, "https://googleusercontent.com.evil.com/x").is_none());
+        assert!(allowed_google_media_redirect(&drive, "https://user:pass@doc.googleusercontent.com/x").is_none());
+        assert!(allowed_google_media_redirect(&drive, "https://127.0.0.1:8080/internal").is_none());
     }
 }

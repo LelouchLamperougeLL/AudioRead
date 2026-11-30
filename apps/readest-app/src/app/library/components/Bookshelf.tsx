@@ -14,6 +14,9 @@ import { useThemeStore } from '@/store/themeStore';
 import { useAutoFocus } from '@/hooks/useAutoFocus';
 import { useSettingsStore } from '@/store/settingsStore';
 import { isAbsBookOrphaned, useABSServerStore } from '@/store/absServerStore';
+import { useDriveVaultStore } from '@/store/driveVaultStore';
+import { driveVaultAudioHash } from '@/services/driveVault/driveVaultBookshelf';
+import { parseDriveAudioFilePath } from '@/services/driveVault/types';
 import { useLibraryStore } from '@/store/libraryStore';
 import { selectActiveBookDownloadProgress, useTransferStore } from '@/store/transferStore';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -298,10 +301,36 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   // the one settings field it reads keeps unrelated settings writes from
   // re-filtering and re-sorting every shelf.
   const absServers = useABSServerStore((state) => state.servers);
+  const driveVaultBooks = useDriveVaultStore((state) => state.books);
+  const hiddenDriveEpubHashes = useMemo(() => {
+    const activeDriveStubHashes = new Set<string>();
+    for (const book of libraryBooks) {
+      if (!book.deletedAt && book.format === 'GDRIVEAUDIO') {
+        activeDriveStubHashes.add(book.hash);
+      }
+    }
+    const hidden = new Set<string>();
+    for (const vb of driveVaultBooks) {
+      if (!activeDriveStubHashes.has(driveVaultAudioHash(vb.bookId))) continue;
+      if (vb.importedEpubHash) {
+        hidden.add(vb.importedEpubHash);
+      }
+      if (vb.importedEpubHashes) {
+        for (const hash of Object.values(vb.importedEpubHashes)) {
+          if (hash) hidden.add(hash);
+        }
+      }
+    }
+    return hidden;
+  }, [libraryBooks, driveVaultBooks]);
   const visibleBooks = useMemo(
-    () => libraryBooks.filter((book) => !book.deletedAt && !isAbsBookOrphaned(book)),
+    () =>
+      libraryBooks.filter(
+        (book) =>
+          !book.deletedAt && !isAbsBookOrphaned(book) && !hiddenDriveEpubHashes.has(book.hash),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [libraryBooks, absServers, settings.absServers],
+    [libraryBooks, absServers, settings.absServers, hiddenDriveEpubHashes],
   );
 
   const filteredBooks = useMemo(() => {
@@ -515,6 +544,12 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       (hash) => libraryBooks.find((book) => book.hash === hash),
     );
     if (audiobookHash) {
+      const targetBook = libraryBooks.find((book) => book.hash === audiobookHash);
+      const driveBookId = parseDriveAudioFilePath(targetBook?.filePath);
+      if (driveBookId) {
+        useDriveVaultStore.getState().setActivePickerBookId(driveBookId);
+        return;
+      }
       router.push(`/player?id=${audiobookHash}`);
       return;
     }

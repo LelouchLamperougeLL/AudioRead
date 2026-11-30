@@ -1,0 +1,291 @@
+name: AudioRead Push Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: audioread-push-release
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+    steps:
+      - name: Compute monotonic push version
+        id: meta
+        run: |
+          version="2.0.${{ github.run_number }}"
+          version_code="$((200000 + ${{ github.run_number }}))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup pnpm & Node
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Stamp version in configs
+        shell: pwsh
+        run: |
+          $v = "${{ needs.prepare.outputs.version }}"
+          node -e "
+            const fs = require('fs');
+            for (const p of ['apps/readest-app/package.json', 'apps/readest-app/src-tauri/tauri.conf.json']) {
+              const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+              j.version = '$v';
+              fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n');
+            }
+          "
+
+      - name: Install dependencies & setup vendors
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @readest/readest-app setup-vendors
+
+      - name: Build Windows NSIS & portable EXE
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NEXT_PUBLIC_SELF_HOSTED: "true"
+          NEXT_PUBLIC_AUDIOREAD_GDRIVE_CLIENT_ID: ${{ vars.AUDIOREAD_GDRIVE_CLIENT_ID }}
+          NEXT_PUBLIC_DEFAULT_VAULT_FOLDER_ID: ${{ vars.DEFAULT_VAULT_FOLDER_ID }}
+        run: |
+          pnpm --filter @readest/readest-app tauri build --target x86_64-pc-windows-msvc --bundles nsis
+
+      - name: Package & sign portable EXE
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $v = "${{ needs.prepare.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          $nsisDir = "target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          $nsisExe = Get-ChildItem "$nsisDir/*_x64-setup.exe" | Select-Object -First 1
+          if (-not $nsisExe) { throw "NSIS setup EXE not found in $nsisDir" }
+          $targetNsis = "dist-release/AudioRead_${v}_x64-setup.exe"
+          Copy-Item $nsisExe.FullName $targetNsis
+          if (Test-Path "$($nsisExe.FullName).sig") {
+            Copy-Item "$($nsisExe.FullName).sig" "${targetNsis}.sig"
+          } elseif ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            pnpm --filter @readest/readest-app tauri signer sign (Resolve-Path $targetNsis).Path
+          }
+
+          $bin = "target/x86_64-pc-windows-msvc/release/audioread.exe"
+          $portable = "dist-release/AudioRead_${v}_x64-portable.exe"
+          Copy-Item $bin $portable
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            pnpm --filter @readest/readest-app tauri signer sign (Resolve-Path $portable).Path
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist-release/*
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup pnpm & Node
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 28
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Setup Rust Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Stamp version & configure keystore
+        run: |
+          v="${{ needs.prepare.outputs.version }}"
+          vc="${{ needs.prepare.outputs.version_code }}"
+          node -e "
+            const fs = require('fs');
+            for (const p of ['apps/readest-app/package.json', 'apps/readest-app/src-tauri/tauri.conf.json']) {
+              const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+              j.version = '$v';
+              fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n');
+            }
+          "
+          SIGNING_KEY_VALUE="${{ secrets.SIGNING_KEY || secrets.ANDROID_KEY_BASE64 }}"
+          if [ -n "$SIGNING_KEY_VALUE" ]; then
+            echo "$SIGNING_KEY_VALUE" | tr -d '\r\n' | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              printf 'keyAlias=%s\n' "${{ secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}"
+              printf 'keyPassword=%s\n' "${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}"
+              printf 'storePassword=%s\n' "${{ secrets.KEYSTORE_PASSWORD || secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}"
+              printf 'storeFile=%s\n' "$RUNNER_TEMP/release.jks"
+            } > apps/readest-app/src-tauri/gen/android/keystore.properties
+          else
+            echo "::warning::SIGNING_KEY not set; APK will be unsigned/debug for local testing only."
+          fi
+
+      - name: Install dependencies & setup vendors
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @readest/readest-app setup-vendors
+
+      - name: Build Android ARM64 APK
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          NEXT_PUBLIC_SELF_HOSTED: "true"
+          AUDIOREAD_ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+          AUDIOREAD_GDRIVE_CLIENT_ID: ${{ vars.AUDIOREAD_GDRIVE_CLIENT_ID }}
+          NEXT_PUBLIC_AUDIOREAD_GDRIVE_CLIENT_ID: ${{ vars.AUDIOREAD_GDRIVE_CLIENT_ID }}
+          NEXT_PUBLIC_DEFAULT_VAULT_FOLDER_ID: ${{ vars.DEFAULT_VAULT_FOLDER_ID }}
+        run: |
+          pnpm --filter @readest/readest-app tauri android build -t aarch64 --apk
+
+      - name: Package & sign Android APK
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          v="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist-release
+          apk_dir="apps/readest-app/src-tauri/gen/android/app/build/outputs/apk/universal/release"
+          src_apk=$(find "$apk_dir" -maxdepth 1 -name "*.apk" | head -n 1)
+          if [ -z "$src_apk" ]; then
+            echo "::error::APK not found in $apk_dir"
+            exit 1
+          fi
+          out_apk="dist-release/AudioRead_${v}_arm64.apk"
+          cp "$src_apk" "$out_apk"
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            pnpm --filter @readest/readest-app tauri signer sign "$(pwd)/$out_apk"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: dist-release/*
+
+  publish-release:
+    needs: [prepare, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble latest.json & release-notes.json
+        run: |
+          set -euo pipefail
+          v="${{ needs.prepare.outputs.version }}"
+          tag="${{ needs.prepare.outputs.tag }}"
+          repo="${{ github.repository }}"
+          mkdir -p release-assets
+          find artifacts -type f -exec cp {} release-assets/ \;
+
+          pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          notes=$(git log -n 5 --pretty=format:"- %s (%h)" | jq -Rs .)
+
+          base_url="https://github.com/${repo}/releases/download/${tag}"
+          nsis_sig=$(cat "release-assets/AudioRead_${v}_x64-setup.exe.sig" 2>/dev/null || echo "")
+          port_sig=$(cat "release-assets/AudioRead_${v}_x64-portable.exe.sig" 2>/dev/null || echo "")
+          apk_sig=$(cat "release-assets/AudioRead_${v}_arm64.apk.sig" 2>/dev/null || echo "")
+
+          jq -n \
+            --arg ver "$v" \
+            --argjson notes "$notes" \
+            --arg date "$pub_date" \
+            --arg base "$base_url" \
+            --arg nsis_sig "$nsis_sig" \
+            --arg port_sig "$port_sig" \
+            --arg apk_sig "$apk_sig" \
+            '{
+              version: $ver,
+              notes: $notes,
+              pub_date: $date,
+              platforms: {
+                "windows-x86_64": {
+                  url: "\($base)/AudioRead_\($ver)_x64-setup.exe",
+                  signature: $nsis_sig
+                },
+                "windows-x86_64-portable": {
+                  url: "\($base)/AudioRead_\($ver)_x64-portable.exe",
+                  signature: $port_sig
+                },
+                "android-arm64": {
+                  url: "\($base)/AudioRead_\($ver)_arm64.apk",
+                  signature: $apk_sig
+                },
+                "android-universal": {
+                  url: "\($base)/AudioRead_\($ver)_arm64.apk",
+                  signature: $apk_sig
+                }
+              }
+            }' > release-assets/latest.json
+
+          git log -n 5 --pretty=format:"%s (%h)" > release-notes.txt
+          jq -Rn --arg ver "$v" --arg date "$pub_date" \
+            '{ releases: { ($ver): { date: $date, notes: [inputs] } } }' \
+            < release-notes.txt > release-assets/release-notes.json
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ needs.prepare.outputs.tag }}"
+          gh release create "$tag" release-assets/* \
+            --title "AudioRead ${tag}" \
+            --generate-notes \
+            --latest

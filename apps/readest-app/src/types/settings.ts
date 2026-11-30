@@ -14,6 +14,7 @@ import type { CoverSearchEngine } from '@/services/metadata/coverSearch';
 import type { NotebookTab } from '@/store/notebookStore';
 import type { DictionarySettings, ImportedDictionary } from '@/services/dictionaries/types';
 import type { AnkiProfileSettings } from '@/services/vocabulary/types';
+import type { DriveVaultSettings } from '@/services/driveVault/types';
 
 export type ThemeType = 'light' | 'dark' | 'auto';
 export type LibraryViewModeType = 'grid' | 'list';
@@ -679,6 +680,7 @@ export interface SystemSettings {
   readestCloud?: ReadestCloudSettings;
   webdav: WebDAVSettings;
   googleDrive: GoogleDriveSettings;
+  driveVault?: DriveVaultSettings;
   s3: S3Settings;
   onedrive: OneDriveSettings;
   icloud: ICloudSettings;

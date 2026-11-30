@@ -6,6 +6,7 @@ import { useOPDSSubscriptions } from '@/hooks/useOPDSSubscriptions';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useSettingsStore } from '@/store/settingsStore';
 import { getActiveFileSyncBackends } from '@/services/sync/cloudSyncProvider';
+import { isSelfHosted } from '@/utils/access';
 import { navigateToLogin } from '@/utils/nav';
 
 export function useLibraryRefresh(
@@ -26,7 +27,7 @@ export function useLibraryRefresh(
       settings.kosync?.enabled ||
       settings.bookorbit?.enabled;
     if (!user && !hasExternalSources) {
-      navigateToLogin(router);
+      if (!isSelfHosted()) navigateToLogin(router);
       return;
     }
     await pullLibrary(fullRefresh, true);

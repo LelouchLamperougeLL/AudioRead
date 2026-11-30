@@ -150,6 +150,14 @@
                 <data android:scheme="com.googleusercontent.apps.209390247301-ctpmep68ppfa56r1b8tr35e4qi4p60kq" />
             </intent-filter>
 
+            <!-- AudioRead Drive Vault OAuth reverse-DNS redirect (populated via Gradle placeholder). -->
+            <intent-filter android:label="audioread-drive-vault-oauth">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${audioreadGdriveScheme}" />
+            </intent-filter>
+
             <!-- OneDrive OAuth redirect. Mirrors the deep-link.mobile scheme in
                  tauri.conf.json so the redirect routes back even if the
                  auto-generated section is regenerated. -->

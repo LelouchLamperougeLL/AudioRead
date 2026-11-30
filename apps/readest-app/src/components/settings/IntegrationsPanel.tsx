@@ -11,10 +11,8 @@ import {
   RiFileList3Line,
   RiMarkdownLine,
   RiDiscordLine,
-  RiSendPlaneLine,
   RiWifiLine,
   RiCloudLine,
-  RiCloudFill,
   RiDatabase2Line,
   RiGoogleLine,
   RiMicrosoftLine,
@@ -36,7 +34,7 @@ import { useFileSyncStore } from '@/store/fileSyncStore';
 import { useLocalSendStore } from '@/store/localsendStore';
 import { CatalogManager } from '@/app/opds/components/CatalogManager';
 import { saveSysSettings } from '@/helpers/settings';
-import { isCloudSyncAllowed } from '@/utils/access';
+import { isCloudSyncAllowed, isSelfHosted } from '@/utils/access';
 import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import {
   getLocalSendAlias,
@@ -47,7 +45,7 @@ import { getGoogleWebClientId } from '@/services/sync/providers/gdrive/buildGoog
 import { getMicrosoftClientId } from '@/services/sync/providers/onedrive/buildOneDriveProvider';
 import { isICloudSupportedPlatform } from '@/services/sync/providers/icloud/buildICloudProvider';
 import { getICloudContainerStatus } from '@/utils/bridge';
-import { navigateToLogin, navigateToProfile } from '@/utils/nav';
+import { navigateToLogin } from '@/utils/nav';
 import { eventDispatcher } from '@/utils/event';
 import ABSForm from './integrations/ABSForm';
 import BookOrbitForm from './integrations/BookOrbitForm';
@@ -58,7 +56,6 @@ import HardcoverForm from './integrations/HardcoverForm';
 import PageboundForm from './integrations/PageboundForm';
 import NotionForm from './integrations/NotionForm';
 import ObsidianForm from './integrations/ObsidianForm';
-import SendToReadestForm from './integrations/SendToReadestForm';
 import LocalSendForm from './integrations/LocalSendForm';
 import WebDAVForm from './integrations/WebDAVForm';
 import GoogleDriveForm from './integrations/GoogleDriveForm';
@@ -66,15 +63,9 @@ import OneDriveForm from './integrations/OneDriveForm';
 import ICloudForm from './integrations/ICloudForm';
 import S3Form from './integrations/S3Form';
 import { persistCloudProviderEnabled } from './integrations/cloudSync';
-import {
-  canToggleCloudProvider,
-  getReadestCloudRowStatus,
-  getThirdPartyRowStatus,
-  shouldShowCloudProviderBadge,
-} from './integrations/cloudSyncStatus';
+import { canToggleCloudProvider, getThirdPartyRowStatus } from './integrations/cloudSyncStatus';
 import {
   getCloudSyncProviders,
-  isReadestCloudEnabled,
   resolveCloudSyncGate,
   settingsKeyForBackend,
   type CloudSyncProviderKind,
@@ -85,7 +76,7 @@ import { getConnectorHealth } from '@/services/sync/dataFlow/log';
 import DataFlowPage from './integrations/DataFlowPage';
 import { useFlowConnectors, useFlowState } from './integrations/useFlowConnectors';
 import SubPageHeader from './SubPageHeader';
-import { BoxedList, NavigationRow, SectionTitle, SettingLabel, Tips } from './primitives';
+import { SectionTitle, SettingLabel, Tips } from './primitives';
 
 type SubPage =
   | 'kosync'
@@ -96,7 +87,6 @@ type SubPage =
   | 's3'
   | 'onedrive'
   | 'icloud'
-  | 'readest-cloud'
   | 'readwise'
   | 'hardcover'
   | 'pagebound'
@@ -104,7 +94,6 @@ type SubPage =
   | 'obsidian'
   | 'opds'
   | 'audiobookshelf'
-  | 'send'
   | 'localsend'
   | 'data-flow'
   | null;
@@ -170,21 +159,10 @@ const IntegrationsPanel: React.FC = () => {
   // back on. The `?? 'free'` keeps the (re-gated) loading state non-premium.
   const { userProfilePlan, customizationPurchased } = useQuotaStats();
   const isCloudSyncPremium = isCloudSyncAllowed(userProfilePlan ?? 'free', customizationPurchased);
-  const premiumBadge = shouldShowCloudProviderBadge({
-    signedIn: !!user,
-    planLoading: userProfilePlan === undefined,
-    isPremium: isCloudSyncPremium,
-  })
-    ? _('Premium')
-    : undefined;
 
   const [subPage, setSubPage] = useState<SubPage>(null);
-  // Signed out goes straight to sign-in: /user would show "Loading profile..."
-  // before bouncing to /auth (#7755).
   const openPremiumProvider = (page: SubPage) => {
-    if (isCloudSyncPremium) setSubPage(page);
-    else if (user) navigateToProfile(router);
-    else navigateToLogin(router);
+    setSubPage(page);
   };
   const flowConnectors = useFlowConnectors();
   const flowState = useFlowState();
@@ -207,7 +185,7 @@ const IntegrationsPanel: React.FC = () => {
   const toggleDiscordPresence = () => {
     const discordRichPresenceEnabled = !settings.discordRichPresenceEnabled;
     saveSysSettings(envConfig, 'discordRichPresenceEnabled', discordRichPresenceEnabled);
-    if (discordRichPresenceEnabled && !user) {
+    if (!isSelfHosted() && discordRichPresenceEnabled && !user) {
       navigateToLogin(router);
     }
   };
@@ -218,20 +196,6 @@ const IntegrationsPanel: React.FC = () => {
   // stick to the next open. Recognised values match the SubPage union.
   useEffect(() => {
     if (!requestedSubPage) return;
-    const isCloudRequest =
-      requestedSubPage === 'webdav' ||
-      requestedSubPage === 'gdrive' ||
-      requestedSubPage === 's3' ||
-      requestedSubPage === 'onedrive' ||
-      requestedSubPage === 'icloud' ||
-      requestedSubPage === 'cloudsync';
-    // Cloud-sync sub-pages are premium-gated. If the plan is still loading, wait
-    // (don't consume the request); once known, only honor it for paid plans.
-    if (isCloudRequest && !isCloudSyncPremium) {
-      if (userProfilePlan === undefined) return;
-      setRequestedSubPage(null);
-      return;
-    }
     if (
       requestedSubPage === 'kosync' ||
       requestedSubPage === 'bookorbit' ||
@@ -247,16 +211,15 @@ const IntegrationsPanel: React.FC = () => {
       requestedSubPage === 'notion' ||
       requestedSubPage === 'opds' ||
       requestedSubPage === 'audiobookshelf' ||
-      requestedSubPage === 'send' ||
       requestedSubPage === 'localsend'
     ) {
       setSubPage(requestedSubPage);
-    } else if (requestedSubPage === 'cloudsync') {
-      // Back-compat with the brief unified "Cloud Sync" page.
+    } else if (requestedSubPage === 'cloudsync' || requestedSubPage === 'drive-vault') {
+      // Back-compat with older unified cloud/vault subpage requests.
       setSubPage('gdrive');
     }
     setRequestedSubPage(null);
-  }, [requestedSubPage, setRequestedSubPage, isCloudSyncPremium, userProfilePlan]);
+  }, [requestedSubPage, setRequestedSubPage]);
 
   // Sub-page wrapper matches the list-view's `my-4 w-full` so the
   // SubPageHeader's "Integrations" label lands at the exact same Y position
@@ -306,11 +269,6 @@ const IntegrationsPanel: React.FC = () => {
                   provider: _('WebDAV'),
                 })}
               </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
             </Tips>
           </div>
         )}
@@ -336,11 +294,6 @@ const IntegrationsPanel: React.FC = () => {
                   provider: _('Google Drive'),
                 })}
               </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
             </Tips>
           </div>
         )}
@@ -365,13 +318,6 @@ const IntegrationsPanel: React.FC = () => {
                 {_('{{provider}} keeps a full copy of your books, progress, and annotations.', {
                   provider: _('S3-Compatible Storage'),
                 })}
-              </li>
-            }
-            {
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
               </li>
             }
             {
@@ -410,11 +356,6 @@ const IntegrationsPanel: React.FC = () => {
                   provider: _('OneDrive'),
                 })}
               </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
             </Tips>
           </div>
         )}
@@ -440,32 +381,9 @@ const IntegrationsPanel: React.FC = () => {
                   provider: _('iCloud'),
                 })}
               </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
             </Tips>
           </div>
         )}
-      </div>
-    );
-  if (subPage === 'readest-cloud')
-    return (
-      <div className='my-4 w-full'>
-        <SubPageHeader
-          parentLabel={_('Integrations')}
-          currentLabel={_('Readest Cloud')}
-          description={_('Sync your library, reading progress, and highlights with Readest Cloud.')}
-          onBack={() => setSubPage(null)}
-        />
-        <BoxedList>
-          <NavigationRow
-            title={_('Account and Storage')}
-            status={_('Manage your plan and stored files')}
-            onClick={() => navigateToProfile(router)}
-          />
-        </BoxedList>
       </div>
     );
   if (subPage === 'readwise')
@@ -517,13 +435,14 @@ const IntegrationsPanel: React.FC = () => {
       </div>
     );
   if (subPage === 'data-flow')
-    return <DataFlowPage onBack={() => setSubPage(null)} onOpenSettings={setSubPage} />;
-
-  if (subPage === 'send')
     return (
-      <div className='my-4 w-full'>
-        <SendToReadestForm onBack={() => setSubPage(null)} />
-      </div>
+      <DataFlowPage
+        onBack={() => setSubPage(null)}
+        onOpenSettings={(id) => {
+          if (id === 'readest-cloud' || id === 'send') return;
+          setSubPage(id);
+        }}
+      />
     );
 
   const flowProblems = flowConnectors.filter(
@@ -564,24 +483,23 @@ const IntegrationsPanel: React.FC = () => {
     settings.obsidian?.enabled && settings.obsidian.folder ? _('On') : _('Off');
 
   // Cloud sync providers are independently selectable (#5062): any subset of
-  // {Readest Cloud, WebDAV, Google Drive, S3, OneDrive, iCloud} can sync the
-  // library at once. A "configured" third-party provider (WebDAV creds / a Drive
-  // token) can be switched on inline; an unconfigured one must be opened to
-  // connect.
+  // {WebDAV, Google Drive, S3, OneDrive, iCloud} can sync the library at once.
+  // A "configured" third-party provider can be switched on inline; an
+  // unconfigured one must be opened to connect.
   const providers = getCloudSyncProviders(settings);
-  const readestEnabled = isReadestCloudEnabled(settings);
   const cloudGate = resolveCloudSyncGate(settings, userProfilePlan ?? 'free');
   const enabledBackends = cloudGate.backends;
 
-  /** Book files have a home when Readest Cloud is on or some backend uploads them. */
+  /** Book files have a home when some backend uploads them. */
   const booksBackedUpBy = (kind: FileSyncBackendKind): boolean =>
-    readestEnabled ||
     enabledBackends.some(
       (k) => k !== kind && (settings[settingsKeyForBackend(k)]?.syncBooks ?? false),
     );
 
   const webdavConfigured = !!(settings.webdav?.serverUrl && settings.webdav?.username);
-  const gdriveConfigured = !!settings.googleDrive?.accountLabel;
+  const gdriveConfigured = !!(
+    settings.googleDrive?.accountLabel || settings.driveVault?.accountLabel
+  );
   const webdavStatus = getThirdPartyRowStatus(_, {
     enabled: !!settings.webdav?.enabled,
     configured: webdavConfigured,
@@ -636,11 +554,6 @@ const IntegrationsPanel: React.FC = () => {
     syncBooks: settings.icloud?.syncBooks ?? false,
     booksBackedUpElsewhere: booksBackedUpBy('icloud'),
   });
-  const readestStatus = getReadestCloudRowStatus(_, {
-    signedIn: !!user,
-    planLoading: userProfilePlan === undefined,
-    enabled: readestEnabled,
-  });
 
   const toggleCloudProvider = async (kind: CloudSyncProviderKind, next: boolean) => {
     await persistCloudProviderEnabled(envConfig, kind, next);
@@ -684,7 +597,7 @@ const IntegrationsPanel: React.FC = () => {
           </button>
         </div>
         <p className='text-base-content/70 text-sm leading-relaxed'>
-          {_('Connect Readest to external services for sync, highlights, and catalogs.')}
+          {_('Connect AudioRead to external services for sync, highlights, and catalogs.')}
         </p>
       </div>
 
@@ -778,19 +691,6 @@ const IntegrationsPanel: React.FC = () => {
             role='group'
             aria-label={_('Cloud sync providers')}
           >
-            <CloudProviderRow
-              icon={RiCloudFill}
-              title={_('Readest Cloud')}
-              status={readestStatus}
-              checked={!!user && readestEnabled}
-              canToggle={!!user}
-              onToggle={(next) => toggleCloudProvider('readest', next)}
-              onOpen={() => (user ? setSubPage('readest-cloud') : navigateToLogin(router))}
-              toggleLabel={_('Sync with Readest Cloud')}
-            />
-            {/* Third-party providers are premium: every row carries the tier
-                badge; on a free plan the checkbox is disabled and opening a
-                row routes to the upgrade page instead of the config sub-page. */}
             {(appService?.isDesktopApp ||
               appService?.isAndroidApp ||
               appService?.isIOSApp ||
@@ -800,12 +700,11 @@ const IntegrationsPanel: React.FC = () => {
                 icon={RiGoogleLine}
                 title={_('Google Drive')}
                 status={gdriveStatus}
-                badge={premiumBadge}
-                checked={!!settings.googleDrive?.enabled}
+                checked={!!(settings.googleDrive?.enabled || settings.driveVault?.enabled)}
                 canToggle={canToggleCloudProvider({
                   isPremium: isCloudSyncPremium,
                   isConfigured: gdriveConfigured,
-                  isEnabled: !!settings.googleDrive?.enabled,
+                  isEnabled: !!(settings.googleDrive?.enabled || settings.driveVault?.enabled),
                 })}
                 onToggle={(next) => toggleCloudProvider('gdrive', next)}
                 onOpen={() => openPremiumProvider('gdrive')}
@@ -816,7 +715,6 @@ const IntegrationsPanel: React.FC = () => {
               icon={RiCloudLine}
               title={_('WebDAV')}
               status={webdavStatus}
-              badge={premiumBadge}
               checked={!!settings.webdav?.enabled}
               canToggle={canToggleCloudProvider({
                 isPremium: isCloudSyncPremium,
@@ -831,7 +729,6 @@ const IntegrationsPanel: React.FC = () => {
               icon={RiDatabase2Line}
               title={_('S3 Storage')}
               status={s3Status}
-              badge={premiumBadge}
               checked={!!settings.s3?.enabled}
               canToggle={canToggleCloudProvider({
                 isPremium: isCloudSyncPremium,
@@ -851,7 +748,6 @@ const IntegrationsPanel: React.FC = () => {
                 icon={RiMicrosoftLine}
                 title={_('OneDrive')}
                 status={onedriveStatus}
-                badge={premiumBadge}
                 checked={!!settings.onedrive?.enabled}
                 canToggle={canToggleCloudProvider({
                   isPremium: isCloudSyncPremium,
@@ -868,7 +764,6 @@ const IntegrationsPanel: React.FC = () => {
                 icon={RiAppleLine}
                 title={_('iCloud')}
                 status={icloudStatus}
-                badge={premiumBadge}
                 checked={!!settings.icloud?.enabled}
                 canToggle={canToggleCloudProvider({
                   isPremium: isCloudSyncPremium,
@@ -888,11 +783,6 @@ const IntegrationsPanel: React.FC = () => {
               <li>
                 {_(
                   'Library sync is off. Your books, progress, and annotations stay on this device.',
-                )}
-              </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
                 )}
               </li>
             </Tips>
@@ -915,12 +805,6 @@ const IntegrationsPanel: React.FC = () => {
               title={_('Audiobookshelf')}
               status={absStatus}
               onClick={() => setSubPage('audiobookshelf')}
-            />
-            <IntegrationRow
-              icon={RiSendPlaneLine}
-              title={_('Send to Readest')}
-              status={_('Email books to your library')}
-              onClick={() => setSubPage('send')}
             />
           </div>
         </div>

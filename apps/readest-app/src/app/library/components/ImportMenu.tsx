@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import { MdContentPaste, MdLanguage, MdMenuBook, MdRssFeed } from 'react-icons/md';
+import { FaGoogleDrive } from 'react-icons/fa';
 import { LuLibrary } from 'react-icons/lu';
 import { IoFileTray } from 'react-icons/io5';
 import { useEnv } from '@/context/EnvContext';
@@ -17,6 +18,7 @@ export interface ImportMenuProps {
   onImportBookFromNovelUrl?: () => void;
   onOpenCatalogManager: () => void;
   onOpenFeeds: () => void;
+  onOpenDriveVault?: () => void;
 }
 
 const ImportMenu: React.FC<ImportMenuProps> = ({
@@ -29,6 +31,7 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
   onImportBookFromNovelUrl,
   onOpenCatalogManager,
   onOpenFeeds,
+  onOpenDriveVault,
 }) => {
   const _ = useTranslation();
   const { appService } = useEnv();
@@ -120,6 +123,16 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
         Icon={<LuLibrary className='h-5 w-5' />}
         onClick={handleOpenCatalogManager}
       />
+      {onOpenDriveVault && (
+        <MenuItem
+          label={_('Google Drive')}
+          Icon={<FaGoogleDrive className='h-5 w-5' />}
+          onClick={() => {
+            onOpenDriveVault();
+            setIsDropdownOpen?.(false);
+          }}
+        />
+      )}
     </Menu>
   );
 };

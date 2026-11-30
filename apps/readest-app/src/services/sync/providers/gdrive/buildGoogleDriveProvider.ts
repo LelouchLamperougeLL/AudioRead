@@ -15,7 +15,7 @@ import type { FileSyncProvider } from '@/services/sync/file/provider';
 import { createGoogleDriveProvider, type FetchFn } from './GoogleDriveProvider';
 import { createGoogleDriveAuth } from './googleDriveAuth';
 import { WebDriveAuth } from './WebDriveAuth';
-import { createDriveTokenPersistence } from './driveTokenStore';
+import { createDriveTokenPersistence, loadDriveClientMeta } from './driveTokenStore';
 
 /**
  * The official Readest Google OAuth client id (iOS application type, no secret),
@@ -65,7 +65,8 @@ export const buildGoogleDriveProvider = async (): Promise<FileSyncProvider | nul
     return createGoogleDriveProvider(new WebDriveAuth(fetchFn), fetchFn);
   }
 
-  const clientId = getGoogleClientId();
+  const activeMeta = await loadDriveClientMeta();
+  const clientId = activeMeta?.clientId || getGoogleClientId();
   if (!clientId) return null;
 
   // No ephemeral fallback for the refresh token: if secure storage is missing,
@@ -74,6 +75,11 @@ export const buildGoogleDriveProvider = async (): Promise<FileSyncProvider | nul
   if (!persistence) return null;
 
   const fetchFn = resolveFetch();
-  const auth = createGoogleDriveAuth({ clientId, fetchFn, persistence });
+  const auth = createGoogleDriveAuth({
+    clientId,
+    clientSecret: activeMeta?.clientSecret,
+    fetchFn,
+    persistence,
+  });
   return createGoogleDriveProvider(auth, fetchFn);
 };

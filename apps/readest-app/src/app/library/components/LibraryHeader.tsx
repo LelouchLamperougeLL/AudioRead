@@ -42,6 +42,7 @@ interface LibraryHeaderProps {
   onImportBookFromNovelUrl?: () => void;
   onOpenCatalogManager: () => void;
   onOpenFeeds: () => void;
+  onOpenDriveVault?: () => void;
   onToggleSelectMode: () => void;
   onSelectAll: () => void;
   onDeselectAll: () => void;
@@ -65,6 +66,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   onImportBookFromNovelUrl,
   onOpenCatalogManager,
   onOpenFeeds,
+  onOpenDriveVault,
   onToggleSelectMode,
   onSelectAll,
   onDeselectAll,
@@ -315,6 +317,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                     onImportBookFromNovelUrl={onImportBookFromNovelUrl}
                     onOpenCatalogManager={onOpenCatalogManager}
                     onOpenFeeds={onOpenFeeds}
+                    onOpenDriveVault={onOpenDriveVault}
                   />
                 </Dropdown>
                 <button

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Readest",
-  "mainBinaryName": "readest",
+  "productName": "AudioRead",
+  "mainBinaryName": "audioread",
   "identifier": "com.bilingify.readest",
   "version": "../package.json",
   "build": {
@@ -33,6 +33,7 @@
             "$APPCACHE/**/*",
             "$TEMP/**/*",
             "**/Readest/**/*",
+            "**/AudioRead/**/*",
             "/private/var/mobile/Containers/Data/Application/**/*"
           ],
           "deny": []
@@ -183,10 +184,10 @@
         "rank": "Alternate"
       },
       {
-        "name": "Readest Book Package",
+        "name": "AudioRead Book Package",
         "ext": ["rbooks"],
         "contentTypes": ["com.readest.books"],
-        "description": "Readest Book Package",
+        "description": "AudioRead Book Package",
         "mimeType": "application/x-readest-books",
         "role": "Viewer",
         "rank": "Owner"
@@ -199,7 +200,7 @@
       "requireLiteralLeadingDot": false
     },
     "cli": {
-      "description": "Readest CLI",
+      "description": "AudioRead CLI",
       "args": [
         {
           "name": "file1",
@@ -252,10 +253,9 @@
       }
     },
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFMEQ1QjE2OEU1NEIzNTEKUldSUnMxU09GbHNOdmpEaWFMT1crRFpEV2VORzQ2MklxaFc0M1R0ci9xY2c1bENXS0xhM1R1L2sK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhGQkU4QjE2RkE1N0Q2OEYKUldTUDFsZjZGb3UrajVaTEowREN3K2RhUUh6dHdsRG1reUhUZWdCQnVmdjVMcEdMNW05bW9jMC8K",
       "endpoints": [
-        "https://download.readest.com/releases/latest.json",
-        "https://github.com/readest/readest/releases/latest/download/latest.json"
+        "https://github.com/LelouchLamperougeLL/AudioRead/releases/latest/download/latest.json"
       ]
     },
     "webview-upgrade": {

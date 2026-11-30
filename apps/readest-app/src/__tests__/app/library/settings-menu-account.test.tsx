@@ -4,29 +4,18 @@ import { afterEach, expect, it, vi } from 'vitest';
 import SettingsMenu from '@/app/library/components/SettingsMenu';
 
 const mocks = vi.hoisted(() => ({
-  router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
-  navigateToProfile: vi.fn(),
-  handleLogout: vi.fn(),
-  quotas: [
-    { name: 'Storage', tooltip: '10% used', used: 10, total: 100, unit: 'MB' },
-    { name: 'Translation', tooltip: '5% used', used: 5, total: 100, unit: 'K' },
-  ],
+  setSettingsDialogOpen: vi.fn(),
+  setRequestedPanel: vi.fn(),
   setIsDropdownOpen: vi.fn(),
 }));
 
-vi.mock('@/hooks/useAppRouter', () => ({ useAppRouter: () => mocks.router }));
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => (key: string) => key }));
-vi.mock('@/hooks/useResponsiveSize', () => ({ useResponsiveSize: (size: number) => size }));
-vi.mock('@/hooks/useUserActions', () => ({
-  useUserActions: () => ({ handleLogout: mocks.handleLogout }),
-}));
-vi.mock('@/hooks/useQuotaStats', () => ({
-  useQuotaStats: () => ({ userProfilePlan: 'free', quotas: mocks.quotas }),
-}));
 vi.mock('@/hooks/useCloudSyncStatus', () => ({
   useCloudSyncStatus: () => ({
-    label: 'Sync Now',
-    providers: [],
+    label: 'Synced just now',
+    providers: [
+      { kind: 'gdrive', name: 'Google Drive', lastSyncedAt: 1, syncing: false, failed: false },
+    ],
     syncing: false,
     failed: false,
     needsSignIn: false,
@@ -37,11 +26,6 @@ vi.mock('@/hooks/useTransferQueue', () => ({
     stats: { active: 0, pending: 0, failed: 0 },
     hasActiveTransfers: false,
     setIsTransferQueueOpen: vi.fn(),
-  }),
-}));
-vi.mock('@/context/AuthContext', () => ({
-  useAuth: () => ({
-    user: { email: 'reader@example.test', user_metadata: {} },
   }),
 }));
 vi.mock('@/context/EnvContext', () => ({
@@ -55,16 +39,13 @@ vi.mock('@/store/libraryStore', () => ({
 }));
 vi.mock('@/store/settingsStore', () => ({
   useSettingsStore: () => ({
-    settings: { cloudSyncProvider: 'google-drive', pinCodeEnabled: false },
-    setSettingsDialogOpen: vi.fn(),
+    settings: { pinCodeEnabled: false },
+    setSettingsDialogOpen: mocks.setSettingsDialogOpen,
+    setRequestedPanel: mocks.setRequestedPanel,
   }),
 }));
 vi.mock('@/store/appLockStore', () => ({
   useAppLockStore: () => ({ openDialog: vi.fn() }),
-}));
-vi.mock('@/utils/nav', () => ({
-  navigateToLogin: vi.fn(),
-  navigateToProfile: mocks.navigateToProfile,
 }));
 vi.mock('@/services/environment', () => ({
   isTauriAppPlatform: () => false,
@@ -98,47 +79,27 @@ vi.mock('@/app/library/components/MigrateDataWindow', () => ({
   setMigrateDataDirDialogVisible: vi.fn(),
 }));
 vi.mock('@/components/AboutWindow', () => ({ setAboutDialogVisible: vi.fn() }));
-vi.mock('@/components/UserAvatar', () => ({ default: () => null }));
-vi.mock('@/components/Quota', () => ({
-  default: ({ quotas }: { quotas: Array<{ name: string }> }) => (
-    <span>{quotas.map((q) => q.name).join(',')}</span>
-  ),
-}));
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
-it('opens each Account menu entry on the account page', () => {
-  render(<SettingsMenu onPullLibrary={vi.fn()} setIsDropdownOpen={mocks.setIsDropdownOpen} />);
+it('renders third-party Library Sync and About AudioRead without Readest Cloud account rows', () => {
+  const onPullLibrary = vi.fn();
+  render(
+    <SettingsMenu onPullLibrary={onPullLibrary} setIsDropdownOpen={mocks.setIsDropdownOpen} />,
+  );
 
-  expect(screen.getByText('Logged in')).toBeTruthy();
-  expect(screen.getByText('Account')).toBeTruthy();
-  expect(screen.getByText('Sync Settings')).toBeTruthy();
-  expect(screen.queryByText('Shared Links')).toBeNull();
-  expect(
-    screen.getAllByText(/^(Account|Sign Out|Sync Settings)$/).map((el) => el.textContent),
-  ).toEqual(['Account', 'Sign Out', 'Sync Settings']);
+  expect(screen.queryByText('Sign In')).toBeNull();
+  expect(screen.queryByText('Account')).toBeNull();
+  expect(screen.queryByText('Upgrade to Readest Premium')).toBeNull();
+  expect(screen.getByText('About AudioRead')).toBeTruthy();
 
-  // The Storage and Translation quota rows open the account page.
-  fireEvent.click(screen.getByText('Storage,Translation'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router);
-  mocks.navigateToProfile.mockClear();
-
-  fireEvent.click(screen.getByText('Account'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router);
+  fireEvent.click(screen.getByText('Synced just now'));
+  expect(onPullLibrary).toHaveBeenCalledWith(true, true);
 
   fireEvent.click(screen.getByText('Sync Settings'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router, 'sync');
-
-  fireEvent.click(screen.getByText('Sign Out'));
-  expect(mocks.handleLogout).toHaveBeenCalledTimes(1);
-});
-
-it('drops Data Sync from Advanced Settings, now Sync Settings under Account', () => {
-  render(<SettingsMenu onPullLibrary={vi.fn()} setIsDropdownOpen={mocks.setIsDropdownOpen} />);
-
-  expect(screen.getByText('Advanced Settings')).toBeTruthy();
-  expect(screen.queryByText('Data Sync')).toBeNull();
+  expect(mocks.setRequestedPanel).toHaveBeenCalledWith('Integrations');
+  expect(mocks.setSettingsDialogOpen).toHaveBeenCalledWith(true);
 });

@@ -796,12 +796,12 @@ const actionItems = [
   },
   {
     id: 'action.about',
-    labelKey: _('About Readest'),
-    keywords: ['about', 'readest', 'version', 'info'],
+    labelKey: _('About AudioRead'),
+    keywords: ['about', 'audioread', 'readest', 'version', 'info'],
   },
   {
     id: 'action.telemetry',
-    labelKey: _('Help improve Readest'),
+    labelKey: _('Help improve AudioRead'),
     keywords: ['telemetry', 'analytics', 'improve', 'statistics'],
   },
 ];

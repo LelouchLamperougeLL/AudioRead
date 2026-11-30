@@ -109,6 +109,11 @@ import LocalSendManager from '@/components/localsend/LocalSendManager';
 import { BookDetailModal } from '@/components/metadata';
 import { UpdaterWindow } from '@/components/UpdaterWindow';
 import { CatalogDialog } from './components/OPDSDialog';
+import { GoogleOAuthClientDialog } from './components/GoogleOAuthClientDialog';
+import { DriveBookPickerDialog } from './components/DriveBookPickerDialog';
+import { useDriveVaultStore } from '@/store/driveVaultStore';
+import { driveVaultAuth } from '@/services/driveVault/driveVaultAuth';
+import { scanGoogleDriveFolderAndSave } from '@/services/driveVault/driveVaultSession';
 import { FeedsView } from './components/feeds/FeedsView';
 import AddFeedModal from './components/feeds/AddFeedModal';
 import { fetchAndParseFeed } from '@/services/rss/feedClient';
@@ -280,6 +285,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     searchParams?.get('opds') === 'true',
   );
   const [showFeeds, setShowFeeds] = useState(false);
+  const connectModalOpen = useDriveVaultStore((s) => s.connectModalOpen);
+  const setConnectModalOpen = useDriveVaultStore((s) => s.setConnectModalOpen);
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [showWebSources, setShowWebSources] = useState(false);
   const [showImportNovel, setShowImportNovel] = useState(false);
@@ -696,6 +703,48 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     setShowAddFeed(true);
   };
 
+  const handleShowDriveVault = () => {
+    const dv = useSettingsStore.getState().settings.driveVault;
+    if (dv?.enabled && dv.rootFolderId) {
+      eventDispatcher.dispatch('toast', {
+        type: 'info',
+        message: _('Syncing Google Drive library…'),
+      });
+      void scanGoogleDriveFolderAndSave({
+        envConfig,
+        folderId: dv.rootFolderId,
+        folderName: dv.rootFolderName,
+      })
+        .then((outcome) => {
+          if (!outcome) return;
+          eventDispatcher.dispatch('toast', {
+            type: outcome.hadErrors ? 'warning' : 'info',
+            message: outcome.hadErrors
+              ? _('Scanned {{books}} book(s); {{failed}} folder(s) could not be read.', {
+                  books: outcome.books.length,
+                  failed: outcome.failedFolderIds.length,
+                })
+              : _('Synced {{count}} book(s) from Google Drive.', {
+                  count: outcome.books.length,
+                }),
+          });
+        })
+        .catch((err) => {
+          eventDispatcher.dispatch('toast', {
+            type: 'error',
+            message: err instanceof Error ? err.message : _('Failed to scan Google Drive folder.'),
+          });
+        });
+      return;
+    }
+    if (dv?.enabled && !dv.rootFolderId) {
+      useSettingsStore.getState().setRequestedSubPage('gdrive');
+      setSettingsDialogOpen(true);
+      return;
+    }
+    setConnectModalOpen(true);
+  };
+
   const handleAddFeedSubmit = async (url: string) => {
     const parsed = await fetchAndParseFeed(url);
     const book = createFeedBook(url, parsed);
@@ -768,8 +817,6 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           setSettings(settings);
           saveSettings(envConfig, settings);
         }
-      } else if (settings.keepLogin) {
-        router.push('/auth');
       }
     };
 
@@ -783,6 +830,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       const appService = await envConfig.getAppService();
       const settings = await appService.loadSettings();
       setSettings(settings);
+      void useDriveVaultStore.getState().loadCatalog();
+      if (settings.driveVault?.enabled) {
+        void driveVaultAuth
+          .restore(settings.driveVault.customClientId, settings.driveVault.customClientSecret)
+          .catch(() => {});
+      }
 
       // Re-grant fs_scope / asset_protocol_scope for every external
       // library folder the user registered in a previous session, so
@@ -2031,6 +2084,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           }
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
+          onOpenDriveVault={handleShowDriveVault}
           onToggleSelectMode={() => handleSetSelectMode(!isSelectMode)}
           onSelectAll={handleSelectAll}
           onDeselectAll={handleDeselectAll}
@@ -2173,6 +2227,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           }
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
+          onOpenDriveVault={handleShowDriveVault}
         />
       )}
       <NowPlayingBar isSelectMode={isSelectMode} />
@@ -2215,6 +2270,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       {isSettingsDialogOpen && <SettingsDialog bookKey={''} />}
       {showCatalogManager && <CatalogDialog onClose={handleDismissOPDSDialog} />}
       {showFeeds && <FeedsView onClose={() => setShowFeeds(false)} />}
+      <GoogleOAuthClientDialog
+        isOpen={connectModalOpen}
+        onClose={() => setConnectModalOpen(false)}
+      />
+      <DriveBookPickerDialog />
       <AddFeedModal
         isOpen={showAddFeed}
         onClose={() => setShowAddFeed(false)}

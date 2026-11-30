@@ -8,7 +8,7 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { type as osType } from '@tauri-apps/plugin-os';
 import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import { getGoogleClientId, getGoogleWebClientId } from './buildGoogleDriveProvider';
-import { createDriveTokenPersistence } from './driveTokenStore';
+import { clearDriveClientMeta, createDriveTokenPersistence } from './driveTokenStore';
 import { runDesktopDeepLinkOAuth } from '@/services/sync/providers/oauth/oauthDesktop';
 import { runAndroidOAuth } from '@/services/sync/providers/oauth/oauthAndroid';
 import { runIosOAuth } from '@/services/sync/providers/oauth/oauthIos';
@@ -76,8 +76,9 @@ export const runGoogleDriveConnect = async (): Promise<ConnectGoogleDriveResult>
   }
   const persistence = await createDriveTokenPersistence();
   if (!persistence) {
-    throw new Error('Google Drive requires a Readest app build with secure storage');
+    throw new Error('Google Drive requires an AudioRead app build with secure storage');
   }
+  await clearDriveClientMeta();
   return connectGoogleDrive({
     clientId,
     fetchFn: resolveFetch(),
@@ -89,6 +90,7 @@ export const runGoogleDriveConnect = async (): Promise<ConnectGoogleDriveResult>
 /** Forget the stored Drive token (the settings flag is cleared by the caller). */
 export const runGoogleDriveDisconnect = async (): Promise<void> => {
   resetFileSyncProviderCache();
+  await clearDriveClientMeta();
   if (isWebAppPlatform()) {
     clearWebDriveToken();
     return;

@@ -29,6 +29,7 @@ import type { ABSEpisode, ABSMediaProgress } from '@/types/audiobookshelf';
 const mocks = vi.hoisted(() => ({
   openAudiobookSession: vi.fn(),
   openBookOrbitAudiobookSession: vi.fn(),
+  openDriveVaultAudiobookSession: vi.fn(),
   loadAbsEpisodes: vi.fn(),
   getSessionByHash: vi.fn(() => null as { bookKey: string; controller: unknown } | null),
   // A real listener set (not a mock fn) so tests can simulate the manager
@@ -76,6 +77,10 @@ vi.mock('@/services/audiobook/openAudiobook', () => ({
 
 vi.mock('@/services/bookorbit/openBookOrbitAudiobook', () => ({
   openBookOrbitAudiobookSession: mocks.openBookOrbitAudiobookSession,
+}));
+
+vi.mock('@/services/driveVault/driveVaultAudio', () => ({
+  openDriveVaultAudiobookSession: mocks.openDriveVaultAudiobookSession,
 }));
 
 vi.mock('@/services/tts/TTSSessionManager', () => ({
@@ -664,6 +669,35 @@ describe('PlayerPage with a BookOrbit audiobook', () => {
       expect.objectContaining({
         type: 'error',
         message: 'Could not sign in to BookOrbit for audiobooks',
+      }),
+    );
+  });
+});
+
+describe('PlayerPage with a Drive Vault audiobook', () => {
+  afterEach(() => {
+    cleanup();
+    useLibraryStore.getState().setLibrary([]);
+    mocks.openDriveVaultAudiobookSession.mockReset();
+  });
+
+  it('toasts and returns to the library when Drive Vault session fails', async () => {
+    useLibraryStore
+      .getState()
+      .setLibrary([{ ...book, format: 'GDRIVEAUDIO', filePath: 'gdrive://folder-1' }]);
+    mocks.openDriveVaultAudiobookSession.mockRejectedValue(
+      new Error('Drive Vault is not signed in. Connect Drive Vault in Library or Settings.'),
+    );
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
+
+    render(<PlayerPage />);
+
+    await waitFor(() => expect(navigateToLibrary).toHaveBeenCalled());
+    expect(dispatch).toHaveBeenCalledWith(
+      'toast',
+      expect.objectContaining({
+        type: 'error',
+        message: 'Drive Vault is not signed in. Connect Drive Vault in Library or Settings.',
       }),
     );
   });

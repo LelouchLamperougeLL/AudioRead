@@ -143,8 +143,9 @@ export const UpdaterContent = ({
         const platformKey = getAndroidPlatformKey(osArch());
         const arch = platformKey.replace('android-', '');
         const downloadUrl = data.platforms[platformKey]?.url as string;
+        const signature = data.platforms[platformKey]?.signature as string | undefined;
         const apkFilePath = await appService.resolveFilePath(
-          `Readest_${data.version}_${arch}.apk`,
+          `AudioRead_${data.version}_${arch}.apk`,
           'Cache',
         );
         setUpdate({
@@ -153,35 +154,18 @@ export const UpdaterContent = ({
           date: data.pub_date,
           body: data.notes,
           downloadAndInstall: async (onEvent) => {
-            await new Promise<void>(async (resolve, reject) => {
-              let downloaded = 0;
-              let total = 0;
-              await tauriDownload(downloadUrl, apkFilePath, (progress) => {
-                if (!onEvent) return;
-                if (!total && progress.total) {
-                  total = progress.total;
-                  onEvent({
-                    event: 'Started',
-                    data: { contentLength: total },
-                  });
-                } else if (downloaded > 0 && progress.progress === progress.total) {
-                  console.log('APK downloaded to', apkFilePath);
-                  onEvent?.({ event: 'Finished' });
-                  setTimeout(() => {
-                    resolve();
-                  }, 1000);
-                }
-
-                onEvent({
-                  event: 'Progress',
-                  data: { chunkLength: progress.progress - downloaded },
-                });
-                downloaded = progress.progress;
-              }).catch((error) => {
-                console.error('Download failed:', error);
-                reject(error);
-              });
-            });
+            await downloadWithProgress(downloadUrl, apkFilePath, onEvent);
+            if (signature) {
+              const ok = await verifyUpdateSignature(
+                apkFilePath,
+                signature,
+                READEST_UPDATER_PUBKEY,
+              );
+              if (!ok) {
+                console.error('APK signature verification failed; aborting install');
+                throw new Error('Signature verification failed');
+              }
+            }
 
             const res = await installPackage({
               path: apkFilePath,
@@ -234,8 +218,9 @@ export const UpdaterContent = ({
           OS_ARCH === 'x86_64' ? 'windows-x86_64-portable' : 'windows-aarch64-portable';
         const arch = OS_ARCH === 'x86_64' ? 'x64' : 'arm64';
         const downloadUrl = data.platforms[platformKey]?.url as string;
+        const signature = data.platforms[platformKey]?.signature as string | undefined;
         const execDir = await invoke<string>('get_executable_dir');
-        const exeFileName = `Readest_${data.version}_${arch}-portable.exe`;
+        const exeFileName = `AudioRead_${data.version}_${arch}-portable.exe`;
         const exeFilePath = await join(execDir, exeFileName);
         setUpdate({
           currentVersion,
@@ -244,6 +229,17 @@ export const UpdaterContent = ({
           body: data.notes,
           downloadAndInstall: async (onEvent) => {
             await downloadWithProgress(downloadUrl, exeFilePath, onEvent);
+            if (signature) {
+              const ok = await verifyUpdateSignature(
+                exeFilePath,
+                signature,
+                READEST_UPDATER_PUBKEY,
+              );
+              if (!ok) {
+                console.error('Portable binary signature verification failed; aborting launch');
+                throw new Error('Signature verification failed');
+              }
+            }
             try {
               console.log('Launching new executable:', exeFilePath);
               const command = Command.create('start-readest', ['/C', 'start', '', exeFilePath]);
@@ -270,7 +266,7 @@ export const UpdaterContent = ({
           OS_ARCH === 'x86_64' ? 'linux-x86_64-appimage' : 'linux-aarch64-appimage';
         const arch = OS_ARCH === 'x86_64' ? 'x86_64' : 'aarch64';
         const downloadUrl = data.platforms[platformKey]?.url as string;
-        const appImageFileName = `Readest_${data.version}_${arch}.AppImage`;
+        const appImageFileName = `AudioRead_${data.version}_${arch}.AppImage`;
         const appImageFilePath = await join(await desktopDir(), appImageFileName);
         setUpdate({
           currentVersion,
@@ -333,7 +329,7 @@ export const UpdaterContent = ({
           return;
         }
         // Windows-portable / Linux-AppImage / Android: download, verify, install.
-        const fileName = n.url.split('/').pop() || `Readest_${n.version}`;
+        const fileName = n.url.split('/').pop() || `AudioRead_${n.version}`;
         let filePath: string;
         if (n.platformKey.includes('portable')) {
           // Windows portable: write into the executable dir so the new exe
@@ -563,13 +559,16 @@ export const UpdaterContent = ({
           {checkUpdate ? (
             <div className='text-base-content grow text-sm'>
               <h2 className='mb-4 text-center font-bold sm:text-start'>
-                {_('A new version of Readest is available!')}
+                {_('A new version of AudioRead is available!')}
               </h2>
               <p className='mb-2'>
-                {_('Readest {{newVersion}} is available (installed version {{currentVersion}}).', {
-                  newVersion,
-                  currentVersion,
-                })}
+                {_(
+                  'AudioRead {{newVersion}} is available (installed version {{currentVersion}}).',
+                  {
+                    newVersion,
+                    currentVersion,
+                  },
+                )}
               </p>
               <p className='mb-2'>{_('Download and install now?')}</p>
 
@@ -748,7 +747,7 @@ export const UpdaterWindow = () => {
     <Dialog
       id='updater_window'
       isOpen={isOpen}
-      title={checkUpdate ? _('Software Update') : _("What's New in Readest")}
+      title={checkUpdate ? _('Software Update') : _("What's New in AudioRead")}
       onClose={() => setIsOpen(false)}
       boxClassName='sm:w-[75%]! sm:h-auto sm:max-h-[85vh]! sm:max-w-2xl!'
     >

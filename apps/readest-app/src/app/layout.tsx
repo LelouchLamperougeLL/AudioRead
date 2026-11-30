@@ -7,30 +7,30 @@ import Providers from '@/components/Providers';
 
 import '../styles/globals.css';
 
-const url = 'https://web.readest.com/';
-// What search results show for web.readest.com, so it names what people search
-// for. The installed apps set their own window titles, and the reader replaces
-// this with the book's title.
-const title = 'Readest Web — Free Online EPUB Reader';
+const url = 'https://github.com/LelouchLamperougeLL/AudioRead';
+// What search results show for web builds, so it names the app clearly. The
+// installed apps set their own window titles, and the reader replaces this with
+// the book's title.
+const title = 'AudioRead — EBook & Audiobook Reader';
 const description =
-  'Read EPUB, PDF and other ebooks in your browser with Readest: free, no install, ' +
-  'with highlights, notes and read aloud. Syncs with the Readest apps.';
+  'Read EPUB, PDF and listen to audiobooks in AudioRead: with Google Drive Vault streaming, ' +
+  'highlights, notes, read aloud, and sync across devices.';
 const previewImage = 'https://cdn.readest.com/images/open_graph_preview_read_now.png';
 
 export const metadata: Metadata = {
   metadataBase: new URL(url),
   title: {
     default: title,
-    template: '%s | Readest',
+    template: '%s | AudioRead',
   },
   description,
   generator: 'Next.js',
   manifest: '/manifest.json',
-  keywords: ['epub', 'pdf', 'ebook', 'reader', 'readest', 'pwa'],
+  keywords: ['epub', 'pdf', 'audiobook', 'm4b', 'reader', 'audioread', 'pwa'],
   authors: [
     {
-      name: 'readest',
-      url: 'https://github.com/readest/readest',
+      name: 'AudioRead',
+      url: 'https://github.com/LelouchLamperougeLL/AudioRead',
     },
   ],
   icons: {
@@ -39,7 +39,7 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: 'Readest',
+    title: 'AudioRead',
     statusBarStyle: 'default',
   },
   openGraph: {

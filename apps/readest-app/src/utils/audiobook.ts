@@ -16,6 +16,7 @@ export const isAudiobook = (book: {
 }): boolean =>
   book.format === 'OPDSAUDIO' ||
   book.format === 'BOOKORBIT' ||
+  book.format === 'GDRIVEAUDIO' ||
   (book.format === 'ABS' && book.metadata?.absMediaType !== 'ebook');
 
 /** True when `book` is an ebook streamed from an Audiobookshelf server. */

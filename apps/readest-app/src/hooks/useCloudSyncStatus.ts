@@ -5,6 +5,7 @@ import { useFileSyncStore } from '@/store/fileSyncStore';
 import { useHardcoverSyncStore } from '@/store/hardcoverSyncStore';
 import { isHardcoverConnected } from '@/services/hardcover/hardcoverConnection';
 import { useTranslation } from '@/hooks/useTranslation';
+import { isSelfHosted } from '@/utils/access';
 import { formatSyncTimeFromNow } from '@/utils/time';
 import {
   cloudProviderDisplayName,
@@ -81,7 +82,7 @@ export const useCloudSyncStatus = (nativeLastSyncedAt = 0, bookKey?: string): Cl
   );
 
   return useMemo(() => {
-    const readestEnabled = isReadestCloudEnabled(settings);
+    const readestEnabled = !isSelfHosted() && isReadestCloudEnabled(settings);
     // Only backends that can actually run. A web Google Drive whose token
     // expired is still `enabled` but silently skipped, so counting it would
     // both inflate the provider list and lend its stale lastSyncedAt to

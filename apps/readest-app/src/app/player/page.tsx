@@ -14,6 +14,7 @@ import {
   openOpdsAudiobookSession,
 } from '@/services/opds/openOpdsAudiobook';
 import { openBookOrbitAudiobookSession } from '@/services/bookorbit/openBookOrbitAudiobook';
+import { openDriveVaultAudiobookSession } from '@/services/driveVault/driveVaultAudio';
 import { BookOrbitAuthError } from '@/services/bookorbit/client';
 import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
 import { useEnv } from '@/context/EnvContext';
@@ -219,6 +220,31 @@ const PlayerRoute = () => {
                 return { result: null };
               }
               throw error;
+            }
+          }
+          if (resolvedBook.format === 'GDRIVEAUDIO') {
+            try {
+              const result = await openDriveVaultAudiobookSession({
+                appService: activeAppService,
+                book: resolvedBook,
+              });
+              if (!result) {
+                eventDispatcher.dispatch('toast', {
+                  type: 'error',
+                  message: _('Drive Vault audiobook could not be found in your scanned catalog.'),
+                });
+              }
+              return { result };
+            } catch (error) {
+              console.warn('[player] openDriveVaultAudiobookSession failed:', error);
+              eventDispatcher.dispatch('toast', {
+                type: 'error',
+                message:
+                  error instanceof Error && error.message
+                    ? error.message
+                    : _('Failed to open Drive Vault audiobook. Check Integrations -> Drive Vault.'),
+              });
+              return { result: null };
             }
           }
           const result = await openAudiobookSession({

@@ -50,8 +50,19 @@ android {
         applicationId = "com.audioread.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        versionCode = System.getenv("AUDIOREAD_ANDROID_VERSION_CODE")?.toIntOrNull()
+            ?: tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        val driveVaultClientId = (
+            System.getenv("AUDIOREAD_GDRIVE_CLIENT_ID")
+                ?: System.getenv("NEXT_PUBLIC_AUDIOREAD_GDRIVE_CLIENT_ID")
+                ?: ""
+        ).trim()
+        manifestPlaceholders["audioreadGdriveScheme"] = if (driveVaultClientId.endsWith(".apps.googleusercontent.com")) {
+            "com.googleusercontent.apps." + driveVaultClientId.removeSuffix(".apps.googleusercontent.com")
+        } else {
+            "com.audioread.vault-oauth-unconfigured"
+        }
         val storeFlavor = project.findProperty("storeFlavor")?.toString() ?: "foss"
         missingDimensionStrategy("store", storeFlavor)
         // Handwriting (issue #3673): -PpenFlavor=booxPen links the BOOX Pen SDK
@@ -73,9 +84,9 @@ android {
         if (keystorePropertiesFile.exists()) {
             create("signing") {
                 keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["password"] as String
+                keyPassword = (keystoreProperties["keyPassword"] ?: keystoreProperties["password"]) as String
                 storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["password"] as String
+                storePassword = (keystoreProperties["storePassword"] ?: keystoreProperties["password"]) as String
             }
         }
     }
