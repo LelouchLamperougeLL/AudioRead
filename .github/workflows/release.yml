@@ -394,15 +394,21 @@ jobs:
             echo "::warning::versionCode ${code} differs from the expected ${expected_code}."
           fi
 
-          if ! certs=$("$build_tools/apksigner" verify --print-certs "$apk" 2>&1); then
+          if ! certs=$("$build_tools/apksigner" verify --verbose --print-certs "$apk" 2>&1); then
             echo "::error::apksigner rejected the APK: ${certs}"
             exit 1
           fi
-          apk_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: *//p' <<<"$certs" | tr -d '[:space:]' | tr 'A-F' 'a-f')
+          # The first "certificate SHA-256 digest:" line, whatever apksigner calls
+          # the signer ("Signer #1", or "Signer (minSdkVersion=…)" for SDK-targeted
+          # v3.1 signers). sed quits after it, so nothing in the pipe can fail.
+          apk_cert=$(sed -n -E '/certificate SHA-256 digest:/{s/^.*certificate SHA-256 digest:[[:space:]]*//p;q}' <<<"$certs" | tr -d '[:space:]' | tr 'A-F' 'a-f')
           if [ "$apk_cert" != "$KEYSTORE_CERT_SHA256" ]; then
             echo "::error::The APK is signed by '${apk_cert}', not by the SIGNING_KEY certificate ${KEYSTORE_CERT_SHA256}."
+            echo "apksigner (build-tools ${build_tools##*/}) printed:"
+            printf '%s\n' "$certs"
             exit 1
           fi
+          grep -E '^Verified using|certificate SHA-256 digest:' <<<"$certs" || true
 
           mkdir -p dist
           cp "$apk" "dist/${APK_NAME}"
