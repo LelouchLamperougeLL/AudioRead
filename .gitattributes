@@ -1,0 +1,9 @@
+# Check text files out with Unix line endings on every OS. Biome
+# (biome.json "lineEnding": "lf") and the pre-push format check expect LF,
+# and Git for Windows defaults to core.autocrlf=true, which would rewrite
+# every checked-out file to CRLF.
+* text=auto eol=lf
+
+# NSIS scripts keep Windows line endings, as Readest's Windows builds had them.
+*.nsh text eol=crlf
+*.nsi text eol=crlf
