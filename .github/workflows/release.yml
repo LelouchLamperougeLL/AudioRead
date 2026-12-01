@@ -429,9 +429,40 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The full unit-test suite gates every release. It runs here, on Linux,
+  # rather than in the local pre-push hook: on the Windows dev machine the
+  # ~1,700 test files time out when run all at once.
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Copy the vendor files
+        run: pnpm --filter @readest/readest-app setup-vendors
+
+      - name: Run the unit tests
+        run: pnpm -C apps/readest-app test
+
   publish:
     name: Publish
-    needs: [prepare, windows, android]
+    needs: [prepare, windows, android, test]
     # Builds from other branches (manual runs) stay workflow artifacts.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

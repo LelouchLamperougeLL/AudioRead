@@ -1,8 +1,6 @@
 pnpm -C apps/readest-app format:check
 pnpm -C apps/readest-app lint
-# Node 25+ has a built-in localStorage that shadows jsdom's in vitest and fails
-# ~180 test files; switch it off there (older Node rejects the flag).
-if [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 25 ]; then
-  export NODE_OPTIONS="--no-experimental-webstorage ${NODE_OPTIONS:-}"
-fi
-pnpm -C apps/readest-app test
+# The full unit-test suite runs in the release workflow's `test` job on Linux,
+# which gates every release. Run it locally with:
+#   NODE_OPTIONS=--no-experimental-webstorage pnpm -C apps/readest-app exec vitest run <files>
+# (Node 25+ needs the flag; pass at most ~30 files per command on Windows.)
