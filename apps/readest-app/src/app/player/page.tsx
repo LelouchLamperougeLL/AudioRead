@@ -15,6 +15,7 @@ import {
 } from '@/services/opds/openOpdsAudiobook';
 import { openBookOrbitAudiobookSession } from '@/services/bookorbit/openBookOrbitAudiobook';
 import { BookOrbitAuthError } from '@/services/bookorbit/client';
+import { openDriveAudiobookSession } from '@/services/driveLibrary/openDriveAudiobook';
 import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
 import { useEnv } from '@/context/EnvContext';
 import { useAppRouter } from '@/hooks/useAppRouter';
@@ -27,6 +28,7 @@ import { eventDispatcher } from '@/utils/event';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useThemeStore } from '@/store/themeStore';
 import { isAudiobook } from '@/utils/audiobook';
+import { isDriveBook } from '@/utils/drive';
 import { getHorizontalInsetStyle } from '@/utils/insets';
 import { navigateToLibrary, navigateToReader } from '@/utils/nav';
 import { Toast } from '@/components/Toast';
@@ -106,7 +108,7 @@ const PlayerRoute = () => {
       navigateToLibrary(router);
       return;
     }
-    if (!isAudiobook(resolvedBook)) {
+    if (!isAudiobook(resolvedBook) && !isDriveBook(resolvedBook)) {
       // A deep link must not reach the document loader with a streaming
       // audiobook stub - route it to the reader for whatever it actually is.
       navigateToReader(router, [resolvedBook.hash]);
@@ -163,6 +165,14 @@ const PlayerRoute = () => {
         hash: resolvedBook.hash,
         promise: (async (): Promise<OpenResult> => {
           const activeAppService = appService ?? (await envConfig.getAppService());
+          if (resolvedBook.format === 'GDRIVE') {
+            return {
+              result: await openDriveAudiobookSession({
+                appService: activeAppService,
+                book: resolvedBook,
+              }),
+            };
+          }
           // An OPDS audiobook has no ABS server behind it; its tracks come
           // straight from the catalog's acquisition links (#6224).
           // BookOrbit's own audiobook API carries chapters, byte ranges and a
@@ -402,7 +412,7 @@ const PlayerRoute = () => {
         ...getHorizontalInsetStyle(safeAreaInsets, isIPhoneDuo),
       }}
     >
-      {libraryLoaded && book && isAudiobook(book) && session ? (
+      {libraryLoaded && book && (isAudiobook(book) || isDriveBook(book)) && session ? (
         <PlayerView
           book={book}
           bookKey={session.bookKey}

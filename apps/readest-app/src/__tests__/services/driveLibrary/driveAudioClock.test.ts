@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DriveAudioClock, RETRY_WINDOW_MS } from '@/services/driveLibrary/driveAudioClock';
+
+const TRACK_URL = 'http://127.0.0.1:9/secret/media?u=track-1';
+
+// jsdom has no media pipeline: stub it and keep the element the clock created.
+let element: HTMLMediaElement;
+let loads: string[];
+let plays: number;
+
+beforeEach(() => {
+  loads = [];
+  plays = 0;
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (
+    this: HTMLMediaElement,
+  ) {
+    element = this;
+    loads.push(this.src);
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {
+    plays++;
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** A clock playing TRACK_URL at 42 s, with a spy on what reaches the controller. */
+const playingClock = async () => {
+  const regrant = vi.fn(async () => {});
+  const clock = new DriveAudioClock(regrant);
+  const onError = vi.fn();
+  clock.addEventListener('error', onError);
+  await clock.load(TRACK_URL, 0);
+  await clock.play();
+  clock.currentTime = 42;
+  loads = [];
+  plays = 0;
+  return { clock, regrant, onError };
+};
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('DriveAudioClock', () => {
+  it('re-grants, then reloads the track at the current position and resumes, on an error', async () => {
+    const { regrant, onError } = await playingClock();
+
+    element.dispatchEvent(new Event('error'));
+    await settle();
+
+    expect(regrant).toHaveBeenCalledTimes(1);
+    expect(loads).toEqual([TRACK_URL]);
+    expect(element.currentTime).toBe(42);
+    expect(plays).toBe(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a second error in the same burst instead of retrying again', async () => {
+    const { regrant, onError } = await playingClock();
+
+    element.dispatchEvent(new Event('error'));
+    await settle();
+    element.dispatchEvent(new Event('error'));
+    await settle();
+
+    expect(regrant).toHaveBeenCalledTimes(1);
+    expect(loads).toHaveLength(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries again once the burst is over', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { regrant, onError } = await playingClock();
+
+    element.dispatchEvent(new Event('error'));
+    await settle();
+    vi.setSystemTime(Date.now() + RETRY_WINDOW_MS);
+    element.dispatchEvent(new Event('error'));
+    await settle();
+
+    expect(regrant).toHaveBeenCalledTimes(2);
+    expect(loads).toHaveLength(2);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('treats a stalled stream the same way, once per burst', async () => {
+    const { regrant, onError } = await playingClock();
+
+    element.dispatchEvent(new Event('stalled'));
+    await settle();
+    expect(regrant).toHaveBeenCalledTimes(1);
+    expect(loads).toEqual([TRACK_URL]);
+    expect(element.currentTime).toBe(42);
+
+    // A second stall is not an error; a failure after the retry is.
+    element.dispatchEvent(new Event('stalled'));
+    await settle();
+    expect(loads).toHaveLength(1);
+    expect(onError).not.toHaveBeenCalled();
+    element.dispatchEvent(new Event('error'));
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays paused after the reload when the controller had paused', async () => {
+    const { clock } = await playingClock();
+    clock.pause();
+
+    element.dispatchEvent(new Event('error'));
+    await settle();
+
+    expect(loads).toEqual([TRACK_URL]);
+    expect(plays).toBe(0);
+  });
+
+  it('does not reload a track the controller has already moved away from', async () => {
+    let finishRegrant = () => {};
+    const regrant = vi.fn(() => new Promise<void>((resolve) => (finishRegrant = resolve)));
+    const clock = new DriveAudioClock(regrant);
+    await clock.load(TRACK_URL, 0);
+
+    element.dispatchEvent(new Event('error'));
+    await clock.load('http://127.0.0.1:9/secret/media?u=track-2', 0);
+    finishRegrant();
+    await settle();
+
+    expect(loads).toEqual([TRACK_URL, 'http://127.0.0.1:9/secret/media?u=track-2']);
+  });
+
+  it('re-grants when the app comes back to the foreground', async () => {
+    const { regrant } = await playingClock();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(regrant).not.toHaveBeenCalled();
+
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(regrant).toHaveBeenCalledTimes(1);
+    expect(loads).toEqual([]);
+  });
+
+  it('removes its listeners on destroy', async () => {
+    const { clock, regrant, onError } = await playingClock();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+
+    clock.destroy();
+    loads = [];
+    element.dispatchEvent(new Event('error'));
+    element.dispatchEvent(new Event('stalled'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+
+    expect(regrant).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(loads).toEqual([]);
+  });
+});
