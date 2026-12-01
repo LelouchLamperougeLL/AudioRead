@@ -271,4 +271,27 @@ describe('SyncCategoriesSection', () => {
     expect(booksLi).toContain('Local only');
     expect(booksLi).not.toContain('WebDAV');
   });
+
+  test('AudioRead: on a free plan WebDAV pauses but Google Drive keeps syncing', () => {
+    useSettingsStore.setState({
+      settings: {
+        ...base,
+        readestCloud: { enabled: false },
+        webdav: { enabled: true },
+        googleDrive: { enabled: true },
+        syncCategories: { book_data: true },
+      },
+    } as never);
+    renderSection('free');
+
+    expect(
+      screen.getByText('Paused on WebDAV — upgrade or enable AudioRead Cloud to resume'),
+    ).toBeTruthy();
+    for (const label of ['Books', 'Book Data']) {
+      const li = row(label).closest('li')!.textContent;
+      expect(li).toContain('Google Drive');
+      expect(li).not.toContain('WebDAV');
+      expect(li).not.toContain('Local only');
+    }
+  });
 });

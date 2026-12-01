@@ -18,6 +18,7 @@ import { register, unregister } from '@tauri-apps/plugin-deep-link';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { type as osType, type OsType } from '@tauri-apps/plugin-os';
 import {
+  canonicalizeEmail,
   getBuiltInAllowlist,
   isEmailAllowlisted,
   type VaultAllowlist,
@@ -169,6 +170,8 @@ export interface GoogleConnectDeps {
   unregisterScheme: (scheme: string) => Promise<unknown>;
   fetchFn: FetchFn;
   persistence: TokenPersistence;
+  /** The account of the stored connection (settings' accountLabel). */
+  storedAccountLabel: string | undefined;
   allowlist: VaultAllowlist | null;
   vaultFolderId: string | undefined;
   now: () => number;
@@ -255,6 +258,18 @@ const revokeGrant = async (tokens: TokenSet | null, fetchFn: FetchFn): Promise<v
   }
 };
 
+/** Two addresses name the same account; an unknown side counts as the same. */
+const sameAccount = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  !a || !b || canonicalizeEmail(a) === canonicalizeEmail(b);
+
+/**
+ * Google revokes per account and client, so revoking a grant of `email` with
+ * this client also ends the stored token when it is of the same client
+ * (`sameClient`) and account.
+ */
+const sharesStoredGrant = (sameClient: boolean, email: string | null, deps: GoogleConnectDeps) =>
+  sameClient && sameAccount(email, deps.storedAccountLabel);
+
 const persist = (tokens: TokenSet, deps: GoogleConnectDeps) =>
   deps.persistence.save({
     ...tokens,
@@ -273,7 +288,7 @@ const driveApiFor = (tokens: TokenSet, fetchFn: FetchFn) =>
  */
 const verifyMemberIdentity = async (
   typedEmail: string,
-  sameGrantStored: boolean,
+  sameClient: boolean,
   deps: GoogleConnectDeps,
 ): Promise<string | null> => {
   const { clientId } = deps.client;
@@ -285,18 +300,18 @@ const verifyMemberIdentity = async (
   if (email && (await isEmailAllowlisted(email, deps.allowlist))) return email;
   // Signed in with the stored account, the revoke would end that connection too;
   // an identity-only grant left behind is harmless.
-  if (!sameGrantStored) await revokeGrant(tokens, deps.fetchFn);
+  if (!sharesStoredGrant(sameClient, email, deps)) await revokeGrant(tokens, deps.fetchFn);
   return null;
 };
 
 /**
  * Member sign-in step 2: the Vault scopes, then the post-checks; persists only
- * on success. Google revokes per account and client, so a revoke here also ends
- * a stored token of this client (`sameGrantStored`).
+ * on success. A revoke here also ends a stored token of this client and the
+ * signed-in account (`sharesStoredGrant`).
  */
 const connectMember = async (
   email: string,
-  sameGrantStored: boolean,
+  sameClient: boolean,
   deps: GoogleConnectDeps,
 ): Promise<GoogleConnectResult> => {
   const tokens = await deps.runOAuth(
@@ -307,14 +322,16 @@ const connectMember = async (
     }),
     deps.fetchFn,
   );
-  // A gate outcome: the stored token died with the grant, so it goes too.
+  let signedIn: string | null = null;
+  const sameGrant = () => sharesStoredGrant(sameClient, signedIn, deps);
+  // A gate outcome: a stored token of the same grant died with it, so it goes too.
   const revoked = async (result: GoogleConnectResult) => {
     await revokeGrant(tokens, deps.fetchFn);
-    if (sameGrantStored) await deps.persistence.clear();
+    if (sameGrant()) await deps.persistence.clear();
     return result;
   };
   try {
-    const signedIn = await signedInEmail(tokens, deps);
+    signedIn = await signedInEmail(tokens, deps);
     if (!signedIn || !(await isEmailAllowlisted(signedIn, deps.allowlist))) {
       return revoked({ status: 'own-client' });
     }
@@ -338,7 +355,7 @@ const connectMember = async (
   } catch (e) {
     // Network, server or parse errors are no gate decision: never leave an
     // unpersisted grant behind, unless revoking would end a stored, working one.
-    if (!sameGrantStored) await revokeGrant(tokens, deps.fetchFn);
+    if (!sameGrant()) await revokeGrant(tokens, deps.fetchFn);
     throw e;
   }
 };
@@ -415,9 +432,9 @@ export const connectGoogle = async (
   if (email && (await isEmailAllowlisted(email, deps.allowlist))) {
     // A token stored without a client id was issued by the built-in client.
     const stored = await deps.persistence.load();
-    const sameGrant = !!stored && (!stored.clientId || stored.clientId === deps.client.clientId);
-    const verified = await verifyMemberIdentity(email, sameGrant, deps);
-    return verified ? connectMember(verified, sameGrant, deps) : { status: 'own-client' };
+    const sameClient = !!stored && (!stored.clientId || stored.clientId === deps.client.clientId);
+    const verified = await verifyMemberIdentity(email, sameClient, deps);
+    return verified ? connectMember(verified, sameClient, deps) : { status: 'own-client' };
   }
   // Not a member: sync works with drive.file alone; the library needs their own client.
   return request.intent === 'sync' ? connectSyncOnly(email, deps) : { status: 'own-client' };
@@ -474,13 +491,15 @@ export const runGoogleConnect = async (
   if (!persistence) {
     throw new Error('Google Drive requires an AudioRead app build with secure storage');
   }
-  const hadToken = !!(await persistence.load());
+  const before = await persistence.load();
+  const settingsBefore = useSettingsStore.getState().settings.googleDrive;
   // First, so a refresh in flight cannot write the old token over what this
   // connect persists or clears.
   await resetGoogleAuth();
   const platform = osType();
+  const client = await resolveGoogleClient(settingsBefore);
   const result = await connectGoogle(request, {
-    client: await resolveGoogleClient(useSettingsStore.getState().settings.googleDrive),
+    client,
     platform,
     runOAuth: platformRunner(platform),
     runLoopbackOAuth,
@@ -488,6 +507,7 @@ export const runGoogleConnect = async (
     unregisterScheme: unregister,
     fetchFn: resolveFetch(),
     persistence,
+    storedAccountLabel: settingsBefore?.accountLabel,
     allowlist: getBuiltInAllowlist(),
     vaultFolderId: getDefaultVaultFolderId(),
     now: Date.now,
@@ -500,13 +520,20 @@ export const runGoogleConnect = async (
       : await getGoogleAuth()
           .accountLabel()
           .catch(() => null);
-    // A folder the user chose survives a reconnect that found no Vault.
-    const current = useSettingsStore.getState().settings.googleDrive?.library;
+    // A folder the user chose survives a reconnect that found no Vault, on the
+    // same account and client source (a token without a client id is the built-in one's).
+    const beforeSource =
+      before?.clientId && !isBuiltInGoogleClientId(before.clientId) ? 'custom' : 'built-in';
+    const current =
+      sameAccount(accountLabel, settingsBefore?.accountLabel) &&
+      (!before || beforeSource === client.source)
+        ? useSettingsStore.getState().settings.googleDrive?.library
+        : undefined;
     await saveGoogleDriveSettings({
       accountLabel: accountLabel ?? undefined,
       library: connected ? (result.libraryRoot ?? current) : undefined,
     });
-  } else if (hadToken && !(await persistence.load())) {
+  } else if (before && !(await persistence.load())) {
     // A gate outcome revoked the grant, and the stored connection with it.
     await resetGoogleAuth();
     await saveGoogleDriveSettings({ accountLabel: undefined, library: undefined });

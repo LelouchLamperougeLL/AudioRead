@@ -766,6 +766,76 @@ describe('connectGoogle: identity grant and a stored connection', () => {
     expect(revokedTokens(deps.fetchFn)).toEqual(['RT2']);
     expect(deps.persistence.clear).not.toHaveBeenCalled();
   });
+
+  // Google revokes per account and client: a grant of another account leaves the stored token alive.
+  const OTHER = 'other@gmail.com';
+
+  test('step 2 picks another account than the stored one: its grant revoked, the stored token kept', async () => {
+    const deps = makeDeps({
+      runOAuth: member(step2(STRANGER)),
+      persistence: storing(STORED),
+      storedAccountLabel: MEMBER,
+    });
+    expect(await connectGoogle({ intent: 'library', email: MEMBER }, deps)).toEqual({
+      status: 'own-client',
+    });
+    expect(revokedTokens(deps.fetchFn)).toEqual(['RT2']);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+  });
+
+  test('a gate outcome on the stored account (any spelling): revoked, and the dead stored token cleared', async () => {
+    const deps = makeDeps({
+      runOAuth: member(),
+      fetchFn: makeFetch({ vaultStatus: 404 }),
+      persistence: storing(STORED),
+      storedAccountLabel: ' Mem.ber+x@GoogleMail.com ',
+    });
+    expect(await connectGoogle({ intent: 'library', email: MEMBER }, deps)).toEqual({
+      status: 'own-client',
+    });
+    expect(revokedTokens(deps.fetchFn)).toEqual(['RT2']);
+    expect(deps.persistence.clear).toHaveBeenCalledTimes(1);
+  });
+
+  test('a parse error after step 2 on another account than the stored one: the new grant revoked', async () => {
+    const deps = makeDeps({
+      runOAuth: member(),
+      fetchFn: garbledVault(),
+      persistence: storing(STORED),
+      storedAccountLabel: OTHER,
+    });
+    await expect(connectGoogle({ intent: 'library', email: MEMBER }, deps)).rejects.toThrow();
+    expect(revokedTokens(deps.fetchFn)).toEqual(['RT2']);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+  });
+
+  test('a parse error after step 2 on the stored account: nothing revoked or cleared', async () => {
+    const deps = makeDeps({
+      runOAuth: member(),
+      fetchFn: garbledVault(),
+      persistence: storing(STORED),
+      storedAccountLabel: 'MEMBER@gmail.com',
+    });
+    await expect(connectGoogle({ intent: 'library', email: MEMBER }, deps)).rejects.toThrow();
+    expect(revokedTokens(deps.fetchFn)).toEqual([]);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['another account than the stored one', OTHER, ['AT1']],
+    ['the stored account', 'Stranger@googlemail.com', []],
+  ])('step 1 non-member on %s with a token of this client stored', async (_l, label, revoked) => {
+    const deps = makeDeps({
+      runOAuth: vi.fn<Runner>().mockResolvedValueOnce(step1(STRANGER)),
+      persistence: storing(STORED),
+      storedAccountLabel: label,
+    });
+    expect(await connectGoogle({ intent: 'library', email: MEMBER }, deps)).toEqual({
+      status: 'own-client',
+    });
+    expect(revokedTokens(deps.fetchFn)).toEqual(revoked);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+  });
 });
 
 describe('connectGoogle: the built-in id as a custom client', () => {
@@ -874,6 +944,42 @@ describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
 
     expect(await runGoogleConnect({ intent: 'library' })).toMatchObject({ status: 'connected' });
     expect(h.settings.googleDrive['library']).toEqual(mine);
+    expect(h.settings.googleDrive['accountLabel']).toBe(STRANGER);
+  });
+
+  test.each([
+    [
+      'another account',
+      { refreshToken: 'RT-OLD', clientId: CUSTOM_ID, scope: FILE },
+      'old@gmail.com',
+      undefined,
+    ],
+    [
+      'another client source',
+      { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE },
+      STRANGER,
+      undefined,
+    ],
+    [
+      'the same account and client source',
+      { refreshToken: 'RT-OLD', clientId: CUSTOM_ID, scope: FILE },
+      'Stranger@googlemail.com',
+      { folderId: 'MINE', folderName: 'My Books' },
+    ],
+  ])('a reconnect without a Vault result on %s: library folder %#', async (_l, before, label, kept) => {
+    stored = before;
+    const mine = { folderId: 'MINE', folderName: 'My Books' };
+    h.settings = {
+      googleDrive: { enabled: true, customClientId: CUSTOM_ID, accountLabel: label, library: mine },
+    };
+    h.tauriFetch.mockImplementation(makeFetch({ vaultStatus: 404 }));
+    desktop.runOAuth.mockResolvedValue({
+      ...step2(STRANGER),
+      idToken: idToken(STRANGER, {}, CUSTOM_ID),
+    });
+
+    expect(await runGoogleConnect({ intent: 'library' })).toMatchObject({ status: 'connected' });
+    expect(h.settings.googleDrive['library']).toEqual(kept);
     expect(h.settings.googleDrive['accountLabel']).toBe(STRANGER);
   });
 

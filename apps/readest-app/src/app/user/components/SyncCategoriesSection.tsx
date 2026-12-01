@@ -6,6 +6,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useEnsureSettingsLoaded } from '@/hooks/useEnsureSettingsLoaded';
 import {
+  activeFileSyncBackends,
   resolveCloudSyncGate,
   getCloudSyncProviders,
   cloudProviderDisplayName,
@@ -127,13 +128,13 @@ export function SyncCategoriesSection({
   const saveSettings = useSettingsStore((s) => s.saveSettings);
   const hydrated = useEnsureSettingsLoaded();
   const copy = useCategoryCopy();
-  const {
-    readest: readestEnabled,
-    backends,
-    paused,
-  } = resolveCloudSyncGate(settings, userPlan, customizationPurchased);
-  const activeBackends = paused ? [] : backends;
-  const cloudProviderName = cloudProvidersDisplayName(backends);
+  const gate = resolveCloudSyncGate(settings, userPlan, customizationPurchased);
+  const { readest: readestEnabled, paused } = gate;
+  const activeBackends = activeFileSyncBackends(gate);
+  // Google Drive is exempt from the plan gate, so only the others are paused.
+  const cloudProviderName = cloudProvidersDisplayName(
+    gate.backends.filter((kind) => kind !== 'gdrive'),
+  );
 
   // A refreshed /user renders before the store is hydrated, where every
   // category reads its default. Showing that would misreport the user's real
