@@ -1,6 +1,7 @@
 import { Book, BookConfig, BookNote } from '@/types/book';
 import type { ProgressHandler } from '@/utils/transfer';
 import { isAudiobook } from '@/utils/audiobook';
+import { isDriveRecord } from '@/utils/drive';
 import { FileHead, FileSyncError, FileSyncProvider } from './provider';
 import { LocalStore } from './localStore';
 import {
@@ -364,7 +365,7 @@ export class FileSyncEngine {
     // ABS books stream from the server and never have a local file to push —
     // guard here too, not just in syncLibrary's needsFilePush, since this is
     // also called directly by the explicit per-book Upload action.
-    if (isAudiobook(book)) return { uploaded: false, reason: 'no-source' };
+    if (isAudiobook(book) || isDriveRecord(book)) return { uploaded: false, reason: 'no-source' };
     const dirPath = buildBookDirPath(this.provider.rootPath, book.hash);
     const path = buildBookFilePath(this.provider.rootPath, book);
     const dirs = [...ancestorsOf(`${dirPath}/.placeholder`), dirPath];
@@ -551,7 +552,12 @@ export class FileSyncEngine {
    * Single-book failures are caught and counted so one bad apple never aborts
    * the rest of the library.
    */
-  async syncLibrary(books: Book[], options: SyncLibraryOptions): Promise<SyncLibraryResult> {
+  async syncLibrary(libraryBooks: Book[], options: SyncLibraryOptions): Promise<SyncLibraryResult> {
+    // Drive library records (stubs, copies, tombstones) are rebuilt on every
+    // device from its own Drive scan: file sync never pushes, publishes or
+    // adopts them, and they never make the index dirty.
+    const driveHashes = new Set(libraryBooks.filter(isDriveRecord).map((b) => b.hash));
+    const books = libraryBooks.filter((b) => !driveHashes.has(b.hash));
     const result: SyncLibraryResult = {
       totalBooks: books.length,
       configsUploaded: 0,
@@ -639,6 +645,14 @@ export class FileSyncEngine {
           index: structuredClone(remoteIndex),
         });
       }
+    }
+
+    // Defensive: a remote row that is a Drive record is never merged, adopted
+    // or re-published.
+    if (remoteIndex?.books) {
+      remoteIndex.books = remoteIndex.books.filter(
+        (rb) => !isDriveRecord(rb) && !driveHashes.has(rb.hash),
+      );
     }
 
     // Terminal-failure latch: once any remote call fails with AUTH_FAILED the
@@ -1007,7 +1021,7 @@ export class FileSyncEngine {
         for (const entry of dirEntries) {
           if (!entry.isDirectory) continue;
           remoteHashDirs.add(entry.name);
-          if (!allBooksMap.has(entry.name)) {
+          if (!allBooksMap.has(entry.name) && !driveHashes.has(entry.name)) {
             candidateHashes.add(entry.name);
           }
         }

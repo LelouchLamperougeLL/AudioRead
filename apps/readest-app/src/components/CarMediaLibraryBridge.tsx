@@ -13,6 +13,7 @@ import environmentConfig, {
 } from '@/services/environment';
 import { getOSPlatform } from '@/utils/misc';
 import { isAudiobook } from '@/utils/audiobook';
+import { isDriveRecord } from '@/utils/drive';
 import { eventDispatcher } from '@/utils/event';
 import { isMainAppWindow } from '@/utils/window';
 import { getConfigFilename } from '@/utils/book';
@@ -53,6 +54,8 @@ export const getCarMediaLibraryBooks = (
     .filter(
       (book) =>
         !book.deletedAt &&
+        // Drive stubs (no car playback yet) and their hidden EPUB copies stay out.
+        !isDriveRecord(book) &&
         // `downloadedAt` never syncs (types/book.ts), so a row that arrived
         // from the cloud carries `undefined`, not `null`. Testing `!== null`
         // admits every one of them and the car offers books with no bytes on

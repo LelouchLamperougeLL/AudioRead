@@ -66,6 +66,7 @@ const toMedia = (file: DriveFile): DriveMediaFile => ({
   size: driveFileSize(file),
   mimeType: effectiveMimeType(file),
   modifiedTime: file.modifiedTime,
+  md5Checksum: file.md5Checksum,
 });
 
 const toCover = (file: DriveFile): DriveCover => ({

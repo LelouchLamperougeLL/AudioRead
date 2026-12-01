@@ -1,7 +1,10 @@
 /** Persists the last Drive scan and per-file MP4 facts (`drive-library/scan.json`). */
+import type { AppService } from '@/types/system';
 import type { DriveMediaFile, DriveScanCache, Mp4Facts } from './types';
 
 export const SCAN_CACHE_PATH = 'drive-library/scan.json';
+/** The app data dir every Drive library file lives in. */
+export const DRIVE_LIBRARY_BASE_DIR = 'Settings';
 
 export interface TextStore {
   read(path: string): Promise<string | null>;
@@ -19,6 +22,15 @@ export const loadScanCache = async (store: TextStore): Promise<DriveScanCache | 
     return null;
   }
 };
+
+/** A TextStore over the app's data dir. */
+export const appTextStore = (appService: AppService): TextStore => ({
+  read: async (path) =>
+    (await appService.exists(path, DRIVE_LIBRARY_BASE_DIR))
+      ? ((await appService.readFile(path, DRIVE_LIBRARY_BASE_DIR, 'text')) as string)
+      : null,
+  write: (path, text) => appService.writeFile(path, DRIVE_LIBRARY_BASE_DIR, text),
+});
 
 export const saveScanCache = (store: TextStore, cache: DriveScanCache): Promise<void> =>
   store.write(SCAN_CACHE_PATH, JSON.stringify(cache));

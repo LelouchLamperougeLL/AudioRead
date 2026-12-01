@@ -32,7 +32,7 @@ import { getBaseFilename, getFilename, stripDuplicateMarker } from '@/utils/path
 import { BookDoc, DocumentLoader } from '@/libs/document';
 import { hasMediaOverlays } from '@/services/tts/mediaOverlay';
 import { getAudiobookDirectory, isAudiobookFilePath } from '@/services/audiobook/storage';
-import { isAudiobook } from '@/utils/audiobook';
+import { isRemoteStub } from '@/utils/drive';
 import { tryNativeParseEpub } from '@/utils/tauriEpubBridge';
 import { tryNativeParseMobi } from '@/utils/tauriMobiBridge';
 import { tryNativeParsePdf } from '@/utils/tauriPdfBridge';
@@ -1178,8 +1178,8 @@ export async function importBook(
 // --- Book Content & Config ---
 
 export async function isBookAvailable(fs: FileSystem, book: Book): Promise<boolean> {
-  // ABS books stream from the server and have no local/cloud file to resolve.
-  if (isAudiobook(book)) return true;
+  // Remote stubs (ABS/OPDS/BookOrbit audiobooks, Drive books) have no local/cloud file to resolve.
+  if (isRemoteStub(book)) return true;
   return (await resolveBookContentSource(fs, book)).kind !== 'missing';
 }
 

@@ -44,6 +44,8 @@ export interface DriveMediaFile {
   size: number;
   mimeType: string;
   modifiedTime?: string;
+  /** Drive's content checksum (absent for Google Docs formats); part of a copy's version stamp. */
+  md5Checksum?: string;
 }
 
 export interface DriveCover {
@@ -139,4 +141,6 @@ export interface DriveScanCache {
   appliedGroups: Record<string, string>;
   /** MP4 facts per file id; `stamp` is `${modifiedTime}|${size}` of the version parsed. */
   mp4: Record<string, Mp4Facts & { stamp: string }>;
+  /** Stub hashes the scan itself tombstoned; only these may be revived (a user's deletion sticks). */
+  scanTombstones?: string[];
 }

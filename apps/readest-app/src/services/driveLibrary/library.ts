@@ -2,13 +2,44 @@
  * The Drive library on the bookshelf: scan the library folder, turn each Drive
  * book into a GDRIVE stub record (grouped by series, cover cached), and keep
  * the scan cache the edition picker reads.
- *
- * CONTRACT STUB written by the lead: the integration engineer implements the
- * bodies; the signatures and outcomes are what the UI calls.
  */
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
+import type { BookMetadata } from '@/libs/document';
+import envConfig, { isTauriAppPlatform } from '@/services/environment';
+import {
+  getGoogleConnectionState,
+  isVaultMembershipCurrent,
+} from '@/services/sync/providers/gdrive/googleConnection';
+import { useDriveLibraryStore } from '@/store/driveLibraryStore';
+import { useLibraryStore } from '@/store/libraryStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import type { Book } from '@/types/book';
+import type { GoogleDriveSettings } from '@/types/settings';
 import type { AppService } from '@/types/system';
-import type { DriveScanResult } from './types';
+import { getCoverFilename, getDir } from '@/utils/book';
+import {
+  driveBookHash,
+  driveCopyHash,
+  isDriveBook,
+  isDriveRecord,
+  makeDriveBookFilePath,
+  parseDriveBookFilePath,
+} from '@/utils/drive';
+import { md5Fingerprint } from '@/utils/md5';
+import { createDriveApi } from './client';
+import type { DriveApi } from './driveApi';
+import { displayName } from './metadata';
+import { extractCoverArt, looksLikeValidImage, upgradeDriveThumbnailUrl } from './mp4';
+import {
+  appTextStore,
+  DRIVE_LIBRARY_BASE_DIR,
+  loadScanCache,
+  SCAN_CACHE_PATH,
+  saveScanCache,
+} from './scanCache';
+import { scanDriveLibrary } from './scanner';
+import { DRIVE_STATE_PATH, loadDriveBookStates } from './state';
+import type { DriveBook, DriveScanCache, DriveScanResult } from './types';
 
 export type DriveSyncOutcome =
   | { status: 'ok'; books: number; hadErrors: boolean }
@@ -26,27 +57,292 @@ export interface ApplyDriveScanResult {
   books: Book[];
   /** Stub hashes whose cover still has to be fetched. */
   coversNeeded: string[];
+  /** The groupName this scan derived per book folder (scan cache `appliedGroups`). */
+  appliedGroups: Record<string, string>;
+  /** Stub hashes tombstoned by a scan (scan cache `scanTombstones`). */
+  scanTombstones: string[];
 }
 
-/** Pure: apply a scan to the library rows (create, update, tombstone stubs). */
+const AUTO_RESCAN_MS = 12 * 60 * 60 * 1000;
+const COVER_SIZE_PX = 800;
+const COVER_CONCURRENCY = 4;
+
+/** Nested group path of the series folders; a "/" inside a title never adds a level. */
+const seriesGroupName = (seriesPath: string[]): string =>
+  seriesPath.map((segment) => displayName(segment).replace(/\//g, '∕')).join('/');
+
+const hasCoverSource = (book: DriveBook): boolean =>
+  !!book.cover || book.audio.some((edition) => edition.type === 'single');
+
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Pure: apply a scan to the library rows (create, update, tombstone stubs).
+ * `prev` is the last scan cache: its appliedGroups keep a manual regroup until
+ * the Drive series path changes, its scanTombstones are the only tombstones a
+ * scan may revive, and its books give a vanished stub's ancestry.
+ */
 export const applyDriveScan = (
-  _scan: DriveScanResult,
-  _books: Book[],
-  _now: number,
+  scan: DriveScanResult,
+  books: Book[],
+  now: number,
+  prev?: DriveScanCache | null,
 ): ApplyDriveScanResult => {
-  throw new Error('applyDriveScan: not implemented');
+  const next = new Map(books.map((book) => [book.hash, book]));
+  const revivable = new Set(prev?.scanTombstones ?? []);
+  const appliedGroups: Record<string, string> = {};
+  const scanTombstones = new Set<string>();
+  const coversNeeded: string[] = [];
+  const seriesCounts = new Map<string, number>();
+
+  for (const driveBook of scan.books) {
+    const hash = driveBookHash(driveBook.folderId);
+    const parentId = driveBook.ancestorIds.at(-1);
+    const seriesIndex = parentId ? (seriesCounts.get(parentId) ?? 0) + 1 : undefined;
+    if (parentId) seriesCounts.set(parentId, seriesIndex!);
+    const groupName = seriesGroupName(driveBook.seriesPath);
+    appliedGroups[driveBook.folderId] = groupName;
+
+    const existing = next.get(hash);
+    // R11: a stub the user deleted stays deleted.
+    if (existing?.deletedAt && !revivable.has(hash)) continue;
+
+    const title = displayName(driveBook.title);
+    const author = displayName(driveBook.author ?? '');
+    const series = driveBook.seriesPath.at(-1);
+    const regroup = !existing || prev?.appliedGroups[driveBook.folderId] !== groupName;
+    const fields = {
+      format: 'GDRIVE' as const,
+      filePath: makeDriveBookFilePath(driveBook.folderId),
+      title,
+      author,
+      metadata: {
+        ...existing?.metadata,
+        title,
+        author,
+        series: series === undefined ? undefined : displayName(series),
+        seriesIndex,
+      } as BookMetadata,
+      ...(regroup
+        ? {
+            groupName: groupName || undefined,
+            groupId: groupName ? md5Fingerprint(groupName) : undefined,
+          }
+        : {}),
+    };
+
+    let stub: Book;
+    if (!existing) {
+      stub = { hash, createdAt: now, updatedAt: now, ...fields };
+    } else if (
+      existing.deletedAt ||
+      Object.entries(fields).some(([key, value]) => !sameValue(existing[key as keyof Book], value))
+    ) {
+      stub = { ...existing, ...fields, deletedAt: null, updatedAt: now };
+    } else {
+      stub = existing;
+    }
+    next.set(hash, stub);
+    if (!stub.coverHash && hasCoverSource(driveBook)) coversNeeded.push(hash);
+  }
+
+  const seen = new Set(scan.books.map((b) => driveBookHash(b.folderId)));
+  const failed = new Set(scan.failedFolderIds);
+  const previousAncestors = new Map(prev?.scan.books.map((b) => [b.folderId, b.ancestorIds]));
+  for (const book of next.values()) {
+    if (!isDriveBook(book) || seen.has(book.hash)) continue;
+    if (book.deletedAt) {
+      if (revivable.has(book.hash)) scanTombstones.add(book.hash);
+      continue;
+    }
+    const folderId = parseDriveBookFilePath(book.filePath);
+    if (!folderId) continue;
+    // R2: a folder that failed to list (or sits under one) did not vanish.
+    const ancestors = previousAncestors.get(folderId);
+    const unreachable =
+      failed.has(folderId) ||
+      (ancestors ? ancestors.some((id) => failed.has(id)) : failed.size > 0);
+    if (unreachable) continue;
+    next.set(book.hash, { ...book, deletedAt: now, updatedAt: now });
+    scanTombstones.add(book.hash);
+  }
+
+  return {
+    books: Array.from(next.values()),
+    coversNeeded,
+    appliedGroups,
+    scanTombstones: Array.from(scanTombstones),
+  };
 };
+
+const saveLibrary = async (appService: AppService, books: Book[]): Promise<void> => {
+  useLibraryStore.getState().setLibrary(books);
+  await appService.saveLibraryBooks(books);
+};
+
+const saveLibrarySettings = async (
+  patch: Partial<NonNullable<GoogleDriveSettings['library']>>,
+): Promise<void> => {
+  const { settings, setSettings, saveSettings } = useSettingsStore.getState();
+  const library = settings.googleDrive?.library;
+  if (!library) return;
+  const next = {
+    ...settings,
+    googleDrive: { ...settings.googleDrive, library: { ...library, ...patch } },
+  };
+  setSettings(next);
+  await saveSettings(envConfig, next);
+};
+
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
+  bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+/** Thumbnails are served by googleusercontent.com, so they are fetched without the token. */
+const fetchThumbnail = async (url: string): Promise<Uint8Array | null> => {
+  const fetchFn = isTauriAppPlatform() ? tauriFetch : globalThis.fetch;
+  const res = await fetchFn(url, { headers: { Accept: 'image/*' } });
+  return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+};
+
+/** The thumbnail, else the cover file, else the first M4B's embedded art. */
+const loadCoverBytes = async (api: DriveApi, book: DriveBook): Promise<Uint8Array | null> => {
+  const thumbnail = upgradeDriveThumbnailUrl(book.cover?.thumbnailLink, COVER_SIZE_PX);
+  if (thumbnail) {
+    const bytes = await fetchThumbnail(thumbnail).catch(() => null);
+    if (looksLikeValidImage(bytes)) return bytes;
+  }
+  if (book.cover) {
+    const bytes = await api.download(book.cover.fileId).catch(() => null);
+    if (looksLikeValidImage(bytes)) return bytes;
+  }
+  const m4b = book.audio.find((edition) => edition.type === 'single')?.tracks[0];
+  if (!m4b) return null;
+  return extractCoverArt((offset, length) => api.readRange(m4b.fileId, offset, length)).catch(
+    () => null,
+  );
+};
+
+/** Best effort: write each missing cover to Books/<hash>/cover.png and set its cover fields. */
+const fetchCovers = async (
+  appService: AppService,
+  api: DriveApi,
+  scan: DriveScanResult,
+  hashes: string[],
+): Promise<void> => {
+  const driveBooks = new Map(scan.books.map((b) => [driveBookHash(b.folderId), b]));
+  const covers = new Map<string, Pick<Book, 'coverHash' | 'coverImageUrl'>>();
+  const queue = [...hashes];
+  const worker = async () => {
+    for (let hash = queue.shift(); hash; hash = queue.shift()) {
+      const stub = useLibraryStore.getState().library.find((b) => b.hash === hash);
+      const driveBook = driveBooks.get(hash);
+      if (!stub || !driveBook) continue;
+      try {
+        if (!(await appService.exists(getCoverFilename(stub), 'Books'))) {
+          const bytes = await loadCoverBytes(api, driveBook);
+          if (!bytes) continue;
+          await appService.writeFile(getCoverFilename(stub), 'Books', toArrayBuffer(bytes));
+        }
+        covers.set(hash, {
+          coverHash: await appService.computeCoverHash(stub),
+          coverImageUrl: await appService.generateCoverImageUrl(stub),
+        });
+      } catch (error) {
+        console.warn('[DriveLibrary] cover fetch failed', error);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: COVER_CONCURRENCY }, worker));
+  if (!covers.size) return;
+  const books = useLibraryStore
+    .getState()
+    .library.map((b) => (covers.has(b.hash) ? { ...b, ...covers.get(b.hash) } : b));
+  await saveLibrary(appService, books);
+};
+
+const errorMessage = (error: unknown): string =>
+  (error instanceof Error && error.message) || String(error);
+
+const runDriveSync = async (appService: AppService, force: boolean): Promise<DriveSyncOutcome> => {
+  const status = useDriveLibraryStore.getState();
+  const finish = (outcome: DriveSyncOutcome): DriveSyncOutcome => {
+    status.setLastOutcome(outcome);
+    return outcome;
+  };
+  const connection = await getGoogleConnectionState();
+  if (!connection.connected) return finish({ status: 'not-connected' });
+  if (!connection.driveReadonly) return finish({ status: 'needs-drive-access' });
+  if (!(await isVaultMembershipCurrent())) {
+    await removeDriveLibrary(appService);
+    return finish({ status: 'not-member' });
+  }
+  const folder = useSettingsStore.getState().settings.googleDrive?.library;
+  if (!folder?.folderId) return finish({ status: 'no-folder' });
+  if (!force && folder.lastScanAt && Date.now() - folder.lastScanAt < AUTO_RESCAN_MS) {
+    const books = useLibraryStore
+      .getState()
+      .library.filter((b) => isDriveBook(b) && !b.deletedAt).length;
+    return finish({ status: 'ok', books, hadErrors: !!folder.lastScanError });
+  }
+
+  status.setScanning(true);
+  try {
+    const api = createDriveApi();
+    let scan: DriveScanResult;
+    try {
+      scan = await scanDriveLibrary(api, folder.folderId, {
+        onProgress: (count) => status.setFoldersVisited(count),
+      });
+    } catch (error) {
+      // The root or the token failed: the shelf is left exactly as it was.
+      const message = errorMessage(error);
+      await saveLibrarySettings({ lastScanError: message });
+      return finish({ status: 'error', message });
+    }
+    const textStore = appTextStore(appService);
+    const prev = await loadScanCache(textStore);
+    const now = Date.now();
+    const applied = applyDriveScan(scan, useLibraryStore.getState().library, now, prev);
+    await saveLibrary(appService, applied.books);
+    await fetchCovers(appService, api, scan, applied.coversNeeded);
+    await saveScanCache(textStore, {
+      version: 1,
+      scannedAt: now,
+      scan,
+      appliedGroups: applied.appliedGroups,
+      scanTombstones: applied.scanTombstones,
+      mp4: prev?.mp4 ?? {},
+    });
+    const hadErrors = scan.failedFolderIds.length > 0;
+    await saveLibrarySettings({
+      lastScanAt: now,
+      lastScanError: hadErrors
+        ? (scan.errorMessages[0] ?? 'Some folders could not be read')
+        : undefined,
+    });
+    return finish({ status: 'ok', books: scan.books.length, hadErrors });
+  } catch (error) {
+    return finish({ status: 'error', message: errorMessage(error) });
+  } finally {
+    status.setScanning(false);
+  }
+};
+
+let inflight: Promise<DriveSyncOutcome> | null = null;
 
 /**
  * Scan the library folder and update the shelf, covers and scan cache.
  * Single-flight; updates useDriveLibraryStore while it runs. `force` skips the
  * auto-rescan throttle.
  */
-export const syncDriveLibrary = async (
-  _appService: AppService,
-  _opts?: { force?: boolean },
+export const syncDriveLibrary = (
+  appService: AppService,
+  opts?: { force?: boolean },
 ): Promise<DriveSyncOutcome> => {
-  throw new Error('syncDriveLibrary: not implemented');
+  inflight ??= runDriveSync(appService, !!opts?.force).finally(() => {
+    inflight = null;
+  });
+  return inflight;
 };
 
 /**
@@ -54,11 +350,61 @@ export const syncDriveLibrary = async (
  * status, or an audio position) onto its stub, so the shelf shows it. The
  * library page calls it when it loads.
  */
-export const mirrorDriveProgress = async (_appService: AppService): Promise<void> => {
-  throw new Error('mirrorDriveProgress: not implemented');
+export const mirrorDriveProgress = async (appService: AppService): Promise<void> => {
+  const states = await loadDriveBookStates(appService);
+  const library = useLibraryStore.getState().library;
+  const byHash = new Map(library.map((b) => [b.hash, b]));
+  let changed = false;
+  const books = library.map((book) => {
+    const state = isDriveBook(book) && !book.deletedAt ? states[book.hash] : undefined;
+    const last = state?.lastEdition;
+    let mirrored: Partial<Book> | null = null;
+    if (last?.kind === 'epub') {
+      const copy = byHash.get(driveCopyHash(last.key));
+      if (copy && !copy.deletedAt && copy.progress) {
+        mirrored = {
+          progress: copy.progress,
+          duration: undefined,
+          ...(copy.readingStatus ? { readingStatus: copy.readingStatus } : {}),
+        };
+      }
+    } else if (last?.kind === 'audio') {
+      const position = state?.audio?.[last.key];
+      if (position) {
+        mirrored = {
+          progress: [Math.round(position.positionSec), Math.round(position.durationSec)],
+          duration: position.durationSec,
+        };
+      }
+    }
+    if (
+      !mirrored ||
+      Object.entries(mirrored).every(([key, value]) => sameValue(book[key as keyof Book], value))
+    ) {
+      return book;
+    }
+    changed = true;
+    return { ...book, ...mirrored };
+  });
+  if (changed) await saveLibrary(appService, books);
 };
 
 /** Remove every Drive stub and copy (records and files) and the scan cache. */
-export const removeDriveLibrary = async (_appService: AppService): Promise<void> => {
-  throw new Error('removeDriveLibrary: not implemented');
+export const removeDriveLibrary = async (appService: AppService): Promise<void> => {
+  const drive = useLibraryStore.getState().library.filter(isDriveRecord);
+  for (const book of drive) {
+    await appService.deleteDir(getDir(book), 'Books', true).catch(() => {});
+  }
+  for (const path of [SCAN_CACHE_PATH, DRIVE_STATE_PATH]) {
+    if (await appService.exists(path, DRIVE_LIBRARY_BASE_DIR)) {
+      await appService.deleteFile(path, DRIVE_LIBRARY_BASE_DIR);
+    }
+  }
+  // Hard removal, no tombstones: file sync never sees Drive records.
+  if (drive.length) {
+    await saveLibrary(
+      appService,
+      useLibraryStore.getState().library.filter((b) => !isDriveRecord(b)),
+    );
+  }
 };

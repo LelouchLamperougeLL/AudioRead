@@ -1,13 +1,14 @@
 /**
- * Per-book Drive state kept in the app data dir: the last edition used, each
- * audio edition's position, and the version stamp of each downloaded copy.
- *
- * CONTRACT STUB written by the lead: the integration engineer implements it
- * (and may add functions); setLastEdition is what the picker calls before it
+ * Per-book Drive state kept in the app data dir (`drive-library/state.json`):
+ * the last edition used, each audio edition's position, and the version stamp
+ * of each downloaded copy. setLastEdition is what the picker calls before it
  * opens the reader or /player.
  */
 import type { AppService } from '@/types/system';
 import type { DriveEditionRef } from './editions';
+import { appTextStore } from './scanCache';
+
+export const DRIVE_STATE_PATH = 'drive-library/state.json';
 
 export interface DriveAudioPosition {
   positionSec: number;
@@ -15,36 +16,113 @@ export interface DriveAudioPosition {
   updatedAt: number;
 }
 
-export const setLastEdition = async (
-  _appService: AppService,
-  _stubHash: string,
-  _edition: DriveEditionRef,
-): Promise<void> => {
-  throw new Error('setLastEdition: not implemented');
+/** The Drive version a downloaded copy was made from. */
+export interface DriveCopyStamp {
+  modifiedTime?: string;
+  md5Checksum?: string;
+}
+
+export interface DriveBookState {
+  lastEdition?: DriveEditionRef;
+  /** Keyed by DriveAudioEdition.key. */
+  audio?: Record<string, DriveAudioPosition>;
+  /** Keyed by DriveEpubEdition.key. */
+  copies?: Record<string, DriveCopyStamp>;
+}
+
+interface DriveStateFile {
+  version: 1;
+  books: Record<string, DriveBookState>;
+}
+
+const loadFile = async (appService: AppService): Promise<DriveStateFile> => {
+  const text = await appTextStore(appService).read(DRIVE_STATE_PATH);
+  try {
+    const file = text ? (JSON.parse(text) as DriveStateFile | null) : null;
+    if (file?.version === 1 && file.books) return file;
+  } catch {
+    // Unreadable state starts over.
+  }
+  return { version: 1, books: {} };
 };
 
-export const getLastEdition = async (
-  _appService: AppService,
-  _stubHash: string,
-): Promise<DriveEditionRef | null> => {
-  throw new Error('getLastEdition: not implemented');
+// Read-modify-write runs one at a time, so the player's position saves and the
+// picker's edition choice never drop each other.
+let pending: Promise<unknown> = Promise.resolve();
+
+const updateBookState = (
+  appService: AppService,
+  stubHash: string,
+  change: (state: DriveBookState) => DriveBookState,
+): Promise<void> => {
+  const run = pending.then(async () => {
+    const file = await loadFile(appService);
+    file.books[stubHash] = change(file.books[stubHash] ?? {});
+    await appTextStore(appService).write(DRIVE_STATE_PATH, JSON.stringify(file));
+  });
+  pending = run.catch(() => {});
+  return run;
 };
+
+/** Every Drive book's state, keyed by stub hash. */
+export const loadDriveBookStates = async (
+  appService: AppService,
+): Promise<Record<string, DriveBookState>> => {
+  await pending;
+  return (await loadFile(appService)).books;
+};
+
+export const getDriveBookState = async (
+  appService: AppService,
+  stubHash: string,
+): Promise<DriveBookState> => (await loadDriveBookStates(appService))[stubHash] ?? {};
+
+export const setLastEdition = (
+  appService: AppService,
+  stubHash: string,
+  edition: DriveEditionRef,
+): Promise<void> => updateBookState(appService, stubHash, (s) => ({ ...s, lastEdition: edition }));
+
+export const getLastEdition = async (
+  appService: AppService,
+  stubHash: string,
+): Promise<DriveEditionRef | null> =>
+  (await getDriveBookState(appService, stubHash)).lastEdition ?? null;
 
 /** An audio edition's saved position (the player reads it at open). */
 export const getAudioPosition = async (
-  _appService: AppService,
-  _stubHash: string,
-  _editionKey: string,
-): Promise<DriveAudioPosition | null> => {
-  throw new Error('getAudioPosition: not implemented');
-};
+  appService: AppService,
+  stubHash: string,
+  editionKey: string,
+): Promise<DriveAudioPosition | null> =>
+  (await getDriveBookState(appService, stubHash)).audio?.[editionKey] ?? null;
 
 /** Save an audio edition's position (the player calls it, throttled). */
-export const saveAudioPosition = async (
-  _appService: AppService,
-  _stubHash: string,
-  _editionKey: string,
-  _position: Omit<DriveAudioPosition, 'updatedAt'>,
-): Promise<void> => {
-  throw new Error('saveAudioPosition: not implemented');
-};
+export const saveAudioPosition = (
+  appService: AppService,
+  stubHash: string,
+  editionKey: string,
+  position: Omit<DriveAudioPosition, 'updatedAt'>,
+): Promise<void> =>
+  updateBookState(appService, stubHash, (s) => ({
+    ...s,
+    audio: { ...s.audio, [editionKey]: { ...position, updatedAt: Date.now() } },
+  }));
+
+export const getCopyStamp = async (
+  appService: AppService,
+  stubHash: string,
+  epubKey: string,
+): Promise<DriveCopyStamp | null> =>
+  (await getDriveBookState(appService, stubHash)).copies?.[epubKey] ?? null;
+
+export const setCopyStamp = (
+  appService: AppService,
+  stubHash: string,
+  epubKey: string,
+  stamp: DriveCopyStamp,
+): Promise<void> =>
+  updateBookState(appService, stubHash, (s) => ({
+    ...s,
+    copies: { ...s.copies, [epubKey]: stamp },
+  }));

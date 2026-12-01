@@ -1,0 +1,402 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+
+import type { Book } from '@/types/book';
+import type { DriveApi } from '@/services/driveLibrary/driveApi';
+import { md5Fingerprint } from '@/utils/md5';
+import { driveBookHash, driveCopyHash } from '@/utils/drive';
+import { book, cacheOf, createFakeAppService, driveBook, media, scanOf } from './driveTestUtils';
+
+const h = vi.hoisted(() => {
+  const state = { settings: {} as { googleDrive?: Record<string, unknown> } };
+  const store = {
+    getState: () => ({
+      settings: state.settings,
+      setSettings: (next: typeof state.settings) => {
+        state.settings = next;
+      },
+      saveSettings: async () => {},
+    }),
+  };
+  return { state, store };
+});
+
+vi.mock('@/store/settingsStore', () => ({ useSettingsStore: h.store }));
+vi.mock('@/services/sync/providers/gdrive/googleConnection', () => ({
+  getGoogleConnectionState: vi.fn(),
+  isVaultMembershipCurrent: vi.fn(),
+}));
+vi.mock('@/services/driveLibrary/client', () => ({ createDriveApi: vi.fn() }));
+vi.mock('@/services/driveLibrary/scanner', () => ({ scanDriveLibrary: vi.fn() }));
+vi.mock('@/services/driveLibrary/mp4', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/driveLibrary/mp4')>()),
+  extractCoverArt: vi.fn(),
+}));
+
+import {
+  getGoogleConnectionState,
+  isVaultMembershipCurrent,
+} from '@/services/sync/providers/gdrive/googleConnection';
+import { createDriveApi } from '@/services/driveLibrary/client';
+import { scanDriveLibrary } from '@/services/driveLibrary/scanner';
+import { extractCoverArt } from '@/services/driveLibrary/mp4';
+import {
+  applyDriveScan,
+  mirrorDriveProgress,
+  removeDriveLibrary,
+  syncDriveLibrary,
+} from '@/services/driveLibrary/library';
+import { appTextStore, loadScanCache, saveScanCache } from '@/services/driveLibrary/scanCache';
+import { saveAudioPosition, setLastEdition } from '@/services/driveLibrary/state';
+import { useDriveLibraryStore } from '@/store/driveLibraryStore';
+import { useLibraryStore } from '@/store/libraryStore';
+
+const NOW = 1_000_000;
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+const find = (books: Book[], folderId: string) =>
+  books.find((b) => b.hash === driveBookHash(folderId))!;
+const stub = (folderId: string, overrides: Partial<Book> = {}) =>
+  book(driveBookHash(folderId), {
+    format: 'GDRIVE',
+    filePath: `gdrive://${folderId}`,
+    ...overrides,
+  });
+
+describe('applyDriveScan', () => {
+  test('creates a grouped stub per Drive book with display names and series order', () => {
+    const series = { seriesPath: ['Cosmere', 'The Stormlight Archive'], ancestorIds: ['s1', 's2'] };
+    const scan = scanOf([
+      driveBook('f1', 'The Way of Kings', {
+        ...series,
+        cover: { fileId: 'c1', thumbnailLink: 'https://lh3.googleusercontent.com/x=s220' },
+      }),
+      driveBook('f2', 'Words of Radiance', series),
+      driveBook('f3', 'Mistborn꞉ The Final Empire', { author: 'Sanderson꞉ B' }),
+    ]);
+    const local = book('local1');
+    const result = applyDriveScan(scan, [local], NOW);
+
+    expect(result.books[0]).toBe(local);
+    expect(find(result.books, 'f1')).toMatchObject({
+      format: 'GDRIVE',
+      filePath: 'gdrive://f1',
+      title: 'The Way of Kings',
+      author: 'Brandon Sanderson',
+      groupName: 'Cosmere/The Stormlight Archive',
+      groupId: md5Fingerprint('Cosmere/The Stormlight Archive'),
+      createdAt: NOW,
+      updatedAt: NOW,
+      metadata: {
+        title: 'The Way of Kings',
+        author: 'Brandon Sanderson',
+        series: 'The Stormlight Archive',
+        seriesIndex: 1,
+      },
+    });
+    expect(find(result.books, 'f2').metadata).toMatchObject({ seriesIndex: 2 });
+    const f3 = find(result.books, 'f3');
+    expect(f3).toMatchObject({ title: 'Mistborn: The Final Empire', author: 'Sanderson: B' });
+    expect(f3.groupName).toBeUndefined();
+    expect(f3.metadata?.series).toBeUndefined();
+    expect(result.coversNeeded).toEqual([driveBookHash('f1')]);
+    expect(result.appliedGroups).toEqual({
+      f1: 'Cosmere/The Stormlight Archive',
+      f2: 'Cosmere/The Stormlight Archive',
+      f3: '',
+    });
+  });
+
+  test('keeps a "/" inside a series title from adding a group level', () => {
+    const scan = scanOf([
+      driveBook('f1', 'Book', {
+        seriesPath: ['AC/DC Tales', 'Fate∕Zero'],
+        ancestorIds: ['a', 'b'],
+      }),
+    ]);
+    const [created] = applyDriveScan(scan, [], NOW).books;
+    expect(created!.groupName).toBe('AC∕DC Tales/Fate∕Zero');
+    expect(created!.metadata?.series).toBe('Fate/Zero');
+  });
+
+  test('updates an existing stub in place and leaves an unchanged one alone', () => {
+    const first = applyDriveScan(scanOf([driveBook('f1', 'Old'), driveBook('f2', 'Same')]), [], 10);
+    const prev = cacheOf(scanOf([]), { appliedGroups: first.appliedGroups });
+    const second = applyDriveScan(
+      scanOf([driveBook('f1', 'New'), driveBook('f2', 'Same')]),
+      first.books,
+      NOW,
+      prev,
+    );
+    expect(second.books).toHaveLength(2);
+    expect(find(second.books, 'f1')).toMatchObject({
+      title: 'New',
+      createdAt: 10,
+      updatedAt: NOW,
+      metadata: { title: 'New' },
+    });
+    expect(find(second.books, 'f2').updatedAt).toBe(10);
+  });
+
+  test('re-applies the series group only when the Drive series path changed', () => {
+    const inOld = driveBook('f1', 'B', { seriesPath: ['Old'], ancestorIds: ['s1'] });
+    const created = applyDriveScan(scanOf([inOld]), [], 10);
+    const regrouped = created.books.map((b) => ({
+      ...b,
+      groupName: 'Favourites',
+      groupId: md5Fingerprint('Favourites'),
+    }));
+    const prev = cacheOf(scanOf([inOld]), { appliedGroups: created.appliedGroups });
+
+    const same = applyDriveScan(scanOf([inOld]), regrouped, NOW, prev);
+    expect(same.books[0]!.groupName).toBe('Favourites');
+
+    const inNew = driveBook('f1', 'B', { seriesPath: ['New'], ancestorIds: ['s9'] });
+    const moved = applyDriveScan(scanOf([inNew]), regrouped, NOW, prev);
+    expect(moved.books[0]).toMatchObject({ groupName: 'New', groupId: md5Fingerprint('New') });
+    expect(moved.appliedGroups).toEqual({ f1: 'New' });
+  });
+
+  describe('tombstones', () => {
+    const prevScan = scanOf([
+      driveBook('f1', 'A'),
+      driveBook('f2', 'B', { seriesPath: ['S'], ancestorIds: ['s1'] }),
+    ]);
+    const initial = applyDriveScan(prevScan, [], 10);
+    const prev = cacheOf(prevScan, { appliedGroups: initial.appliedGroups });
+
+    test('tombstones a stub whose folder vanished and records it as scan-made', () => {
+      const result = applyDriveScan(scanOf([driveBook('f1', 'A')]), initial.books, NOW, prev);
+      expect(find(result.books, 'f2').deletedAt).toBe(NOW);
+      expect(find(result.books, 'f1').deletedAt).toBeFalsy();
+      expect(result.scanTombstones).toEqual([driveBookHash('f2')]);
+    });
+
+    test('never tombstones a stub whose folder or an ancestor failed to list', () => {
+      for (const failed of ['s1', 'f2']) {
+        const result = applyDriveScan(
+          scanOf([driveBook('f1', 'A')], { failedFolderIds: [failed] }),
+          initial.books,
+          NOW,
+          prev,
+        );
+        expect(find(result.books, 'f2').deletedAt).toBeFalsy();
+        expect(result.scanTombstones).toEqual([]);
+      }
+    });
+
+    test('keeps a stub the user deleted deleted', () => {
+      const deleted = initial.books.map((b) =>
+        b.hash === driveBookHash('f1') ? { ...b, title: 'Kept', deletedAt: 50 } : b,
+      );
+      const result = applyDriveScan(prevScan, deleted, NOW, prev);
+      expect(find(result.books, 'f1')).toMatchObject({ deletedAt: 50, title: 'Kept' });
+    });
+
+    test('revives a tombstone the scan itself made', () => {
+      const vanished = applyDriveScan(scanOf([driveBook('f1', 'A')]), initial.books, 20, prev);
+      const back = applyDriveScan(
+        prevScan,
+        vanished.books,
+        NOW,
+        cacheOf(scanOf([driveBook('f1', 'A')]), {
+          appliedGroups: vanished.appliedGroups,
+          scanTombstones: vanished.scanTombstones,
+        }),
+      );
+      expect(find(back.books, 'f2').deletedAt).toBeNull();
+      expect(back.scanTombstones).toEqual([]);
+    });
+  });
+});
+
+describe('Drive library service', () => {
+  const CONNECTED = {
+    connected: true,
+    clientSource: 'built-in' as const,
+    driveFile: true,
+    driveReadonly: true,
+    accountLabel: 'member@example.com',
+  };
+  const api = { download: vi.fn(), readRange: vi.fn() };
+  const fetchMock = vi.fn();
+  let fake: ReturnType<typeof createFakeAppService>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fake = createFakeAppService();
+    useLibraryStore.getState().setLibrary([]);
+    useDriveLibraryStore.setState({ scanning: false, foldersVisited: 0, lastOutcome: null });
+    h.state.settings = { googleDrive: { library: { folderId: 'root', folderName: 'Audiobooks' } } };
+    vi.mocked(getGoogleConnectionState).mockResolvedValue(CONNECTED);
+    vi.mocked(isVaultMembershipCurrent).mockResolvedValue(true);
+    vi.mocked(createDriveApi).mockReturnValue(api as unknown as DriveApi);
+    fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => PNG.slice().buffer });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  const libraryState = () => h.state.settings.googleDrive?.['library'] as Record<string, unknown>;
+
+  test('reports not-connected and needs-drive-access without scanning', async () => {
+    vi.mocked(getGoogleConnectionState).mockResolvedValueOnce({ ...CONNECTED, connected: false });
+    expect(await syncDriveLibrary(fake.appService)).toEqual({ status: 'not-connected' });
+    vi.mocked(getGoogleConnectionState).mockResolvedValueOnce({
+      ...CONNECTED,
+      driveReadonly: false,
+    });
+    expect(await syncDriveLibrary(fake.appService)).toEqual({ status: 'needs-drive-access' });
+    expect(scanDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  test('a removed member loses the Drive shelf (not-member)', async () => {
+    const local = book('n1');
+    useLibraryStore.getState().setLibrary([local, stub('f1')]);
+    vi.mocked(isVaultMembershipCurrent).mockResolvedValue(false);
+    expect(await syncDriveLibrary(fake.appService)).toEqual({ status: 'not-member' });
+    expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
+    expect(scanDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  test('reports no-folder when no library folder is set', async () => {
+    h.state.settings = { googleDrive: {} };
+    expect(await syncDriveLibrary(fake.appService)).toEqual({ status: 'no-folder' });
+  });
+
+  test('ok: saves the stubs, fetches the cover without a token, writes cache and settings', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue(
+      scanOf([
+        driveBook('f1', 'A', {
+          cover: { fileId: 'c1', thumbnailLink: 'https://lh3.googleusercontent.com/abc=s220' },
+        }),
+      ]),
+    );
+    const outcome = await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(outcome).toEqual({ status: 'ok', books: 1, hadErrors: false });
+    const created = find(useLibraryStore.getState().library, 'f1');
+    expect(created).toMatchObject({
+      coverHash: `cover-${created.hash}`,
+      coverImageUrl: `blob:${created.hash}`,
+    });
+    expect(fake.files.has(fake.key(`${created.hash}/cover.png`, 'Books'))).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('https://lh3.googleusercontent.com/abc=s800');
+    expect(JSON.stringify(init ?? {})).not.toContain('Bearer');
+    expect(api.download).not.toHaveBeenCalled();
+    expect(fake.saved.at(-1)).toEqual(useLibraryStore.getState().library);
+    const cache = await loadScanCache(appTextStore(fake.appService));
+    expect(cache).toMatchObject({ appliedGroups: { f1: '' }, scanTombstones: [] });
+    expect(cache?.scan.books).toHaveLength(1);
+    expect(libraryState()).toMatchObject({ lastScanAt: expect.any(Number) });
+    expect(libraryState()['lastScanError']).toBeUndefined();
+    expect(useDriveLibraryStore.getState()).toMatchObject({
+      scanning: false,
+      lastOutcome: outcome,
+    });
+  });
+
+  test('falls back to the cover file, then to the first M4B covr', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    api.download.mockResolvedValue(PNG);
+    const m4b = media('m1', 'A.m4b', { mimeType: 'audio/mp4' });
+    vi.mocked(extractCoverArt).mockImplementation(async (reader) => {
+      await reader(0, 8);
+      return PNG;
+    });
+    vi.mocked(scanDriveLibrary).mockResolvedValue(
+      scanOf([
+        driveBook('f1', 'A', { cover: { fileId: 'c1', thumbnailLink: 'https://lh3.x/a=s220' } }),
+        driveBook('f2', 'B', {
+          audio: [{ key: 'm1', type: 'single', label: 'N', tracks: [m4b], totalSize: 100 }],
+        }),
+      ]),
+    );
+    await syncDriveLibrary(fake.appService, { force: true });
+    expect(api.download).toHaveBeenCalledWith('c1');
+    expect(api.readRange).toHaveBeenCalledWith('m1', 0, 8);
+    const library = useLibraryStore.getState().library;
+    expect(find(library, 'f1').coverHash).toBeTruthy();
+    expect(find(library, 'f2').coverHash).toBeTruthy();
+  });
+
+  test('a scanner throw applies nothing and records the error', async () => {
+    const local = book('n1');
+    useLibraryStore.getState().setLibrary([local]);
+    vi.mocked(scanDriveLibrary).mockRejectedValue(new Error('Drive root unreachable'));
+    const outcome = await syncDriveLibrary(fake.appService, { force: true });
+    expect(outcome).toEqual({ status: 'error', message: 'Drive root unreachable' });
+    expect(useLibraryStore.getState().library).toEqual([local]);
+    expect(fake.saved).toEqual([]);
+    expect(libraryState()).toMatchObject({ lastScanError: 'Drive root unreachable' });
+    expect(libraryState()['lastScanAt']).toBeUndefined();
+    expect(useDriveLibraryStore.getState()).toMatchObject({
+      scanning: false,
+      lastOutcome: outcome,
+    });
+  });
+
+  test('throttles automatic rescans for 12 hours unless forced', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([]));
+    const lib = { folderId: 'root', folderName: 'Audiobooks' };
+    h.state.settings = { googleDrive: { library: { ...lib, lastScanAt: Date.now() - 3_600_000 } } };
+    expect(await syncDriveLibrary(fake.appService)).toMatchObject({ status: 'ok' });
+    expect(scanDriveLibrary).not.toHaveBeenCalled();
+    await syncDriveLibrary(fake.appService, { force: true });
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    h.state.settings = {
+      googleDrive: { library: { ...lib, lastScanAt: Date.now() - 13 * 3_600_000 } },
+    };
+    await syncDriveLibrary(fake.appService);
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+  });
+
+  test('is single-flight', async () => {
+    let finish: (value: ReturnType<typeof scanOf>) => void = () => {};
+    vi.mocked(scanDriveLibrary).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const first = syncDriveLibrary(fake.appService, { force: true });
+    const second = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+    finish(scanOf([driveBook('f1', 'A')]));
+    expect(await first).toBe(await second);
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  test('mirrorDriveProgress copies the last edition progress onto each stub', async () => {
+    const epubStub = stub('fa');
+    const audioStub = stub('fb');
+    const copy = book(driveCopyHash('fa-epub'), {
+      driveBook: epubStub.hash,
+      progress: [5, 100],
+      readingStatus: 'reading',
+    });
+    useLibraryStore.getState().setLibrary([epubStub, audioStub, copy]);
+    await setLastEdition(fake.appService, epubStub.hash, { kind: 'epub', key: 'fa-epub' });
+    await setLastEdition(fake.appService, audioStub.hash, { kind: 'audio', key: 'm1' });
+    await saveAudioPosition(fake.appService, audioStub.hash, 'm1', {
+      positionSec: 600.4,
+      durationSec: 3600,
+    });
+
+    await mirrorDriveProgress(fake.appService);
+    const library = useLibraryStore.getState().library;
+    expect(find(library, 'fa')).toMatchObject({ progress: [5, 100], readingStatus: 'reading' });
+    expect(find(library, 'fb')).toMatchObject({ progress: [600, 3600], duration: 3600 });
+    expect(fake.saved).toHaveLength(1);
+  });
+
+  test('removeDriveLibrary hard-removes Drive stubs, copies, their folders, cache and state', async () => {
+    const local = book('n1');
+    const live = stub('f1');
+    const tomb = stub('f2', { deletedAt: 5 });
+    const copy = book(driveCopyHash('e1'), { driveBook: live.hash });
+    useLibraryStore.getState().setLibrary([local, live, tomb, copy]);
+    fake.files.set(fake.key('n1/n1.epub', 'Books'), 'x');
+    fake.files.set(fake.key(`${live.hash}/cover.png`, 'Books'), 'x');
+    fake.files.set(fake.key(`${copy.hash}/copy.epub`, 'Books'), 'x');
+    await saveScanCache(appTextStore(fake.appService), cacheOf(scanOf([])));
+    await setLastEdition(fake.appService, live.hash, { kind: 'epub', key: 'e1' });
+
+    await removeDriveLibrary(fake.appService);
+    expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
+    expect(fake.saved.at(-1)?.map((b) => b.hash)).toEqual(['n1']);
+    expect([...fake.files.keys()]).toEqual([fake.key('n1/n1.epub', 'Books')]);
+  });
+});
