@@ -145,7 +145,10 @@ import ModalPortal from '@/components/ModalPortal';
 import TransferQueuePanel from './components/TransferQueuePanel';
 import DriveEditionPicker from './components/DriveEditionPicker';
 import GoogleAccountDialog from '@/components/settings/integrations/GoogleAccountDialog';
-import { runDriveLibrarySync } from '@/components/settings/integrations/driveLibraryActions';
+import {
+  canScanDriveLibrary,
+  runDriveLibrarySync,
+} from '@/components/settings/integrations/driveLibraryActions';
 import { mirrorDriveProgress, syncDriveLibrary } from '@/services/driveLibrary/library';
 import { getGoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
 
@@ -700,12 +703,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     return false;
   };
 
-  // Import → Google Drive: rescan a ready Drive library, else ask for the
-  // Google account first (the prompt scans after it connects).
+  // Import → Google Drive: scan when Google is connected with drive.readonly (a
+  // missing folder is sent to Settings), else ask for the Google account first
+  // (the prompt scans after it connects).
   const handleImportFromGoogleDrive = async () => {
     const state = await getGoogleConnectionState().catch(() => null);
-    const folderId = useSettingsStore.getState().settings.googleDrive?.library?.folderId;
-    if (state?.connected && state.driveReadonly && folderId) {
+    if (canScanDriveLibrary(state)) {
       await runDriveLibrarySync(appService, _);
     } else {
       setShowGoogleAccount(true);

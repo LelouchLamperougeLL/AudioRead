@@ -37,11 +37,60 @@ const retryAfterMs = (header: string | null): number | null => {
   return Number.isFinite(seconds) ? Math.min(10_000, Math.max(500, seconds * 1000)) : null;
 };
 
-const toError = async (res: Response, prefix: string) =>
+const toError = async (res: Response, prefix: string, body?: string) =>
   new DriveApiError(
     res.status,
-    `${prefix} (${res.status}): ${(await res.text().catch(() => '')).slice(0, 300)}`,
+    `${prefix} (${res.status}): ${(body ?? (await res.text().catch(() => ''))).slice(0, 300)}`,
   );
+
+/** A fetch rejection worth retrying; keeps the original thrown value for the final attempt. */
+class TransportError {
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    this.cause = cause;
+  }
+}
+
+const errorMessage = (e: unknown) => (typeof e === 'string' ? e : ((e as Error)?.message ?? ''));
+
+/** Aborts and the Tauri HTTP plugin's "Request cancelled" are deliberate, not network failures. */
+const isCancel = (e: unknown, signal?: AbortSignal | null) =>
+  !!signal?.aborted ||
+  (e as { name?: string } | null)?.name === 'AbortError' ||
+  /request cancell?ed/i.test(errorMessage(e));
+
+const RATE_LIMIT_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded']);
+
+const isRateLimitBody = (body: string): boolean => {
+  try {
+    const error = (
+      JSON.parse(body) as { error?: { status?: string; errors?: { reason?: string }[] } }
+    ).error;
+    return (
+      RATE_LIMIT_REASONS.has(error?.status ?? '') ||
+      !!error?.errors?.some((e) => RATE_LIMIT_REASONS.has(e.reason ?? ''))
+    );
+  } catch {
+    return false;
+  }
+};
+
+/** At most `length` bytes of the stream, then cancels it so the rest is not downloaded. */
+const readUpTo = async (res: Response, length: number): Promise<Uint8Array> => {
+  if (!res.body) return new Uint8Array(await res.arrayBuffer()).slice(0, length);
+  const reader = res.body.getReader();
+  const out = new Uint8Array(length);
+  let filled = 0;
+  while (filled < length) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const take = Math.min(value.length, length - filled);
+    out.set(value.subarray(0, take), filled);
+    filled += take;
+  }
+  await reader.cancel().catch(() => {});
+  return out.slice(0, filled);
+};
 
 const FOLDER_URL_ID = /\/folders\/([A-Za-z0-9_-]{10,})/;
 const ID_PARAM = /[?&]id=([A-Za-z0-9_-]{10,})/;
@@ -108,7 +157,19 @@ export class DriveApi {
     const res = await this.send(this.mediaUrl(fileId), {
       headers: { Range: `bytes=${offset}-${offset + length - 1}` },
     });
+    if (res.status === 416) return new Uint8Array(0);
     if (!res.ok) throw await toError(res, 'Drive range read failed');
+    if (res.status === 200) {
+      // The server ignored Range and is sending the whole file.
+      if (offset > 0) {
+        await res.body?.cancel().catch(() => {});
+        throw new DriveApiError(
+          200,
+          'Drive range read failed (200): server ignored the Range header',
+        );
+      }
+      return readUpTo(res, length);
+    }
     return new Uint8Array(await res.arrayBuffer());
   }
 
@@ -146,35 +207,53 @@ export class DriveApi {
   }
 
   /** Adds the Bearer token for www.googleapis.com only; on 401 retries once with a refreshed token. */
-  private async send(url: string, init: RequestInit): Promise<Response> {
-    if (!isTokenHost(url)) return this.deps.fetchFn(url, init);
+  private async send(url: string, init: RequestInit, retryable = false): Promise<Response> {
+    // With `retryable`, fetch rejections other than cancellations surface as TransportError.
+    const fetchOnce = async (input: RequestInit) => {
+      try {
+        return await this.deps.fetchFn(url, input);
+      } catch (e) {
+        const deliberate = e instanceof DriveApiError || isCancel(e, init.signal);
+        throw retryable && !deliberate ? new TransportError(e) : e;
+      }
+    };
+    if (!isTokenHost(url)) return fetchOnce(init);
     const attempt = async (forceRefresh: boolean) => {
       const token = await (forceRefresh
         ? this.deps.getAccessToken({ forceRefresh: true })
         : this.deps.getAccessToken());
       const headers = new Headers(init.headers);
       headers.set('Authorization', `Bearer ${token}`);
-      return this.deps.fetchFn(url, { ...init, headers });
+      return fetchOnce({ ...init, headers });
     };
     const res = await attempt(false);
     return res.status === 401 ? attempt(true) : res;
   }
 
-  /** JSON GET retried on network errors and 429/5xx (4 attempts, Retry-After or 500/1000/2000 ms). */
+  /** JSON GET retried on network errors, 429/5xx and rate-limit 403s (4 attempts, Retry-After or 500/1000/2000 ms). */
   private async getJson<T>(url: string, errorPrefix: string): Promise<T> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     for (let attempt = 0; ; attempt++) {
       const last = attempt >= MAX_ATTEMPTS - 1;
       let res: Response;
       try {
-        res = await this.send(url, {});
+        res = await this.send(url, {}, true);
       } catch (e) {
-        // fetch rejects with a TypeError on network failure.
-        if (last || !(e instanceof TypeError)) throw e;
+        // fetch rejects with a TypeError, a string or a plain Error depending on the transport.
+        if (!(e instanceof TransportError)) throw e;
+        if (last) throw e.cause;
         await sleep(500 * 2 ** attempt);
         continue;
       }
       if (res.ok) return (await res.json()) as T;
+      if (res.status === 403) {
+        const body = await res.text().catch(() => '');
+        if (!last && isRateLimitBody(body)) {
+          await sleep(retryAfterMs(res.headers.get('Retry-After')) ?? 500 * 2 ** attempt);
+          continue;
+        }
+        throw await toError(res, errorPrefix, body);
+      }
       if (last || !TRANSIENT_STATUSES.has(res.status)) throw await toError(res, errorPrefix);
       await sleep(retryAfterMs(res.headers.get('Retry-After')) ?? 500 * 2 ** attempt);
     }

@@ -35,7 +35,8 @@ export const appTextStore = (appService: AppService): TextStore => ({
 export const saveScanCache = (store: TextStore, cache: DriveScanCache): Promise<void> =>
   store.write(SCAN_CACHE_PATH, JSON.stringify(cache));
 
-export const mp4StampFor = (file: DriveMediaFile): string => `${file.modifiedTime}|${file.size}`;
+export const mp4StampFor = (file: DriveMediaFile): string =>
+  `${file.modifiedTime}|${file.size}|${file.md5Checksum ?? ''}`;
 
 /** The cached facts for this exact file version, else null. */
 export const cachedMp4Facts = (cache: DriveScanCache, file: DriveMediaFile): Mp4Facts | null => {

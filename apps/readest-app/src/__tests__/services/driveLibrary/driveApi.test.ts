@@ -8,14 +8,14 @@ type Call = { url: string; init: RequestInit };
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers });
 
-const setup = (responses: (Response | Error)[], baseUrl?: string) => {
+const setup = (responses: unknown[], baseUrl?: string) => {
   const calls: Call[] = [];
   const fetchFn = vi.fn(async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     const next = responses.shift();
     if (!next) throw new Error('no response queued');
-    if (next instanceof Error) throw next;
-    return next;
+    if (next instanceof Response) return next;
+    throw next;
   });
   const getAccessToken = vi.fn(async (opts?: { forceRefresh?: boolean }) =>
     opts?.forceRefresh ? 'new_token' : 'old_token',
@@ -95,6 +95,78 @@ describe('DriveApi.listChildren', () => {
     expect(sleep.mock.calls.map((c) => c[0])).toEqual([10_000, 1000, 2000]);
   });
 
+  it.each([
+    ['a string', 'error sending request for url'],
+    ['a plain Error', new Error('error sending request for url')],
+  ])('retries when the transport rejects with %s', async (_label, failure) => {
+    const { api, calls, sleep } = setup([failure, json({ files: [{ id: 'b1' }] })]);
+    expect((await api.listChildren('root_id')).map((f) => f.id)).toEqual(['b1']);
+    expect(calls).toHaveLength(2);
+    expect(sleep).toHaveBeenCalledWith(500);
+  });
+
+  it('rethrows the original rejection after the last attempt', async () => {
+    const { api, calls } = setup(['down', 'down', 'down', 'down']);
+    expect(await api.listChildren('root_id').catch((e: unknown) => e)).toBe('down');
+    expect(calls).toHaveLength(4);
+  });
+
+  it('does not retry a DriveApiError thrown by the transport', async () => {
+    const failure = new DriveApiError(400, 'bad');
+    const { api, calls } = setup([failure, json({ files: [] })]);
+    expect(await api.listChildren('root_id').catch((e: unknown) => e)).toBe(failure);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['an AbortError', Object.assign(new Error('aborted'), { name: 'AbortError' })],
+    ['a plugin cancel string', 'Request cancelled'],
+    ['a plugin cancel Error', new Error('Request cancelled')],
+  ])('does not retry %s', async (_label, failure) => {
+    const { api, calls } = setup([failure, json({ files: [] })]);
+    expect(await api.listChildren('root_id').catch((e: unknown) => e)).toBe(failure);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('does not retry an error thrown by getAccessToken', async () => {
+    const failure = new Error('token endpoint unreachable');
+    const calls: string[] = [];
+    const api = new DriveApi({
+      fetchFn: async (url) => {
+        calls.push(url);
+        return json({ files: [] });
+      },
+      getAccessToken: async () => {
+        throw failure;
+      },
+      sleep: async () => {},
+    });
+    expect(await api.listChildren('root_id').catch((e: unknown) => e)).toBe(failure);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['error.errors[].reason', { error: { errors: [{ reason: 'userRateLimitExceeded' }] } }],
+    ['reason rateLimitExceeded', { error: { errors: [{ reason: 'rateLimitExceeded' }] } }],
+    ['error.status', { error: { status: 'rateLimitExceeded' } }],
+  ])('retries a 403 rate limit signalled by %s', async (_label, body) => {
+    const { api, calls, sleep } = setup([json(body, 403), json({ files: [{ id: 'b1' }] })]);
+    expect((await api.listChildren('root_id')).map((f) => f.id)).toEqual(['b1']);
+    expect(calls).toHaveLength(2);
+    expect(sleep).toHaveBeenCalledWith(500);
+  });
+
+  it('throws other 403s at once', async () => {
+    const { api, calls } = setup([
+      json({ error: { errors: [{ reason: 'forbidden' }] } }, 403),
+      json({ files: [] }),
+    ]);
+    const err = (await api.listChildren('root_id').catch((e: unknown) => e)) as DriveApiError;
+    expect(err.status).toBe(403);
+    expect(err.message).toContain('forbidden');
+    expect(calls).toHaveLength(1);
+  });
+
   it('includes at most 300 characters of the error body', async () => {
     const { api } = setup([new Response('x'.repeat(400), { status: 403 })]);
     const err = (await api.listChildren('a').catch((e: unknown) => e)) as DriveApiError;
@@ -164,6 +236,45 @@ describe('DriveApi media', () => {
     expect(calls[0]!.url).toBe(api.mediaUrl('abc'));
     expect(new Headers(calls[0]!.init.headers).get('Range')).toBe('bytes=10-12');
     expect(auth(0)).toBe('Bearer old_token');
+  });
+
+  it('returns an empty array on HTTP 416', async () => {
+    const { api } = setup([new Response('range not satisfiable', { status: 416 })]);
+    expect(await api.readRange('abc', 500, 10)).toEqual(new Uint8Array(0));
+  });
+
+  const trackedBody = (chunks: number[][]) => {
+    const cancel = vi.fn();
+    const queue = [...chunks];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = queue.shift();
+        if (next) controller.enqueue(new Uint8Array(next));
+        else controller.close();
+      },
+      cancel,
+    });
+    return { body, cancel };
+  };
+
+  it('cancels the body and throws when a 200 answers a read at a non-zero offset', async () => {
+    const { body, cancel } = trackedBody([[1, 2, 3]]);
+    const { api } = setup([new Response(body, { status: 200 })]);
+    const err = (await api.readRange('abc', 10, 3).catch((e: unknown) => e)) as DriveApiError;
+    expect(err).toBeInstanceOf(DriveApiError);
+    expect(err.status).toBe(200);
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it('reads only length bytes from a 200 at offset 0, then cancels the body', async () => {
+    const { body, cancel } = trackedBody([
+      [1, 2],
+      [3, 4],
+      [5, 6],
+    ]);
+    const { api } = setup([new Response(body, { status: 200 })]);
+    expect(await api.readRange('abc', 0, 3)).toEqual(new Uint8Array([1, 2, 3]));
+    expect(cancel).toHaveBeenCalled();
   });
 
   it('returns an empty array for a non-positive length without a request', async () => {

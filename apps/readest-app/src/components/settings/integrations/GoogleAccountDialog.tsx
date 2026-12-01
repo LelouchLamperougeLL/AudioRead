@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Dialog from '@/components/Dialog';
 import ModalPortal from '@/components/ModalPortal';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { persistCloudProviderEnabled } from '@/services/sync/cloudSyncActivation';
 import {
+  DRIVE_READONLY,
   runGoogleConnect,
   type GoogleConnectResult,
 } from '@/services/sync/providers/gdrive/googleConnection';
@@ -51,6 +52,8 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // Bumped by Cancel: the sign-in it abandoned may still finish, and is then ignored.
+  const attemptRef = useRef(0);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -72,15 +75,22 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
   const handleConnected = async (result: ConnectedResult) => {
     onClose();
     onConnected?.(result);
-    if (intent === 'library') {
+    if (intent === 'sync') await persistCloudProviderEnabled(envConfig, 'gdrive', true);
+    // Settings → Connect must not leave the shelf stale when the Vault is readable.
+    if (intent === 'library' || (result.libraryRoot && result.scopes.includes(DRIVE_READONLY))) {
       await runDriveLibrarySync(appService, _);
-    } else {
-      await persistCloudProviderEnabled(envConfig, 'gdrive', true);
     }
+  };
+
+  // Cancel stays live during sign-in: it closes the dialog and drops the late result.
+  const cancel = () => {
+    attemptRef.current++;
+    onClose();
   };
 
   const connect = async () => {
     if (!canContinue) return;
+    const attempt = ++attemptRef.current;
     setBusy(true);
     setNotice(null);
     let result: GoogleConnectResult;
@@ -92,10 +102,12 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
     } catch (e) {
       // A cancelled browser sign-in or an OAuth error: quiet, and retryable.
       console.warn('[gdrive] sign-in did not finish', e);
+      if (attemptRef.current !== attempt) return;
       setNotice({ kind: 'failed' });
       setBusy(false);
       return;
     }
+    if (attemptRef.current !== attempt) return;
     setBusy(false);
     switch (result.status) {
       case 'connected':
@@ -191,12 +203,7 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
             </div>
           )}
           <div className='flex justify-end gap-2 pt-1'>
-            <button
-              type='button'
-              className='btn btn-ghost btn-sm eink-bordered'
-              onClick={onClose}
-              disabled={busy}
-            >
+            <button type='button' className='btn btn-ghost btn-sm eink-bordered' onClick={cancel}>
               {_('Cancel')}
             </button>
             <button type='submit' className='btn btn-contrast btn-sm' disabled={!canContinue}>

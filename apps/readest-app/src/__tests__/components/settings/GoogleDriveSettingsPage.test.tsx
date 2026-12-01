@@ -15,6 +15,9 @@ const syncDriveLibrary = vi.hoisted(() => vi.fn());
 const setSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
 const clearSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
 const env = vi.hoisted(() => ({ isAndroidApp: false }));
+const getGoogleConnectionState = vi.hoisted(() => vi.fn());
+const isBuiltInGoogleClientId = vi.hoisted(() => vi.fn((_id: string) => false));
+const dispatch = vi.hoisted(() => vi.fn());
 
 const appService = {
   saveSettings,
@@ -45,7 +48,14 @@ vi.mock('@/services/sync/providers/gdrive/googleDriveConnect', () => ({
 vi.mock('@/services/sync/providers/gdrive/googleConnection', () => ({
   GOOGLE_CUSTOM_CLIENT_SECRET_KEY: 'gdrive_custom_client_secret',
   runGoogleConnect: vi.fn(),
+  getGoogleConnectionState,
+  isBuiltInGoogleClientId,
 }));
+
+vi.mock('@/utils/event', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/utils/event')>();
+  return { ...original, eventDispatcher: { ...original.eventDispatcher, dispatch } };
+});
 
 vi.mock('@/services/driveLibrary/library', () => ({ syncDriveLibrary, removeDriveLibrary }));
 
@@ -65,6 +75,13 @@ const setGoogleDrive = (googleDrive: Partial<SystemSettings['googleDrive']>) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getGoogleConnectionState.mockResolvedValue({
+    connected: false,
+    clientSource: 'built-in',
+    driveFile: false,
+    driveReadonly: false,
+  });
+  isBuiltInGoogleClientId.mockReturnValue(false);
   env.isAndroidApp = false;
   useLibraryStore.setState({ library: [], libraryLoaded: true } as never);
   useFileSyncStore.setState({ byKind: {}, activeKind: null, lastErrorByKind: {} });
@@ -186,5 +203,113 @@ describe('Google OAuth Client ID page', () => {
     expect((screen.getByLabelText('Client ID') as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/Android/).length).toBeGreaterThan(0);
+  });
+
+  it('refuses the built-in client id as a custom client and saves nothing', async () => {
+    isBuiltInGoogleClientId.mockReturnValue(true);
+    setGoogleDrive({});
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText('Client ID'), {
+      target: { value: 'BUILTIN.apps.googleusercontent.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "This is AudioRead's built-in client. Enter your own Google Cloud client ID.",
+    );
+    expect(isBuiltInGoogleClientId).toHaveBeenCalledWith('BUILTIN.apps.googleusercontent.com');
+    expect(useSettingsStore.getState().settings.googleDrive.customClientId).toBeUndefined();
+    expect(setSecureItem).not.toHaveBeenCalled();
+    expect(clearSecureItem).not.toHaveBeenCalled();
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  it('clears the refusal once the id is edited', async () => {
+    isBuiltInGoogleClientId.mockReturnValue(true);
+    setGoogleDrive({});
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'builtin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+
+    fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'mine' } });
+
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('labels the current client from the connection, not from the saved id', async () => {
+    getGoogleConnectionState.mockResolvedValue({
+      connected: true,
+      clientSource: 'built-in',
+      driveFile: true,
+      driveReadonly: true,
+    });
+    setGoogleDrive({ customClientId: '123-abc.apps.googleusercontent.com' });
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+
+    expect(await screen.findByText('Built-in client')).toBeTruthy();
+    expect(screen.queryByText('Your own client')).toBeNull();
+  });
+
+  it('labels a custom connection as your own client', async () => {
+    getGoogleConnectionState.mockResolvedValue({
+      connected: true,
+      clientSource: 'custom',
+      driveFile: true,
+      driveReadonly: true,
+    });
+    setGoogleDrive({ customClientId: '123-abc.apps.googleusercontent.com' });
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+
+    expect(await screen.findByText('Your own client')).toBeTruthy();
+  });
+
+  it('tells a connected user to disconnect and connect again after Save or reset', async () => {
+    getGoogleConnectionState.mockResolvedValue({
+      connected: true,
+      clientSource: 'built-in',
+      driveFile: true,
+      driveReadonly: true,
+    });
+    setGoogleDrive({});
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Client ID'), {
+      target: { value: '123-abc.apps.googleusercontent.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith('toast', {
+        type: 'info',
+        message: 'Saved. Disconnect and connect Google Drive again for this client to take effect.',
+      }),
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use the built-in client' }));
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith('toast', {
+        type: 'info',
+        message:
+          'Using the built-in client. Disconnect and connect Google Drive again for it to take effect.',
+      }),
+    );
+  });
+
+  it('keeps the plain messages when not connected', async () => {
+    setGoogleDrive({});
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Client ID'), {
+      target: { value: '123-abc.apps.googleusercontent.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith('toast', {
+        type: 'info',
+        message: 'Saved. Connect Google Drive again to use this client.',
+      }),
+    );
   });
 });

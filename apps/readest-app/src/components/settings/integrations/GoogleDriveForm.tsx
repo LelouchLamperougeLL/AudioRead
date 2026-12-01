@@ -120,21 +120,26 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   };
 
   const handleDisconnect = async () => {
-    await runGoogleDriveDisconnect();
-    if (appService) {
-      try {
-        await removeDriveLibrary(appService);
-      } catch (e) {
-        console.warn('[drive-library] could not remove the Drive library', e);
+    try {
+      await runGoogleDriveDisconnect();
+      if (appService) {
+        try {
+          await removeDriveLibrary(appService);
+        } catch (e) {
+          console.warn('[drive-library] could not remove the Drive library', e);
+        }
       }
+      // Switch Drive sync off and forget the account and library folder (a full
+      // teardown). Other providers keep syncing.
+      await persistCloudProviderEnabled(envConfig, 'gdrive', false, (s) => ({
+        ...s,
+        googleDrive: { ...s.googleDrive, accountLabel: undefined, library: undefined },
+      }));
+      eventDispatcher.dispatch('toast', { type: 'info', message: _('Disconnected') });
+    } catch (e) {
+      console.warn('[gdrive] disconnect failed', e);
+      eventDispatcher.dispatch('toast', { type: 'error', message: _('Failed to disconnect') });
     }
-    // Switch Drive sync off and forget the account and library folder (a full
-    // teardown). Other providers keep syncing.
-    await persistCloudProviderEnabled(envConfig, 'gdrive', false, (s) => ({
-      ...s,
-      googleDrive: { ...s.googleDrive, accountLabel: undefined, library: undefined },
-    }));
-    eventDispatcher.dispatch('toast', { type: 'info', message: _('Disconnected') });
   };
 
   const handleToggleSync = async () => {

@@ -9,16 +9,10 @@
 // once; a failure right after the retry is real and reaches the controller as
 // it always has.
 import { HtmlAudioClock } from '@/services/audiobook/AudiobookClock';
-import type { AudiobookClock } from '@/services/audiobook/AudiobookClock';
-
-type ClockEvent = Parameters<AudiobookClock['addEventListener']>[0];
+import type { ClockEvent } from '@/services/audiobook/AudiobookClock';
 
 /** A failure this soon after a retry belongs to the same burst and is not retried again. */
 export const RETRY_WINDOW_MS = 30_000;
-
-// HtmlAudioClock hands any event name to its element; its signature lists only
-// the three the controller listens for.
-const STALLED = 'stalled' as unknown as ClockEvent;
 
 export class DriveAudioClock extends HtmlAudioClock {
   #regrant: () => Promise<void>;
@@ -40,7 +34,7 @@ export class DriveAudioClock extends HtmlAudioClock {
     super({ cors: false });
     this.#regrant = regrant;
     super.addEventListener('error', this.#onError);
-    super.addEventListener(STALLED, this.#onStalled);
+    super.addEventListener('stalled', this.#onStalled);
     document.addEventListener('visibilitychange', this.#onVisibilityChange);
   }
 
@@ -74,7 +68,7 @@ export class DriveAudioClock extends HtmlAudioClock {
   override destroy(): void {
     this.#destroyed = true;
     super.removeEventListener('error', this.#onError);
-    super.removeEventListener(STALLED, this.#onStalled);
+    super.removeEventListener('stalled', this.#onStalled);
     document.removeEventListener('visibilitychange', this.#onVisibilityChange);
     this.#errorListeners.clear();
     super.destroy();

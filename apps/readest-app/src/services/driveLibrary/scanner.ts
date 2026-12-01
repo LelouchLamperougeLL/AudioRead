@@ -76,7 +76,9 @@ const toCover = (file: DriveFile): DriveCover => ({
 
 const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/** The .txt/image that belongs to an M4B: same stem, else the bare title, else an untagged one, else the only one. */
+const bracketTag = (stem: string) => /\[([^\]]*)\]/.exec(stem)?.[1]?.trim().toLowerCase();
+
+/** The .txt/image that belongs to an M4B: same stem, else the bare title, else an untagged one, else the only one (unless it names another edition). */
 const findBestCompanion = (m4b: DriveFile, baseTitle: string, candidates: DriveFile[]) => {
   const m4bStem = stripExtension(m4b.name);
   const stem = (f: DriveFile) => stripExtension(f.name);
@@ -84,7 +86,9 @@ const findBestCompanion = (m4b: DriveFile, baseTitle: string, candidates: DriveF
     candidates.find((c) => sameText(stem(c), m4bStem)) ??
     candidates.find((c) => !/[[(]/.test(stem(c)) && sameText(stem(c), baseTitle)) ??
     candidates.find((c) => !stem(c).includes('[')) ??
-    (candidates.length === 1 ? candidates[0] : undefined)
+    (candidates.length === 1 && bracketTag(stem(candidates[0]!)) === bracketTag(m4bStem)
+      ? candidates[0]
+      : undefined)
   );
 };
 

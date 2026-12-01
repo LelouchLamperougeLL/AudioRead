@@ -1,8 +1,13 @@
 import clsx from 'clsx';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
-import { GOOGLE_CUSTOM_CLIENT_SECRET_KEY } from '@/services/sync/providers/gdrive/googleConnection';
+import {
+  GOOGLE_CUSTOM_CLIENT_SECRET_KEY,
+  getGoogleConnectionState,
+  isBuiltInGoogleClientId,
+  type GoogleConnectionState,
+} from '@/services/sync/providers/gdrive/googleConnection';
 import { useSettingsStore } from '@/store/settingsStore';
 import { clearSecureItem, setSecureItem } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
@@ -39,9 +44,18 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
   const [clientId, setClientId] = useState(savedClientId);
   const [clientSecret, setClientSecret] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [connection, setConnection] = useState<GoogleConnectionState | null>(null);
   // The redirect scheme is compiled into the Android manifest, so a custom
   // client cannot receive the sign-in there.
   const unsupported = !!appService?.isAndroidApp;
+
+  const refreshConnection = async () =>
+    setConnection(await getGoogleConnectionState().catch(() => null));
+
+  useEffect(() => {
+    void refreshConnection();
+  }, []);
 
   const persistClientId = async (customClientId: string | undefined) => {
     const latest = useSettingsStore.getState().settings;
@@ -53,6 +67,10 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
   const handleSave = async () => {
     const id = clientId.trim();
     if (!id || busy) return;
+    if (isBuiltInGoogleClientId(id)) {
+      setError(_("This is AudioRead's built-in client. Enter your own Google Cloud client ID."));
+      return;
+    }
     setBusy(true);
     try {
       const secret = clientSecret.trim();
@@ -65,10 +83,14 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
       await persistClientId(id);
       setClientId(id);
       setClientSecret('');
+      const connected = (await getGoogleConnectionState().catch(() => null))?.connected;
       eventDispatcher.dispatch('toast', {
         type: 'info',
-        message: _('Saved. Connect Google Drive again to use this client.'),
+        message: connected
+          ? _('Saved. Disconnect and connect Google Drive again for this client to take effect.')
+          : _('Saved. Connect Google Drive again to use this client.'),
       });
+      await refreshConnection();
     } catch (e) {
       console.warn('[gdrive] could not save the custom client', e);
       eventDispatcher.dispatch('toast', { type: 'error', message: _('Failed to save') });
@@ -87,10 +109,16 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
       await persistClientId(undefined);
       setClientId('');
       setClientSecret('');
+      const connected = (await getGoogleConnectionState().catch(() => null))?.connected;
       eventDispatcher.dispatch('toast', {
         type: 'info',
-        message: _('Using the built-in client'),
+        message: connected
+          ? _(
+              'Using the built-in client. Disconnect and connect Google Drive again for it to take effect.',
+            )
+          : _('Using the built-in client'),
       });
+      await refreshConnection();
     } finally {
       setBusy(false);
     }
@@ -106,6 +134,11 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
       />
       <div className='space-y-5'>
         <BoxedList title={_('Your Client')}>
+          <SettingsRow label={_('Current client')} asLabel={false}>
+            <span className='text-base-content/70 text-sm'>
+              {connection?.clientSource === 'custom' ? _('Your own client') : _('Built-in client')}
+            </span>
+          </SettingsRow>
           <SettingsRow label={<label htmlFor='google-client-id'>{_('Client ID')}</label>}>
             <SettingsInput
               id='google-client-id'
@@ -117,7 +150,10 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
               placeholder='…apps.googleusercontent.com'
               value={clientId}
               disabled={unsupported || busy}
-              onChange={(e) => setClientId(e.target.value)}
+              onChange={(e) => {
+                setClientId(e.target.value);
+                setError(null);
+              }}
             />
           </SettingsRow>
           <SettingsRow
@@ -136,6 +172,11 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
             />
           </SettingsRow>
         </BoxedList>
+        {error && (
+          <p role='alert' className='text-error text-sm'>
+            {error}
+          </p>
+        )}
         <div className='flex flex-wrap justify-end gap-2'>
           {savedClientId && (
             <button

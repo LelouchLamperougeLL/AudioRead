@@ -225,6 +225,41 @@ describe('scanDriveLibrary', () => {
     expect(api.listChildren.mock.calls.map(([id]) => id)).toEqual(['root', 'book', 'sync_dir']);
   });
 
+  describe('sole-candidate companion', () => {
+    const scanBook = async (names: string[]) => {
+      const api = fakeApi(
+        { root: folder('root', 'Audiobooks') },
+        { root: [folder('book', '[A] X')], book: names.map((n) => file(n, n)) },
+      );
+      return (await scanDriveLibrary(api, 'root')).books[0]!;
+    };
+
+    it('does not pair a txt or image tagged for another edition', async () => {
+      const book = await scanBook([
+        'X [Rosamund Pike].m4b',
+        'X [Juliet Stevenson].m4b',
+        'X [Juliet Stevenson].txt',
+        'X [Juliet Stevenson].jpg',
+      ]);
+      const [stevenson, pike] = book.audio;
+      expect(pike!.chapterTxt).toBeUndefined();
+      expect(pike!.cover).toBeUndefined();
+      expect(stevenson!.chapterTxt?.name).toBe('X [Juliet Stevenson].txt');
+      expect(stevenson!.cover?.fileId).toBe('X [Juliet Stevenson].jpg');
+    });
+
+    it('still pairs a sole companion carrying the same tag, case-insensitively', async () => {
+      const book = await scanBook(['X [Rosamund Pike].m4b', 'Y [rosamund pike].txt']);
+      expect(book.audio[0]!.chapterTxt?.name).toBe('Y [rosamund pike].txt');
+    });
+
+    it('still pairs one m4b with one untagged companion', async () => {
+      const book = await scanBook(['X [Rosamund Pike].m4b', 'Notes.txt', 'Art.jpg']);
+      expect(book.audio[0]!.chapterTxt?.name).toBe('Notes.txt');
+      expect(book.audio[0]!.cover?.fileId).toBe('Art.jpg');
+    });
+  });
+
   it('ignores desktop.ini and treats a folder as both a book and a parent', async () => {
     const api = fakeApi(
       { root: folder('root', 'Audiobooks') },

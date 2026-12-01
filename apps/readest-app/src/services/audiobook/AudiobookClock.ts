@@ -2,6 +2,9 @@
 // tests can substitute a fake instead of a real HTMLAudioElement, and so a
 // future native player (mirroring MediaOverlayClient's NativeNarrationPlayer
 // split) can slot in without touching the controller.
+/** The events a clock reports; `stalled` is for clocks (Drive) that recover from a hung request. */
+export type ClockEvent = 'ended' | 'error' | 'timeupdate' | 'stalled';
+
 export interface AudiobookClock {
   currentTime: number; // in-track seconds (get/set where supported; use load+seek otherwise)
   playbackRate: number;
@@ -10,8 +13,8 @@ export interface AudiobookClock {
   load(url: string, startAt: number): Promise<void>;
   play(): Promise<void>;
   pause(): void;
-  addEventListener(type: 'ended' | 'error' | 'timeupdate', fn: () => void): void;
-  removeEventListener(type: 'ended' | 'error' | 'timeupdate', fn: () => void): void;
+  addEventListener(type: ClockEvent, fn: () => void): void;
+  removeEventListener(type: ClockEvent, fn: () => void): void;
   destroy(): void;
 }
 
@@ -81,11 +84,11 @@ export class HtmlAudioClock implements AudiobookClock {
     this.#audio.pause();
   }
 
-  addEventListener(type: 'ended' | 'error' | 'timeupdate', fn: () => void) {
+  addEventListener(type: ClockEvent, fn: () => void) {
     this.#audio.addEventListener(type, fn);
   }
 
-  removeEventListener(type: 'ended' | 'error' | 'timeupdate', fn: () => void) {
+  removeEventListener(type: ClockEvent, fn: () => void) {
     this.#audio.removeEventListener(type, fn);
   }
 

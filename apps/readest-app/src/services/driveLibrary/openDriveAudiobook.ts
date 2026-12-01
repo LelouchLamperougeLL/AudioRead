@@ -212,9 +212,19 @@ const openSession = async (
   const durationOf = async (file: DriveMediaFile): Promise<number> => {
     const known = factsOf(file).durationMs;
     if (known) return known / 1000;
-    const ms = MP4_FILE.test(file.name) ? await readMp4Duration(reader(file.fileId)) : null;
+    let ms: number | null = null;
+    let readFailed = false;
+    if (MP4_FILE.test(file.name)) {
+      try {
+        ms = await readMp4Duration(reader(file.fileId));
+      } catch (error) {
+        // A failed range read falls back to the proxy probe; nothing is cached for it.
+        console.warn('[Drive] could not read the MP4 duration:', error);
+        readFailed = true;
+      }
+    }
     const sec = ms ? ms / 1000 : await probeAudioDuration(resolveUrl(file.fileId));
-    if (sec > 0) remember(file, { durationMs: Math.round(sec * 1000) });
+    if (sec > 0 && !readFailed) remember(file, { durationMs: Math.round(sec * 1000) });
     return sec;
   };
 
@@ -250,8 +260,17 @@ const openSession = async (
   const m4b = edition.type === 'single' ? edition.tracks[0] : undefined;
   if (!chapters.length && m4b) {
     const cached = factsOf(m4b).chapters;
-    chapters = cached ?? (await parseChplChapters(reader(m4b.fileId), totalMs));
-    if (!cached) remember(m4b, { chapters });
+    if (cached) {
+      chapters = cached;
+    } else {
+      try {
+        chapters = await parseChplChapters(reader(m4b.fileId), totalMs);
+        remember(m4b, { chapters });
+      } catch (error) {
+        // One chapter per track below; nothing is cached for a failed read.
+        console.warn('[Drive] could not read the MP4 chapters:', error);
+      }
+    }
   }
 
   if (learned.size) {

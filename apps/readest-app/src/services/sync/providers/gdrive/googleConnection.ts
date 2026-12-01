@@ -88,6 +88,18 @@ export const parseGrantedScopes = (scope: string | undefined): Set<string> =>
 export const getGoogleClientId = (): string | undefined =>
   process.env['NEXT_PUBLIC_GOOGLE_CLIENT_ID'] || undefined;
 
+const normalizeClientId = (id: string): string =>
+  id
+    .trim()
+    .toLowerCase()
+    .replace(/\.apps\.googleusercontent\.com$/, '');
+
+/** True when `id` names AudioRead's own client, which is not a "custom" client. */
+export const isBuiltInGoogleClientId = (id: string): boolean => {
+  const builtIn = getGoogleClientId();
+  return !!builtIn && normalizeClientId(id) === normalizeClientId(builtIn);
+};
+
 export interface GoogleOAuthClient {
   source: 'built-in' | 'custom';
   clientId: string;

@@ -10,6 +10,7 @@ const syncDriveLibrary = vi.hoisted(() => vi.fn());
 const persistCloudProviderEnabled = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock('@/services/sync/providers/gdrive/googleConnection', () => ({
+  DRIVE_READONLY: 'https://www.googleapis.com/auth/drive.readonly',
   runGoogleConnect,
 }));
 
@@ -161,6 +162,53 @@ describe('GoogleAccountDialog', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(persistCloudProviderEnabled).toHaveBeenCalledWith({}, 'gdrive', true);
+    expect(syncDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  it('also scans the library after a sync-intent connect that granted drive.readonly with a library root', async () => {
+    runGoogleConnect.mockResolvedValue({
+      status: 'connected',
+      accountLabel: 'reader@gmail.com',
+      scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+      libraryRoot: { folderId: 'root', folderName: 'Audiobooks' },
+    });
+    const { onClose } = renderDialog('sync');
+    typeEmailAndContinue();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(persistCloudProviderEnabled).toHaveBeenCalledWith({}, 'gdrive', true);
+    await waitFor(() => expect(syncDriveLibrary).toHaveBeenCalledWith(appService, { force: true }));
+  });
+
+  it('does not scan after a sync-intent connect without a library root', async () => {
+    runGoogleConnect.mockResolvedValue({
+      status: 'connected',
+      accountLabel: 'reader@gmail.com',
+      scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+    });
+    const { onClose } = renderDialog('sync');
+    typeEmailAndContinue();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(syncDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  it('keeps Cancel enabled while signing in; it closes and ignores the late result', async () => {
+    let finish: (value: unknown) => void = () => {};
+    runGoogleConnect.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { onClose, onConnected } = renderDialog('library');
+    typeEmailAndContinue();
+
+    await screen.findByText('Waiting for sign-in…');
+    const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(false);
+    fireEvent.click(cancel);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    finish({ status: 'connected', accountLabel: 'reader@gmail.com', scopes: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onConnected).not.toHaveBeenCalled();
     expect(syncDriveLibrary).not.toHaveBeenCalled();
   });
 

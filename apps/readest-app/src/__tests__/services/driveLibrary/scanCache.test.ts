@@ -68,7 +68,9 @@ describe('scanCache', () => {
   });
 
   it('returns MP4 facts only while the file stamp matches', () => {
-    expect(mp4StampFor(m4b)).toBe('2026-01-01T00:00:00.000Z|1234');
+    expect(mp4StampFor(m4b)).toBe(`2026-01-01T00:00:00.000Z|1234|${m4b.md5Checksum ?? ''}`);
+    expect(mp4StampFor({ ...m4b, md5Checksum: 'abc' })).toBe('2026-01-01T00:00:00.000Z|1234|abc');
+    expect(mp4StampFor({ ...m4b, md5Checksum: undefined })).toBe('2026-01-01T00:00:00.000Z|1234|');
     const facts = {
       durationMs: 90_000,
       chapters: [{ index: 0, title: 'One', startMs: 0, endMs: 90_000 }],
@@ -80,6 +82,7 @@ describe('scanCache', () => {
     expect(
       cachedMp4Facts(updated, { ...m4b, modifiedTime: '2026-02-01T00:00:00.000Z' }),
     ).toBeNull();
+    expect(cachedMp4Facts(updated, { ...m4b, md5Checksum: 'changed' })).toBeNull();
     expect(cachedMp4Facts(cache, m4b)).toBeNull();
   });
 });

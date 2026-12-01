@@ -4,6 +4,7 @@
  */
 import type { TranslationFunc } from '@/hooks/useTranslation';
 import { syncDriveLibrary, type DriveSyncOutcome } from '@/services/driveLibrary/library';
+import type { GoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { AppService } from '@/types/system';
 import { eventDispatcher } from '@/utils/event';
@@ -25,6 +26,14 @@ export const openGoogleDriveSettings = (): void => {
   setRequestedSubPage('gdrive');
   setSettingsDialogOpen(true);
 };
+
+/**
+ * Import → Google Drive scans straight away when Google is connected with drive.readonly
+ * (a missing folder is routed to Settings by the scan); otherwise it asks for the account first.
+ */
+export const canScanDriveLibrary = (
+  state: Pick<GoogleConnectionState, 'connected' | 'driveReadonly'> | null,
+): boolean => !!state?.connected && state.driveReadonly;
 
 const toast = (type: 'info' | 'success' | 'warning' | 'error', message: string) =>
   eventDispatcher.dispatch('toast', { type, message, timeout: 4000 });

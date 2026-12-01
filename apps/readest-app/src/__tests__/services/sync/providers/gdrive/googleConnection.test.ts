@@ -51,6 +51,7 @@ import {
   disconnectGoogle,
   getGoogleAuth,
   getGoogleConnectionState,
+  isBuiltInGoogleClientId,
   isVaultMembershipCurrent,
   parseGrantedScopes,
   readVerifiedIdTokenEmail,
@@ -611,5 +612,23 @@ describe('connection state, disconnect and membership (real wiring)', () => {
     expect(await isVaultMembershipCurrent()).toBe(true);
     store(null);
     expect(await isVaultMembershipCurrent()).toBe(true);
+  });
+});
+
+describe('isBuiltInGoogleClientId', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  test('recognises the built-in id ignoring case, spaces and the Google domain suffix', () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', CLIENT_ID);
+    expect(isBuiltInGoogleClientId(CLIENT_ID)).toBe(true);
+    expect(isBuiltInGoogleClientId('  BUILTIN.apps.googleusercontent.com ')).toBe(true);
+    expect(isBuiltInGoogleClientId('builtin')).toBe(true);
+    expect(isBuiltInGoogleClientId('other.apps.googleusercontent.com')).toBe(false);
+  });
+
+  test('is never true when the build has no built-in id', () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', '');
+    expect(isBuiltInGoogleClientId('')).toBe(false);
+    expect(isBuiltInGoogleClientId(CLIENT_ID)).toBe(false);
   });
 });

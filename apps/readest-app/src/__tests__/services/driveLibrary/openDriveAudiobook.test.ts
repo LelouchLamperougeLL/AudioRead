@@ -316,6 +316,20 @@ describe('openDriveAudiobookSession', () => {
       });
     });
 
+    it('falls back to the proxy duration probe, caching nothing, when the byte-range read throws', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      readRange.mockRejectedValue(new Error('network down'));
+      mocks.probeAudioDuration.mockResolvedValue(3600);
+      writeCache([m4bEdition('m4b-a')]);
+
+      const { source } = await open();
+
+      expect(mocks.probeAudioDuration).toHaveBeenCalledWith(source?.resolveUrl('m4b-a'));
+      expect(source?.tracks[0]?.duration).toBe(3600);
+      expect(source?.chapters).toEqual([{ id: 0, start: 0, end: 3600, title: 'Dune (m4b-a)' }]);
+      expect(readCache().mp4['m4b-a']).toBeUndefined();
+    });
+
     it('reads nothing from Drive when the cache holds this file version', async () => {
       const edition = m4bEdition('m4b-a');
       writeCache([edition], {
@@ -365,6 +379,21 @@ describe('openDriveAudiobookSession', () => {
         { id: 1, start: 1800, end: 3600, title: 'Part Two' },
       ]);
       expect(readCache().mp4['m4b-a']?.chapters).toHaveLength(2);
+    });
+
+    it('falls back to one chapter per track, caching nothing, when the chpl read throws', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const edition = m4bEdition('m4b-a');
+      writeCache([edition], {
+        'm4b-a': { durationMs: HOUR_MS, stamp: mp4StampFor(edition.tracks[0]!) },
+      });
+      readRange.mockRejectedValue(new Error('network down'));
+
+      const { source } = await open();
+
+      expect(readRange).toHaveBeenCalled();
+      expect(source?.chapters).toEqual([{ id: 0, start: 0, end: 3600, title: 'Dune (m4b-a)' }]);
+      expect(readCache().mp4['m4b-a']?.chapters).toBeUndefined();
     });
 
     it('falls back to one chapter per track', async () => {
