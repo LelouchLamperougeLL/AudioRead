@@ -24,7 +24,31 @@ and [Tauri v2](https://github.com/tauri-apps/tauri).
 ## Install
 
 Download the latest build from
-[GitHub Releases](https://github.com/LelouchLamperougeLL/AudioRead/releases).
+[GitHub Releases](https://github.com/LelouchLamperougeLL/AudioRead/releases). Installed copies
+update themselves from there.
+
+Until Windows code signing is in place (see below), Windows may warn about the installer.
+SmartScreen lets you continue with **More info → Run anyway**; Smart App Control, where it is
+turned on, blocks unsigned apps entirely.
+
+## Code signing policy
+
+Windows releases are being set up for code signing through SignPath Foundation's free program
+for open-source projects. Until that application is approved, the Windows installer is unsigned.
+Once it is, each Windows release is signed under this policy:
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Every release is built from this repository's source by the
+  [release workflow](./.github/workflows/release.yml) on GitHub Actions.
+- Committers and reviewers: [@LelouchLamperougeLL](https://github.com/LelouchLamperougeLL)
+- Approvers: [@LelouchLamperougeLL](https://github.com/LelouchLamperougeLL), who approves each
+  signing request by hand.
+- Android releases are signed with the project's own release key.
+
+Privacy: AudioRead collects no data. [PRIVACY.md](./PRIVACY.md) lists every kind of network
+connection it makes.
 
 ## Build from source
 

@@ -26,6 +26,11 @@ name: Release
 on:
   push:
     branches: [main]
+    # A push that changes only Markdown (README, PRIVACY, docs) leaves the app
+    # unchanged, so it cuts no release: installed apps would otherwise be
+    # offered an identical update. The app bundles no .md files.
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -539,6 +544,8 @@ jobs:
             cat "$RUNNER_TEMP/notes.txt"
             echo
             echo "Built from ${GITHUB_SHA} by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}."
+            echo
+            echo "Code signing policy: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}#code-signing-policy"
           } > "$RUNNER_TEMP/body.md"
           mapfile -t assets < "$RUNNER_TEMP/assets.txt"
 
