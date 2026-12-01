@@ -25,6 +25,9 @@ vi.mock('@/services/sync/providers/gdrive/googleConnection', () => ({
   getGoogleConnectionState: vi.fn(),
   isVaultMembershipCurrent: vi.fn(),
 }));
+vi.mock('@/services/tts/TTSSessionManager', () => ({
+  ttsSessionManager: { getActiveSession: vi.fn(() => null), stopActive: vi.fn(async () => {}) },
+}));
 vi.mock('@/services/driveLibrary/client', () => ({ createDriveApi: vi.fn() }));
 vi.mock('@/services/driveLibrary/scanner', () => ({ scanDriveLibrary: vi.fn() }));
 vi.mock('@/services/driveLibrary/mp4', async (importOriginal) => ({
@@ -37,6 +40,8 @@ import {
   isVaultMembershipCurrent,
 } from '@/services/sync/providers/gdrive/googleConnection';
 import { createDriveApi } from '@/services/driveLibrary/client';
+import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
+import type { TTSSession } from '@/services/tts/TTSSessionManager';
 import { scanDriveLibrary } from '@/services/driveLibrary/scanner';
 import { extractCoverArt } from '@/services/driveLibrary/mp4';
 import {
@@ -493,6 +498,19 @@ describe('Drive library service', () => {
     expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
     expect(fake.saved.at(-1)?.map((b) => b.hash)).toEqual(['n1']);
     expect([...fake.files.keys()]).toEqual([fake.key('n1/n1.epub', 'Books')]);
+  });
+
+  test.each([
+    ['stops a Drive session', driveBookHash('f1'), 1],
+    ['leaves the session of another book playing', 'n1', 0],
+  ])('removeDriveLibrary %s', async (_label, bookHash, stops) => {
+    useLibraryStore.getState().setLibrary([book('n1'), stub('f1')]);
+    vi.mocked(ttsSessionManager.getActiveSession).mockReturnValue({ bookHash } as TTSSession);
+
+    await removeDriveLibrary(fake.appService);
+
+    expect(ttsSessionManager.stopActive).toHaveBeenCalledTimes(stops);
+    if (stops) expect(ttsSessionManager.stopActive).toHaveBeenCalledWith('deleted');
   });
 
   test('removeDriveLibrary drops every Drive row from library.json and keeps the other books', async () => {

@@ -4,10 +4,12 @@
 // Bearer itself and cannot refresh it. The re-grant timer in
 // openDriveAudiobook keeps it fresh, but Android may throttle that timer while
 // the app is in the background, so an expired token shows up only as a failed
-// Range request: the element reports `error`, or `stalled` when the request
-// hangs. Re-granting and reloading the track where it stopped recovers that
-// once; a failure right after the retry is real and reaches the controller as
-// it always has.
+// Range request and the element reports `error`. Re-granting and reloading the
+// track where it stopped recovers that once; a failure right after the retry
+// is real and reaches the controller as it always has, and the controller's
+// own reload then waits for a fresh token too. `stalled` only means no data
+// arrived for a few seconds, often with plenty still buffered, so it re-grants
+// without a reload and leaves the retry window alone.
 import { HtmlAudioClock } from '@/services/audiobook/AudiobookClock';
 import type { ClockEvent } from '@/services/audiobook/AudiobookClock';
 
@@ -21,10 +23,19 @@ export class DriveAudioClock extends HtmlAudioClock {
   #loadSeq = 0;
   #wantsPlay = false;
   #retriedAt = Number.NEGATIVE_INFINITY;
+  #surfacedAt = Number.NEGATIVE_INFINITY;
   #destroyed = false;
 
-  #onError = (): void => this.#onFailure(true);
-  #onStalled = (): void => this.#onFailure(false);
+  #onError = (): void => {
+    if (Date.now() - this.#retriedAt < RETRY_WINDOW_MS) {
+      this.#surfacedAt = Date.now();
+      for (const fn of this.#errorListeners) fn();
+      return;
+    }
+    this.#retriedAt = Date.now();
+    void this.#retry();
+  };
+  #onStalled = (): void => void this.#regrant();
   #onVisibilityChange = (): void => {
     if (document.visibilityState === 'visible') void this.#regrant();
   };
@@ -38,9 +49,15 @@ export class DriveAudioClock extends HtmlAudioClock {
     document.addEventListener('visibilitychange', this.#onVisibilityChange);
   }
 
-  override load(url: string, startAt: number): Promise<void> {
+  override async load(url: string, startAt: number): Promise<void> {
     this.#url = url;
-    this.#loadSeq++;
+    const seq = ++this.#loadSeq;
+    // The controller reloads after an error the retry did not fix: give it a fresh token.
+    if (Date.now() - this.#surfacedAt < RETRY_WINDOW_MS) {
+      await this.#regrant();
+      // Another load took over while the token was refreshed.
+      if (seq !== this.#loadSeq) return;
+    }
     return super.load(url, startAt);
   }
 
@@ -72,16 +89,6 @@ export class DriveAudioClock extends HtmlAudioClock {
     document.removeEventListener('visibilitychange', this.#onVisibilityChange);
     this.#errorListeners.clear();
     super.destroy();
-  }
-
-  #onFailure(isError: boolean): void {
-    if (Date.now() - this.#retriedAt < RETRY_WINDOW_MS) {
-      // The retry failed too. A stall is not an error: the element may still recover.
-      if (isError) for (const fn of this.#errorListeners) fn();
-      return;
-    }
-    this.#retriedAt = Date.now();
-    void this.#retry();
   }
 
   async #retry(): Promise<void> {

@@ -94,7 +94,14 @@ const PlayerRoute = () => {
   // spinner permanently. Caching the promise itself means the replay joins
   // the SAME open instead of either silently no-op'ing or racing a second,
   // independent claim for the same book.
-  const openingRef = useRef<{ hash: string; promise: Promise<OpenResult> } | null>(null);
+  const openingRef = useRef<{
+    hash: string;
+    promise: Promise<OpenResult>;
+    abort: AbortController;
+  } | null>(null);
+  // The open is abandoned on unmount or a book change, but one tick late:
+  // StrictMode's replay runs at once and joins the same open (see above).
+  const abortTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Same StrictMode-safe caching, for the podcast episode-list fetch.
   const episodesRef = useRef<{ hash: string; promise: Promise<EpisodesResult> } | null>(null);
 
@@ -161,8 +168,11 @@ const PlayerRoute = () => {
     }
 
     if (openingRef.current?.hash !== resolvedBook.hash) {
+      openingRef.current?.abort.abort();
+      const abort = new AbortController();
       openingRef.current = {
         hash: resolvedBook.hash,
+        abort,
         promise: (async (): Promise<OpenResult> => {
           const activeAppService = appService ?? (await envConfig.getAppService());
           if (resolvedBook.format === 'GDRIVE') {
@@ -170,6 +180,7 @@ const PlayerRoute = () => {
               result: await openDriveAudiobookSession({
                 appService: activeAppService,
                 book: resolvedBook,
+                signal: abort.signal,
               }),
             };
           }
@@ -240,8 +251,10 @@ const PlayerRoute = () => {
       };
     }
 
+    clearTimeout(abortTimerRef.current);
+    const opening = openingRef.current;
     let cancelled = false;
-    openingRef.current.promise.then(({ result }) => {
+    opening.promise.then(({ result }) => {
       if (cancelled) return;
       if (!result) {
         navigateToLibrary(router);
@@ -264,6 +277,7 @@ const PlayerRoute = () => {
 
     return () => {
       cancelled = true;
+      abortTimerRef.current = setTimeout(() => opening.abort.abort(), 0);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, libraryLoaded]);

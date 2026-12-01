@@ -86,22 +86,63 @@ describe('DriveAudioClock', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('treats a stalled stream the same way, once per burst', async () => {
+  it('only re-grants on a stall, keeping the buffer', async () => {
+    const { regrant, onError } = await playingClock();
+    const src = element.src;
+
+    element.dispatchEvent(new Event('stalled'));
+    await settle();
+    element.dispatchEvent(new Event('stalled'));
+    await settle();
+
+    expect(regrant).toHaveBeenCalledTimes(2);
+    expect(loads).toEqual([]);
+    expect(element.src).toBe(src);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('still re-grants and reloads once on an error soon after a stall', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const { regrant, onError } = await playingClock();
 
     element.dispatchEvent(new Event('stalled'));
     await settle();
-    expect(regrant).toHaveBeenCalledTimes(1);
-    expect(loads).toEqual([TRACK_URL]);
-    expect(element.currentTime).toBe(42);
-
-    // A second stall is not an error; a failure after the retry is.
-    element.dispatchEvent(new Event('stalled'));
+    vi.setSystemTime(Date.now() + 5_000);
+    element.dispatchEvent(new Event('error'));
     await settle();
-    expect(loads).toHaveLength(1);
+
+    expect(regrant).toHaveBeenCalledTimes(2);
+    expect(loads).toEqual([TRACK_URL]);
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('re-grants before the controller reloads after a failed retry', async () => {
+    const { clock, regrant, onError } = await playingClock();
+    element.dispatchEvent(new Event('error'));
+    await settle();
     element.dispatchEvent(new Event('error'));
     expect(onError).toHaveBeenCalledTimes(1);
+    loads = [];
+
+    let finishRegrant = () => {};
+    regrant.mockImplementationOnce(() => new Promise<void>((resolve) => (finishRegrant = resolve)));
+    const loading = clock.load(TRACK_URL, 42);
+    await settle();
+    expect(regrant).toHaveBeenCalledTimes(2);
+    expect(loads).toEqual([]);
+
+    finishRegrant();
+    await loading;
+    expect(loads).toEqual([TRACK_URL]);
+  });
+
+  it('loads without a re-grant when nothing failed recently', async () => {
+    const { clock, regrant } = await playingClock();
+
+    await clock.load(TRACK_URL, 0);
+
+    expect(regrant).not.toHaveBeenCalled();
+    expect(loads).toEqual([TRACK_URL]);
   });
 
   it('stays paused after the reload when the controller had paused', async () => {

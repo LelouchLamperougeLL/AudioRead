@@ -576,6 +576,42 @@ describe('openDriveAudiobookSession', () => {
     );
   });
 
+  it('neither claims nor starts a timer when the open is abandoned midway', async () => {
+    writeCache([m4bEdition('m4b-a')]);
+    const abort = new AbortController();
+    const read = readRange.getMockImplementation()!;
+    readRange.mockImplementation(async (...args) => {
+      abort.abort(); // the user left the player while Drive was being read
+      return read(...args);
+    });
+
+    const session = await openDriveAudiobookSession({
+      appService,
+      book: stub,
+      signal: abort.signal,
+    });
+
+    expect(session).toBeNull();
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.controllerCtor).not.toHaveBeenCalled();
+    const tokenReads = mocks.getAccessToken.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(REGRANT_MS);
+    expect(mocks.getAccessToken).toHaveBeenCalledTimes(tokenReads);
+  });
+
+  it('does not write the scan cache back when the library was removed during the open', async () => {
+    writeCache([m4bEdition('m4b-a')]);
+    const read = readRange.getMockImplementation()!;
+    readRange.mockImplementation(async (...args) => {
+      storeFiles.delete(SCAN_CACHE_PATH); // disconnect removed the Drive library
+      return read(...args);
+    });
+
+    await open();
+
+    expect(storeFiles.has(SCAN_CACHE_PATH)).toBe(false);
+  });
+
   it('reuses a live session of the same edition and replaces one of another edition', async () => {
     writeCache([m4bEdition('m4b-a'), m4bEdition('m4b-b')]);
     mocks.getLastEdition.mockResolvedValue({ kind: 'audio', key: 'm4b-a' });

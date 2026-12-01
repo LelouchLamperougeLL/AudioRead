@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { Book } from '@/types/book';
@@ -82,10 +83,46 @@ describe('PlayerPage with a Google Drive book', () => {
     render(<PlayerPage />);
 
     await waitFor(() => expect(screen.getByTestId('player-view').textContent).toBe('h1-k'));
-    expect(mocks.openDriveAudiobookSession).toHaveBeenCalledWith({ appService, book: driveBook });
+    expect(mocks.openDriveAudiobookSession).toHaveBeenCalledWith({
+      appService,
+      book: driveBook,
+      signal: expect.any(AbortSignal),
+    });
     expect(mocks.openAudiobookSession).not.toHaveBeenCalled();
     expect(navigateToReader).not.toHaveBeenCalled();
     expect(navigateToLibrary).not.toHaveBeenCalled();
     expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  const openSignal = () =>
+    (mocks.openDriveAudiobookSession.mock.lastCall?.[0] as { signal: AbortSignal }).signal;
+
+  it('abandons a slow open when the player unmounts', async () => {
+    mocks.openDriveAudiobookSession.mockReturnValue(new Promise(() => {}));
+    useLibraryStore.getState().setLibrary([driveBook]);
+
+    const { unmount } = render(<PlayerPage />);
+    await waitFor(() => expect(mocks.openDriveAudiobookSession).toHaveBeenCalled());
+    expect(openSignal().aborted).toBe(false);
+    unmount();
+
+    await waitFor(() => expect(openSignal().aborted).toBe(true));
+  });
+
+  it("keeps the open alive through StrictMode's effect replay", async () => {
+    mocks.openDriveAudiobookSession.mockClear();
+    mocks.openDriveAudiobookSession.mockReturnValue(new Promise(() => {}));
+    useLibraryStore.getState().setLibrary([driveBook]);
+
+    render(
+      <StrictMode>
+        <PlayerPage />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(mocks.openDriveAudiobookSession).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(mocks.openDriveAudiobookSession).toHaveBeenCalledTimes(1);
+    expect(openSignal().aborted).toBe(false);
   });
 });

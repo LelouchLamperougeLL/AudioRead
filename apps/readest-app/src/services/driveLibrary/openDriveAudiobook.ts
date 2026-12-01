@@ -171,6 +171,7 @@ const openSession = async (
   appService: AppService,
   book: Book,
   folderId: string,
+  signal?: AbortSignal,
 ): Promise<DriveAudiobookSession | null> => {
   const store = appTextStore(appService);
   const loaded = await loadScanCache(store);
@@ -274,11 +275,17 @@ const openSession = async (
   }
 
   if (learned.size) {
-    // A rescan may have rewritten the cache meanwhile; add to that one.
-    let latest = (await loadScanCache(store).catch(() => null)) ?? cache;
-    for (const [file, facts] of learned.values()) latest = withMp4Facts(latest, file, facts);
-    await saveScanCache(store, latest).catch(console.warn);
+    // A rescan may have rewritten the cache meanwhile; add to that one. A
+    // removed library has none, and must not be recreated.
+    let latest = await loadScanCache(store).catch(() => null);
+    if (latest) {
+      for (const [file, facts] of learned.values()) latest = withMp4Facts(latest, file, facts);
+      await saveScanCache(store, latest).catch(console.warn);
+    }
   }
+
+  // The user left the player while this was opening: claim nothing.
+  if (signal?.aborted) return null;
 
   const source: AudiobookSource = {
     itemId: edition.key,
@@ -330,12 +337,13 @@ const openSession = async (
 export const openDriveAudiobookSession = async (input: {
   appService: AppService;
   book: Book;
+  signal?: AbortSignal;
 }): Promise<DriveAudiobookSession | null> => {
-  const { appService, book } = input;
+  const { appService, book, signal } = input;
   const folderId = parseDriveBookFilePath(book.filePath);
   if (!folderId) return null;
   try {
-    return await openSession(appService, book, folderId);
+    return await openSession(appService, book, folderId, signal);
   } catch (error) {
     // Signed out, offline, or Drive refused a read: the player route has no
     // handler for a rejection, so say so here and let it return to the library.

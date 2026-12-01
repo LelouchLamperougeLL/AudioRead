@@ -10,6 +10,7 @@ import {
   getGoogleConnectionState,
   isVaultMembershipCurrent,
 } from '@/services/sync/providers/gdrive/googleConnection';
+import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
 import { useDriveLibraryStore } from '@/store/driveLibraryStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -419,6 +420,11 @@ export const removeDriveLibrary = async (appService: AppService): Promise<void> 
   generation.abort();
   generation = new AbortController();
   const drive = useLibraryStore.getState().library.filter(isDriveRecord);
+  // A Drive book still playing would stream from a library that is gone.
+  const active = ttsSessionManager.getActiveSession();
+  if (active && drive.some((book) => book.hash === active.bookHash)) {
+    await ttsSessionManager.stopActive('deleted');
+  }
   for (const book of drive) {
     await appService.deleteDir(getDir(book), 'Books', true).catch(() => {});
   }
