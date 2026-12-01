@@ -78,10 +78,11 @@ const GoogleDriveForm: React.FC = () => {
     if (isConnecting) return;
     setIsConnecting(true);
     try {
-      const { accountLabel } = await runGoogleDriveConnect();
+      const result = await runGoogleDriveConnect();
       // Only mark connected after the token persisted (runGoogleDriveConnect
       // throws if the keychain save fails).
-      await activate(accountLabel ?? undefined);
+      if (result.status !== 'connected') throw new Error(`Google connect: ${result.status}`);
+      await activate(result.accountLabel ?? undefined);
       eventDispatcher.dispatch('toast', { type: 'info', message: _('Connected') });
     } catch (e) {
       console.warn('[gdrive] connect failed', e);

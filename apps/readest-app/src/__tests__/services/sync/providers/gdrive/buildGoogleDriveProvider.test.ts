@@ -85,3 +85,36 @@ describe('buildGoogleDriveProvider', () => {
     expect(isSyncKeychainAvailable).not.toHaveBeenCalled();
   });
 });
+
+describe('buildGoogleDriveProvider: stored grant', () => {
+  test('null when the stored scopes are known and lack drive.file', async () => {
+    const { getSecureItem } = await import('@/utils/bridge');
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', CLIENT_ID);
+    vi.mocked(isWebAppPlatform).mockReturnValue(false);
+    vi.mocked(isTauriAppPlatform).mockReturnValue(true);
+    vi.mocked(isSyncKeychainAvailable).mockResolvedValue({ available: true });
+    const stored = (scope: string) => ({ value: JSON.stringify({ refreshToken: 'RT', scope }) });
+
+    vi.mocked(getSecureItem).mockResolvedValue(
+      stored('https://www.googleapis.com/auth/drive.readonly openid email'),
+    );
+    expect(await buildGoogleDriveProvider()).toBeNull();
+
+    vi.mocked(getSecureItem).mockResolvedValue(
+      stored('https://www.googleapis.com/auth/drive.file'),
+    );
+    expect(await buildGoogleDriveProvider()).not.toBeNull();
+  });
+
+  test('a custom-client token keeps sync available in a build without the built-in client', async () => {
+    const { getSecureItem } = await import('@/utils/bridge');
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', '');
+    vi.mocked(isWebAppPlatform).mockReturnValue(false);
+    vi.mocked(isTauriAppPlatform).mockReturnValue(true);
+    vi.mocked(isSyncKeychainAvailable).mockResolvedValue({ available: true });
+    vi.mocked(getSecureItem).mockResolvedValue({
+      value: JSON.stringify({ refreshToken: 'RT', clientId: 'custom.apps.googleusercontent.com' }),
+    });
+    expect(await buildGoogleDriveProvider()).not.toBeNull();
+  });
+});

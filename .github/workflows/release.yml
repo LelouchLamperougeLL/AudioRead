@@ -17,7 +17,10 @@
 # Repository settings used:
 #   secrets   TAURI_SIGNING_PRIVATE_KEY (+ optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD),
 #             SIGNING_KEY (base64 of the Android .jks), KEY_ALIAS,
-#             KEYSTORE_PASSWORD, KEY_PASSWORD
+#             KEYSTORE_PASSWORD, KEY_PASSWORD,
+#             VAULT_ALLOWLIST (the Google accounts allowed to use the built-in
+#             client's Vault scopes; compiled into salted digests by
+#             scripts/vault-allowlist.mjs, which fails the build when it is empty)
 #   variables AUDIOREAD_GDRIVE_CLIENT_ID, DEFAULT_VAULT_FOLDER_ID,
 #             ANDROID_CERT_SHA256 (optional: the release certificate's SHA-256;
 #             when set, a build signed with any other key fails)
@@ -81,11 +84,12 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VAULT_ALLOWLIST: ${{ secrets.VAULT_ALLOWLIST }}
           NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${{ vars.AUDIOREAD_GDRIVE_CLIENT_ID }}
         run: |
           set -euo pipefail
           missing=()
-          for name in TAURI_SIGNING_PRIVATE_KEY SIGNING_KEY KEY_ALIAS KEYSTORE_PASSWORD KEY_PASSWORD; do
+          for name in TAURI_SIGNING_PRIVATE_KEY SIGNING_KEY KEY_ALIAS KEYSTORE_PASSWORD KEY_PASSWORD VAULT_ALLOWLIST; do
             if [ -z "${!name}" ]; then missing+=("$name"); fi
           done
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -166,6 +170,11 @@ jobs:
 
       - name: Stamp the version
         run: node scripts/release/stamp-version.mjs "$VERSION"
+
+      - name: Compile the Vault allowlist
+        env:
+          VAULT_ALLOWLIST: ${{ secrets.VAULT_ALLOWLIST }}
+        run: node apps/readest-app/scripts/vault-allowlist.mjs --github-env
 
       - name: Apply the Google OAuth redirect scheme
         working-directory: apps/readest-app
@@ -299,6 +308,11 @@ jobs:
 
       - name: Stamp the version
         run: node scripts/release/stamp-version.mjs "$VERSION"
+
+      - name: Compile the Vault allowlist
+        env:
+          VAULT_ALLOWLIST: ${{ secrets.VAULT_ALLOWLIST }}
+        run: node apps/readest-app/scripts/vault-allowlist.mjs --github-env
 
       - name: Apply the Google OAuth redirect scheme
         working-directory: apps/readest-app

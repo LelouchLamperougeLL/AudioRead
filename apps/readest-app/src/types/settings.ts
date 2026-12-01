@@ -314,9 +314,10 @@ export interface WebDAVSettings {
  * Google Drive file-sync settings. A second file-sync backend alongside
  * {@link WebDAVSettings}, sharing the same engine, sub-toggles, and strategy
  * vocabulary. Drive has no URL / credentials / root path (it is OAuth + a
- * fixed `/Readest` namespace under the `drive.file` scope), and no BYO client.
- * The OAuth token is NOT stored here — it lives in the OS keychain. `deviceId`
- * and `lastSyncedAt` are device-local (excluded from cross-device restore).
+ * fixed `/Readest` namespace under the `drive.file` scope). The OAuth token
+ * (and a custom client's secret) is NOT stored here — it lives in the OS
+ * keychain. `deviceId`, `lastSyncedAt`, `customClientId` and `library` are
+ * device-local (excluded from cross-device restore).
  */
 export interface GoogleDriveSettings {
   enabled: boolean;
@@ -332,6 +333,10 @@ export interface GoogleDriveSettings {
   lastSyncedAt?: number;
   /** See {@link WebDAVSettings.providerSelectedAt}. */
   providerSelectedAt?: number;
+  /** The user's own Google OAuth client id; unset means the built-in client. */
+  customClientId?: string;
+  /** The Drive library root folder and its last scan. */
+  library?: { folderId: string; folderName: string; lastScanAt?: number; lastScanError?: string };
 }
 
 /**

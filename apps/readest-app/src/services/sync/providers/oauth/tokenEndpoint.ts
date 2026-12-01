@@ -6,8 +6,9 @@
  * {@link RefreshTokenParams}).
  *
  * Readest's official Google client is the iOS application type, which has NO
- * client secret — neither request sends one. The authorization code is instead
- * bound to this client by replaying the PKCE `code_verifier` (see `pkce.ts`).
+ * client secret. The authorization code is instead bound to this client by
+ * replaying the PKCE `code_verifier` (see `pkce.ts`). A user's own Desktop-type
+ * client does have one; it is sent as `client_secret` only when given.
  *
  * The request/parse logic is pure given an injected `fetch`, which keeps it
  * testable without a network and platform-agnostic.
@@ -33,6 +34,7 @@ const TOKEN_PARAM = {
   code: 'code',
   codeVerifier: 'code_verifier',
   clientId: 'client_id',
+  clientSecret: 'client_secret',
   redirectUri: 'redirect_uri',
   refreshToken: 'refresh_token',
 } as const;
@@ -77,6 +79,14 @@ export interface TokenSet {
   refreshToken?: string;
   /** Absolute expiry as epoch milliseconds, already adjusted for the margin. */
   expiresAt: number;
+  /** Granted scopes, space-delimited, as the token endpoint reported them. */
+  scope?: string;
+  /** OpenID Connect ID token (when `openid` was granted); never persisted. */
+  idToken?: string;
+  /** The client that issued the refresh token; refreshes must use the same one. */
+  clientId?: string;
+  /** That client's secret, for Desktop-type clients that have one. */
+  clientSecret?: string;
 }
 
 /** Inputs for {@link exchangeCode}. */
@@ -91,6 +101,8 @@ export interface ExchangeCodeParams {
   redirectUri: string;
   /** Provider-specific token endpoint (Google / Microsoft). */
   tokenEndpoint: string;
+  /** Client secret, for client types that have one. */
+  clientSecret?: string;
 }
 
 /** Inputs for {@link refreshAccessToken}. */
@@ -101,6 +113,8 @@ export interface RefreshTokenParams {
   clientId: string;
   /** Provider-specific token endpoint (Google / Microsoft). */
   tokenEndpoint: string;
+  /** Client secret, for client types that have one. */
+  clientSecret?: string;
 }
 
 /**
@@ -112,6 +126,10 @@ interface TokenEndpointResponse {
   refresh_token?: string;
   /** Access-token lifetime in seconds from the moment of issue. */
   expires_in: number;
+  /** Granted scopes, space-delimited. */
+  scope?: string;
+  /** OpenID Connect ID token, present when `openid` was granted. */
+  id_token?: string;
 }
 
 /** Which token-endpoint call is being made; used only for error labelling. */
@@ -183,16 +201,18 @@ export const requestTokens = async (
     accessToken: data.access_token,
     refreshToken: data.refresh_token,
     expiresAt: Date.now() + usableLifetimeSec * MS_PER_SEC,
+    ...(data.scope ? { scope: data.scope } : {}),
+    ...(data.id_token ? { idToken: data.id_token } : {}),
   };
 };
 
 /**
  * Exchange an authorization `code` (plus the PKCE `verifier`) for an access and
- * refresh token. PKCE binds the code to this client; no client secret is sent
- * (Readest's client is the iOS application type, which has none).
+ * refresh token. PKCE binds the code to this client; a client secret is sent
+ * only for a client that has one (Readest's iOS-type client has none).
  */
 export const exchangeCode = (
-  { code, verifier, clientId, redirectUri, tokenEndpoint }: ExchangeCodeParams,
+  { code, verifier, clientId, clientSecret, redirectUri, tokenEndpoint }: ExchangeCodeParams,
   fetchFn: FetchFn,
 ): Promise<TokenSet> => {
   const params = new URLSearchParams();
@@ -201,6 +221,7 @@ export const exchangeCode = (
   params.set(TOKEN_PARAM.codeVerifier, verifier);
   params.set(TOKEN_PARAM.clientId, clientId);
   params.set(TOKEN_PARAM.redirectUri, redirectUri);
+  if (clientSecret) params.set(TOKEN_PARAM.clientSecret, clientSecret);
   return requestTokens(tokenEndpoint, params, 'exchange', fetchFn);
 };
 
@@ -210,12 +231,13 @@ export const exchangeCode = (
  * caller should keep the existing one when the response doesn't include one.
  */
 export const refreshAccessToken = (
-  { refreshToken, clientId, tokenEndpoint }: RefreshTokenParams,
+  { refreshToken, clientId, clientSecret, tokenEndpoint }: RefreshTokenParams,
   fetchFn: FetchFn,
 ): Promise<TokenSet> => {
   const params = new URLSearchParams();
   params.set(TOKEN_PARAM.grantType, GRANT_TYPE.refreshToken);
   params.set(TOKEN_PARAM.refreshToken, refreshToken);
   params.set(TOKEN_PARAM.clientId, clientId);
+  if (clientSecret) params.set(TOKEN_PARAM.clientSecret, clientSecret);
   return requestTokens(tokenEndpoint, params, 'refresh', fetchFn);
 };

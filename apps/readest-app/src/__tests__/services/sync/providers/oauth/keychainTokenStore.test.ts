@@ -131,3 +131,64 @@ describe('createKeychainTokenPersistence', () => {
     expect(await createKeychainTokenPersistence(KEY, LABEL)).toBeNull();
   });
 });
+
+describe('KeychainTokenPersistence: issuing client and granted scope', () => {
+  test('round-trips refreshToken, clientId, clientSecret and scope, never the access or id token', async () => {
+    vi.mocked(setSecureItem).mockResolvedValueOnce({ success: true });
+    await new KeychainTokenPersistence(KEY, LABEL).save({
+      accessToken: 'AT',
+      idToken: 'ID',
+      refreshToken: 'RT',
+      expiresAt: 123,
+      clientId: 'custom-cid',
+      clientSecret: 'SECRET',
+      scope: 'openid email',
+    });
+    const { value } = vi.mocked(setSecureItem).mock.calls[0]![0];
+    expect(JSON.parse(value)).toStrictEqual({
+      refreshToken: 'RT',
+      clientId: 'custom-cid',
+      clientSecret: 'SECRET',
+      scope: 'openid email',
+    });
+
+    vi.mocked(getSecureItem).mockResolvedValueOnce({ value });
+    expect(await new KeychainTokenPersistence(KEY, LABEL).load()).toStrictEqual({
+      accessToken: '',
+      refreshToken: 'RT',
+      expiresAt: 0,
+      clientId: 'custom-cid',
+      clientSecret: 'SECRET',
+      scope: 'openid email',
+    });
+  });
+
+  test('a legacy {refreshToken} entry still loads exactly as before', async () => {
+    vi.mocked(getSecureItem).mockResolvedValueOnce({
+      value: JSON.stringify({ refreshToken: 'RT' }),
+    });
+    expect(await new KeychainTokenPersistence(KEY, LABEL).load()).toStrictEqual({
+      accessToken: '',
+      refreshToken: 'RT',
+      expiresAt: 0,
+    });
+  });
+
+  test('the OneDrive store still writes and reads only the refresh token', async () => {
+    const onedrive = new KeychainTokenPersistence('onedrive_token_set', 'OneDrive');
+    vi.mocked(setSecureItem).mockResolvedValueOnce({ success: true });
+    await onedrive.save({ accessToken: 'AT', refreshToken: 'MS-RT', expiresAt: 123 });
+    expect(setSecureItem).toHaveBeenCalledWith({
+      key: 'onedrive_token_set',
+      value: JSON.stringify({ refreshToken: 'MS-RT' }),
+    });
+    vi.mocked(getSecureItem).mockResolvedValueOnce({
+      value: JSON.stringify({ refreshToken: 'MS-RT' }),
+    });
+    expect(await onedrive.load()).toStrictEqual({
+      accessToken: '',
+      refreshToken: 'MS-RT',
+      expiresAt: 0,
+    });
+  });
+});
