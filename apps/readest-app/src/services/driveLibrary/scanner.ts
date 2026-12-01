@@ -78,15 +78,24 @@ const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 const bracketTag = (stem: string) => /\[([^\]]*)\]/.exec(stem)?.[1]?.trim().toLowerCase();
 
-/** The .txt/image that belongs to an M4B: same stem, else the bare title, else an untagged one, else the only one (unless it names another edition). */
-const findBestCompanion = (m4b: DriveFile, baseTitle: string, candidates: DriveFile[]) => {
+/**
+ * The .txt/image that belongs to an M4B: same stem, else the bare title, else an untagged one,
+ * else the only one (when it is the folder's only M4B, or the companion names no other edition).
+ */
+const findBestCompanion = (
+  m4b: DriveFile,
+  baseTitle: string,
+  candidates: DriveFile[],
+  soleM4b: boolean,
+) => {
   const m4bStem = stripExtension(m4b.name);
   const stem = (f: DriveFile) => stripExtension(f.name);
   return (
     candidates.find((c) => sameText(stem(c), m4bStem)) ??
     candidates.find((c) => !/[[(]/.test(stem(c)) && sameText(stem(c), baseTitle)) ??
     candidates.find((c) => !stem(c).includes('[')) ??
-    (candidates.length === 1 && bracketTag(stem(candidates[0]!)) === bracketTag(m4bStem)
+    (candidates.length === 1 &&
+    (soleM4b || bracketTag(stem(candidates[0]!)) === bracketTag(m4bStem))
       ? candidates[0]
       : undefined)
   );
@@ -136,8 +145,8 @@ const buildBook = (
   if (m4bs.length) {
     audio = [...m4bs].sort(compareBy((f) => f.name.toLowerCase())).map((m4b) => {
       const meta = parseMediaFileName(m4b.name, author);
-      const txt = findBestCompanion(m4b, meta.baseTitle, txts);
-      const cover = findBestCompanion(m4b, meta.baseTitle, images);
+      const txt = findBestCompanion(m4b, meta.baseTitle, txts, m4bs.length === 1);
+      const cover = findBestCompanion(m4b, meta.baseTitle, images, m4bs.length === 1);
       const media = toMedia(m4b);
       return {
         key: media.fileId,

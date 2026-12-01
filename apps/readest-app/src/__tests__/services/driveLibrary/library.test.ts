@@ -45,7 +45,13 @@ import {
   removeDriveLibrary,
   syncDriveLibrary,
 } from '@/services/driveLibrary/library';
-import { appTextStore, loadScanCache, saveScanCache } from '@/services/driveLibrary/scanCache';
+import {
+  appTextStore,
+  cachedMp4Facts,
+  loadScanCache,
+  saveScanCache,
+  withMp4Facts,
+} from '@/services/driveLibrary/scanCache';
 import { saveAudioPosition, setLastEdition } from '@/services/driveLibrary/state';
 import { useDriveLibraryStore } from '@/store/driveLibraryStore';
 import { useLibraryStore } from '@/store/libraryStore';
@@ -357,6 +363,93 @@ describe('Drive library service', () => {
     finish(scanOf([driveBook('f1', 'A')]));
     expect(await first).toBe(await second);
     expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  const coveredBook = () =>
+    driveBook('f1', 'A', { cover: { fileId: 'c1', thumbnailLink: 'https://lh3.x/a=s220' } });
+
+  /** Holds every thumbnail fetch until the returned release() is called. */
+  const holdThumbnails = () => {
+    const pending: (() => void)[] = [];
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          pending.push(() => resolve({ ok: true, arrayBuffer: async () => PNG.slice().buffer })),
+        ),
+    );
+    return () => pending.forEach((release) => release());
+  };
+
+  test.each([
+    'finishes',
+    'is aborted',
+  ])('a scan in flight when removeDriveLibrary runs writes nothing afterwards (the scan %s)', async (ending) => {
+    const local = book('n1');
+    useLibraryStore.getState().setLibrary([local, stub('f0')]);
+    let finish = () => {};
+    vi.mocked(scanDriveLibrary).mockImplementation(
+      (_api, _root, opts) =>
+        new Promise((resolve, reject) => {
+          finish = () =>
+            ending === 'finishes' ? resolve(scanOf([coveredBook()])) : reject(opts?.signal?.reason);
+        }),
+    );
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+
+    await removeDriveLibrary(fake.appService);
+    const saves = fake.saved.length;
+    const scanAborted = vi.mocked(scanDriveLibrary).mock.calls[0]![2]?.signal?.aborted;
+    finish();
+    const result = await outcome;
+
+    expect(useLibraryStore.getState().library).toEqual([local]);
+    expect(fake.saved).toHaveLength(saves);
+    expect([...fake.files.keys()]).toEqual([]);
+    expect(libraryState()['lastScanAt']).toBeUndefined();
+    expect(libraryState()['lastScanError']).toBeUndefined();
+    expect(result).toEqual({ status: 'not-connected' });
+    expect(scanAborted).toBe(true);
+  });
+
+  test('removal while covers download writes no cover, library or scan cache', async () => {
+    const release = holdThumbnails();
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([coveredBook()]));
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    await removeDriveLibrary(fake.appService);
+    const saves = fake.saved.length;
+    release();
+    const result = await outcome;
+
+    expect(useLibraryStore.getState().library).toEqual([]);
+    expect(fake.saved).toHaveLength(saves);
+    expect([...fake.files.keys()]).toEqual([]);
+    expect(libraryState()['lastScanAt']).toBeUndefined();
+    expect(result).toEqual({ status: 'not-connected' });
+  });
+
+  test('keeps the MP4 facts the player cached while the scan was running', async () => {
+    const store = appTextStore(fake.appService);
+    const early = media('m0', 'Early.m4b');
+    const late = media('m1', 'Late.m4b');
+    await saveScanCache(store, withMp4Facts(cacheOf(scanOf([])), early, { durationMs: 1000 }));
+    const release = holdThumbnails();
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([coveredBook()]));
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    // The player opens an audiobook mid-scan and caches what it read.
+    const current = (await loadScanCache(store))!;
+    await saveScanCache(store, withMp4Facts(current, late, { durationMs: 2000 }));
+    release();
+    await outcome;
+
+    const cache = (await loadScanCache(store))!;
+    expect(cache.scan.books.map((b) => b.folderId)).toEqual(['f1']);
+    expect(cachedMp4Facts(cache, early)).toEqual({ durationMs: 1000 });
+    expect(cachedMp4Facts(cache, late)).toEqual({ durationMs: 2000 });
   });
 
   test('mirrorDriveProgress copies the last edition progress onto each stub', async () => {

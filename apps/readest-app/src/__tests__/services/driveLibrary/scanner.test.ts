@@ -253,6 +253,21 @@ describe('scanDriveLibrary', () => {
       expect(book.audio[0]!.chapterTxt?.name).toBe('Y [rosamund pike].txt');
     });
 
+    it("pairs the folder's only m4b with its sole companion whatever its tag", async () => {
+      const book = await scanBook([
+        'X [Rosamund Pike].m4b',
+        'X [Juliet Stevenson].txt',
+        'X [Juliet Stevenson].jpg',
+      ]);
+      expect(book.audio[0]!.chapterTxt?.name).toBe('X [Juliet Stevenson].txt');
+      expect(book.audio[0]!.cover?.fileId).toBe('X [Juliet Stevenson].jpg');
+    });
+
+    it('with several m4bs pairs a sole companion tagged for neither with none', async () => {
+      const book = await scanBook(['X [A].m4b', 'X [B].m4b', 'X [C].txt']);
+      expect(book.audio.map((edition) => edition.chapterTxt)).toEqual([undefined, undefined]);
+    });
+
     it('still pairs one m4b with one untagged companion', async () => {
       const book = await scanBook(['X [Rosamund Pike].m4b', 'Notes.txt', 'Art.jpg']);
       expect(book.audio[0]!.chapterTxt?.name).toBe('Notes.txt');

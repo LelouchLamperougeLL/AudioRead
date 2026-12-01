@@ -228,19 +228,20 @@ const fetchCovers = async (
   api: DriveApi,
   scan: DriveScanResult,
   hashes: string[],
+  signal: AbortSignal,
 ): Promise<void> => {
   const driveBooks = new Map(scan.books.map((b) => [driveBookHash(b.folderId), b]));
   const covers = new Map<string, Pick<Book, 'coverHash' | 'coverImageUrl'>>();
   const queue = [...hashes];
   const worker = async () => {
-    for (let hash = queue.shift(); hash; hash = queue.shift()) {
+    for (let hash = queue.shift(); hash && !signal.aborted; hash = queue.shift()) {
       const stub = useLibraryStore.getState().library.find((b) => b.hash === hash);
       const driveBook = driveBooks.get(hash);
       if (!stub || !driveBook) continue;
       try {
         if (!(await appService.exists(getCoverFilename(stub), 'Books'))) {
           const bytes = await loadCoverBytes(api, driveBook);
-          if (!bytes) continue;
+          if (!bytes || signal.aborted) continue;
           await appService.writeFile(getCoverFilename(stub), 'Books', toArrayBuffer(bytes));
         }
         covers.set(hash, {
@@ -253,7 +254,7 @@ const fetchCovers = async (
     }
   };
   await Promise.all(Array.from({ length: COVER_CONCURRENCY }, worker));
-  if (!covers.size) return;
+  if (!covers.size || signal.aborted) return;
   const books = useLibraryStore
     .getState()
     .library.map((b) => (covers.has(b.hash) ? { ...b, ...covers.get(b.hash) } : b));
@@ -263,7 +264,14 @@ const fetchCovers = async (
 const errorMessage = (error: unknown): string =>
   (error instanceof Error && error.message) || String(error);
 
+/**
+ * The generation of the Drive library: removeDriveLibrary aborts and replaces
+ * it, so a scan that was running then stops and writes nothing afterwards.
+ */
+let generation = new AbortController();
+
 const runDriveSync = async (appService: AppService, force: boolean): Promise<DriveSyncOutcome> => {
+  const { signal } = generation;
   const status = useDriveLibraryStore.getState();
   const finish = (outcome: DriveSyncOutcome): DriveSyncOutcome => {
     status.setLastOutcome(outcome);
@@ -291,28 +299,37 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
     let scan: DriveScanResult;
     try {
       scan = await scanDriveLibrary(api, folder.folderId, {
+        signal,
         onProgress: (count) => status.setFoldersVisited(count),
       });
     } catch (error) {
+      signal.throwIfAborted();
       // The root or the token failed: the shelf is left exactly as it was.
       const message = errorMessage(error);
       await saveLibrarySettings({ lastScanError: message });
       return finish({ status: 'error', message });
     }
     const textStore = appTextStore(appService);
+    signal.throwIfAborted();
     const prev = await loadScanCache(textStore);
+    signal.throwIfAborted();
     const now = Date.now();
     const applied = applyDriveScan(scan, useLibraryStore.getState().library, now, prev);
     await saveLibrary(appService, applied.books);
-    await fetchCovers(appService, api, scan, applied.coversNeeded);
+    await fetchCovers(appService, api, scan, applied.coversNeeded, signal);
+    // Reload: the player may have cached MP4 facts while the covers downloaded.
+    signal.throwIfAborted();
+    const latest = await loadScanCache(textStore);
+    signal.throwIfAborted();
     await saveScanCache(textStore, {
       version: 1,
       scannedAt: now,
       scan,
       appliedGroups: applied.appliedGroups,
       scanTombstones: applied.scanTombstones,
-      mp4: prev?.mp4 ?? {},
+      mp4: { ...prev?.mp4, ...latest?.mp4 },
     });
+    signal.throwIfAborted();
     const hadErrors = scan.failedFolderIds.length > 0;
     await saveLibrarySettings({
       lastScanAt: now,
@@ -322,6 +339,8 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
     });
     return finish({ status: 'ok', books: scan.books.length, hadErrors });
   } catch (error) {
+    // The Drive library was removed (disconnect) while this scan ran.
+    if (signal.aborted) return finish({ status: 'not-connected' });
     return finish({ status: 'error', message: errorMessage(error) });
   } finally {
     status.setScanning(false);
@@ -391,6 +410,8 @@ export const mirrorDriveProgress = async (appService: AppService): Promise<void>
 
 /** Remove every Drive stub and copy (records and files) and the scan cache. */
 export const removeDriveLibrary = async (appService: AppService): Promise<void> => {
+  generation.abort();
+  generation = new AbortController();
   const drive = useLibraryStore.getState().library.filter(isDriveRecord);
   for (const book of drive) {
     await appService.deleteDir(getDir(book), 'Books', true).catch(() => {});

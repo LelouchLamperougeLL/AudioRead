@@ -32,7 +32,7 @@ import { getBaseFilename, getFilename, stripDuplicateMarker } from '@/utils/path
 import { BookDoc, DocumentLoader } from '@/libs/document';
 import { hasMediaOverlays } from '@/services/tts/mediaOverlay';
 import { getAudiobookDirectory, isAudiobookFilePath } from '@/services/audiobook/storage';
-import { isRemoteStub } from '@/utils/drive';
+import { isDriveRecord, isRemoteStub } from '@/utils/drive';
 import { tryNativeParseEpub } from '@/utils/tauriEpubBridge';
 import { tryNativeParseMobi } from '@/utils/tauriMobiBridge';
 import { tryNativeParsePdf } from '@/utils/tauriPdfBridge';
@@ -93,6 +93,9 @@ export function buildBookLookupIndex(books: Book[], osPlatform?: OsPlatform): Bo
   const byStableKey = new Map<string, Book[]>();
   const byFilePath = new Map<string, Book>();
   for (const book of books) {
+    // Drive stubs and copies belong to the Drive library: an import must never
+    // match one (a copy shares the metaHash of the user's own file of that EPUB).
+    if (isDriveRecord(book)) continue;
     byHash.set(book.hash, book);
     if (book.metaHash && !book.deletedAt) {
       const key = `${book.metaHash}:${book.format}`;
@@ -444,7 +447,9 @@ export async function mergeBooks(
           b.format === book.format &&
           (b.metaHash === book.metaHash || (!!stableHash && getStableBookHash(b) === stableHash)),
       );
-  const duplicates = [...new Set(candidates)].filter((b) => !b.deletedAt && b !== book);
+  const duplicates = [...new Set(candidates)].filter(
+    (b) => !b.deletedAt && b !== book && !isDriveRecord(b),
+  );
   if (duplicates.length === 0) return undefined;
 
   const allCandidates = [book, ...duplicates];
@@ -742,7 +747,7 @@ export async function importBook(
     const hash = isPseStream ? md5(file as string) : (nativeHash ?? (await partialMD5(fileobj!)));
     let existingBook = lookupIndex
       ? lookupIndex.byHash.get(hash)
-      : books.find((b) => b.hash === hash);
+      : books.find((b) => b.hash === hash && !isDriveRecord(b));
     const metaHash =
       isFilenameSalted(format) && existingBook?.metaHash
         ? existingBook.metaHash
@@ -778,7 +783,10 @@ export async function importBook(
         const metaKey = `${metaHash}:${format}`;
         let firstMatch = lookupIndex
           ? (lookupIndex.byMetaKey.get(metaKey) ?? []).find((b) => !b.deletedAt)
-          : books.find((b) => b.metaHash === metaHash && b.format === format && !b.deletedAt);
+          : books.find(
+              (b) =>
+                b.metaHash === metaHash && b.format === format && !b.deletedAt && !isDriveRecord(b),
+            );
         // The metaHash of a calibre-built file moves with every export, so a
         // re-downloaded update of a book already in the library misses above
         // (issue #5959). Retry on the hash that leaves those throwaway
@@ -788,7 +796,11 @@ export async function importBook(
           firstMatch = lookupIndex
             ? (lookupIndex.byStableKey.get(stableKey) ?? []).find((b) => !b.deletedAt)
             : books.find(
-                (b) => !b.deletedAt && b.format === format && getStableBookHash(b) === stableHash,
+                (b) =>
+                  !b.deletedAt &&
+                  b.format === format &&
+                  !isDriveRecord(b) &&
+                  getStableBookHash(b) === stableHash,
               );
         }
         if (firstMatch) {
@@ -900,6 +912,9 @@ export async function importBook(
       existingBook.metadataUpdatedAt = existingBook.updatedAt;
       existingBook.downloadedAt = Date.now();
     }
+    // Backstop: a row this import takes over is the user's book from now on,
+    // never a hidden Drive copy that a Drive purge would delete.
+    if (existingBook) delete existingBook.driveBook;
 
     // Idempotent create (recursive): a plain createDir defaults to
     // non-recursive and throws if the dir already exists, and the check-then-
@@ -1023,7 +1038,7 @@ export async function importBook(
       // Books/<hash>/ files, ours were idempotent rewrites.
       const raced = lookupIndex
         ? lookupIndex.byHash.get(book.hash)
-        : books.find((b) => b.hash === book.hash);
+        : books.find((b) => b.hash === book.hash && !isDriveRecord(b));
       if (raced) {
         existingBook = raced;
       } else {
