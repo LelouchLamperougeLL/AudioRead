@@ -20,6 +20,7 @@ import { navigateToLogin } from '@/utils/nav';
 import { isReadestCloudStorageActive } from '@/services/sync/cloudSyncProvider';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
 import { isAudiobook } from '@/utils/audiobook';
+import { isRemoteStub } from '@/utils/drive';
 import { formatAuthors, formatDescription, formatSeries } from '@/utils/book';
 import { splitDuration } from '@/utils/time';
 import { INDETERMINATE_PROGRESS } from '@/utils/transfer';
@@ -332,7 +333,7 @@ const BookItem: React.FC<BookItemProps> = ({
                   // uploadedAt/downloadedAt set, so without this check the badge
                   // would render forever and Upload would always fail.
                   !isFeedBook(book) &&
-                  !isAudiobook(book) &&
+                  !isRemoteStub(book) &&
                   (!book.uploadedAt || (book.uploadedAt && !book.downloadedAt)) && (
                     <button
                       aria-label={!book.uploadedAt ? _('Upload Book') : _('Download Book')}

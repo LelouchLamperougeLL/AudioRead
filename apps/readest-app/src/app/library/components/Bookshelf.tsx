@@ -75,6 +75,7 @@ import { md5Fingerprint } from '@/utils/md5';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
+import { isDriveCopy } from '@/utils/drive';
 
 import { useSpatialNavigation } from '../hooks/useSpatialNavigation';
 import DeleteConfirmAlert from '@/components/DeleteConfirmAlert';
@@ -300,7 +301,10 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   // re-filtering and re-sorting every shelf.
   const absServers = useABSServerStore((state) => state.servers);
   const visibleBooks = useMemo(
-    () => libraryBooks.filter((book) => !book.deletedAt && !isAbsBookOrphaned(book)),
+    () =>
+      libraryBooks.filter(
+        (book) => !book.deletedAt && !isDriveCopy(book) && !isAbsBookOrphaned(book),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [libraryBooks, absServers, settings.absServers],
   );

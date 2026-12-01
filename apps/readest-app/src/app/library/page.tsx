@@ -26,6 +26,8 @@ import { addLibrarySearchHistory } from './utils/searchHistory';
 import type { LibrarySearchTarget } from '@/types/book';
 import { navigateToLibrary, navigateToReader } from '@/utils/nav';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
+import { isDriveBook, isDriveCopy } from '@/utils/drive';
+import { purgeDriveCopies } from './utils/driveCopies';
 import { listFormater, markBookDeleted } from '@/utils/book';
 import { getImportErrorMessage } from '@/services/errors';
 import { ingestFile } from '@/services/ingestService';
@@ -934,7 +936,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     ) {
       // Find the group to get its name
       const allGroups = createBookGroups(
-        libraryBooks.filter((b) => !b.deletedAt),
+        libraryBooks.filter((b) => !b.deletedAt && !isDriveCopy(b)),
         groupBy,
       );
       const targetGroup = findGroupById(allGroups, groupId);
@@ -1288,6 +1290,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         // the entire Books/<hash>/ folder (config/nav/cover) — issue #4615.
         if (deleteAction === 'local' || deleteAction === 'both' || deleteAction === 'purge') {
           await appService?.deleteBook(book, deleteAction === 'purge' ? 'purge' : 'local');
+          if (appService && isDriveBook(book)) await purgeDriveCopies(appService, book);
           if (deleteAction === 'both' || deleteAction === 'purge') {
             // The tombstone also bumps `updatedAt`, so it outranks the row's
             // own older page-turn progress in the whole-row sync merge — see
@@ -1373,7 +1376,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const handleMetadataValueClick = (type: 'tag' | 'subject', value: string) => {
     const groupBy = type === 'tag' ? LibraryGroupByType.Tag : LibraryGroupByType.Subject;
     const targetGroup = createBookGroups(
-      libraryBooks.filter((book) => !book.deletedAt),
+      libraryBooks.filter((book) => !book.deletedAt && !isDriveCopy(book)),
       groupBy,
     ).find((item): item is BooksGroup => 'books' in item && item.name === value);
     if (!targetGroup) return;
