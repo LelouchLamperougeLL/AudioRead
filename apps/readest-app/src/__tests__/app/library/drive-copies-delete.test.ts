@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
-import type { AppService } from '@/types/system';
+import type { AppService, FileSystem, SaveLibraryBooksOptions } from '@/types/system';
+import * as LibrarySvc from '@/services/libraryService';
 import { useLibraryStore } from '@/store/libraryStore';
 import { purgeDriveCopies } from '@/app/library/utils/driveCopies';
 
@@ -47,6 +48,28 @@ describe('purgeDriveCopies', () => {
       'other-copy',
       'plain',
     ]);
+  });
+
+  it('removes the purged copies from library.json', async () => {
+    const disk = new Map<string, string>();
+    const fs = {
+      readFile: async (path: string) => {
+        const value = disk.get(path);
+        if (value === undefined) throw new Error(`not found: ${path}`);
+        return value;
+      },
+      writeFile: async (path: string, _base: string, content: string) => {
+        disk.set(path, content);
+      },
+    } as unknown as FileSystem;
+    const save = (books: Book[], options?: SaveLibraryBooksOptions) =>
+      LibrarySvc.saveLibraryBooks(fs, books, options);
+    await save([stub, copyA, copyB, otherCopy, plain]);
+
+    await purgeDriveCopies({ deleteBook, saveLibraryBooks: save } as unknown as AppService, stub);
+
+    const onDisk = (JSON.parse(disk.get('library.json')!) as Book[]).map((b) => b.hash);
+    expect(onDisk).toEqual(['stub', 'other-copy', 'plain']);
   });
 
   it('leaves the library alone when the stub has no copies', async () => {

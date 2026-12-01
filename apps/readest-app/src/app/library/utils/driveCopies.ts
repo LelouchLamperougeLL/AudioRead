@@ -15,5 +15,5 @@ export const purgeDriveCopies = async (appService: AppService, stub: Book): Prom
     .getState()
     .library.filter((book) => book.driveBook !== stub.hash);
   setLibrary(remaining);
-  await appService.saveLibraryBooks(remaining);
+  await appService.saveLibraryBooks(remaining, { remove: copies.map((copy) => copy.hash) });
 };

@@ -55,6 +55,8 @@ import {
 import { saveAudioPosition, setLastEdition } from '@/services/driveLibrary/state';
 import { useDriveLibraryStore } from '@/store/driveLibraryStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import * as LibrarySvc from '@/services/libraryService';
+import type { FileSystem, SaveLibraryBooksOptions } from '@/types/system';
 
 const NOW = 1_000_000;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
@@ -408,7 +410,7 @@ describe('Drive library service', () => {
     expect([...fake.files.keys()]).toEqual([]);
     expect(libraryState()['lastScanAt']).toBeUndefined();
     expect(libraryState()['lastScanError']).toBeUndefined();
-    expect(result).toEqual({ status: 'not-connected' });
+    expect(result).toEqual({ status: 'cancelled' });
     expect(scanAborted).toBe(true);
   });
 
@@ -427,7 +429,7 @@ describe('Drive library service', () => {
     expect(fake.saved).toHaveLength(saves);
     expect([...fake.files.keys()]).toEqual([]);
     expect(libraryState()['lastScanAt']).toBeUndefined();
-    expect(result).toEqual({ status: 'not-connected' });
+    expect(result).toEqual({ status: 'cancelled' });
   });
 
   test('keeps the MP4 facts the player cached while the scan was running', async () => {
@@ -491,5 +493,35 @@ describe('Drive library service', () => {
     expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
     expect(fake.saved.at(-1)?.map((b) => b.hash)).toEqual(['n1']);
     expect([...fake.files.keys()]).toEqual([fake.key('n1/n1.epub', 'Books')]);
+  });
+
+  test('removeDriveLibrary drops every Drive row from library.json and keeps the other books', async () => {
+    // library.json goes through the real libraryService (merge floor) over an in-memory disk.
+    const disk = new Map<string, string | ArrayBuffer>();
+    const fs = {
+      readFile: async (path: string) => {
+        const value = disk.get(path);
+        if (value === undefined) throw new Error(`not found: ${path}`);
+        return value;
+      },
+      writeFile: async (path: string, _base: string, content: string | ArrayBuffer) => {
+        disk.set(path, content);
+      },
+    } as unknown as FileSystem;
+    fake.appService.saveLibraryBooks = (books: Book[], options?: SaveLibraryBooksOptions) =>
+      LibrarySvc.saveLibraryBooks(fs, books, options);
+    const onDisk = async () =>
+      (JSON.parse(disk.get('library.json') as string) as Book[]).map((b) => b.hash).sort();
+    const local = book('n1');
+    const live = stub('f1');
+    const tomb = stub('f2', { deletedAt: 5 });
+    const copy = book(driveCopyHash('e1'), { driveBook: live.hash });
+    // 'n2' is on disk but missing from the in-memory library: the floor must keep it.
+    await fake.appService.saveLibraryBooks([local, book('n2'), live, tomb, copy]);
+    useLibraryStore.getState().setLibrary([local, live, tomb, copy]);
+
+    await removeDriveLibrary(fake.appService);
+
+    expect(await onDisk()).toEqual(['n1', 'n2']);
   });
 });

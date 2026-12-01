@@ -15,7 +15,7 @@ import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { Book } from '@/types/book';
 import type { GoogleDriveSettings } from '@/types/settings';
-import type { AppService } from '@/types/system';
+import type { AppService, SaveLibraryBooksOptions } from '@/types/system';
 import { getCoverFilename, getDir } from '@/utils/book';
 import {
   driveBookHash,
@@ -51,6 +51,8 @@ export type DriveSyncOutcome =
   | { status: 'not-member' }
   /** Connected, but no library folder is set (custom client without a reachable Vault). */
   | { status: 'no-folder' }
+  /** removeDriveLibrary (disconnect) stopped the scan; nothing to report. */
+  | { status: 'cancelled' }
   | { status: 'error'; message: string };
 
 export interface ApplyDriveScanResult {
@@ -175,9 +177,13 @@ export const applyDriveScan = (
   };
 };
 
-const saveLibrary = async (appService: AppService, books: Book[]): Promise<void> => {
+const saveLibrary = async (
+  appService: AppService,
+  books: Book[],
+  options?: SaveLibraryBooksOptions,
+): Promise<void> => {
   useLibraryStore.getState().setLibrary(books);
-  await appService.saveLibraryBooks(books);
+  await appService.saveLibraryBooks(books, options);
 };
 
 const saveLibrarySettings = async (
@@ -340,7 +346,7 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
     return finish({ status: 'ok', books: scan.books.length, hadErrors });
   } catch (error) {
     // The Drive library was removed (disconnect) while this scan ran.
-    if (signal.aborted) return finish({ status: 'not-connected' });
+    if (signal.aborted) return finish({ status: 'cancelled' });
     return finish({ status: 'error', message: errorMessage(error) });
   } finally {
     status.setScanning(false);
@@ -426,6 +432,7 @@ export const removeDriveLibrary = async (appService: AppService): Promise<void> 
     await saveLibrary(
       appService,
       useLibraryStore.getState().library.filter((b) => !isDriveRecord(b)),
+      { remove: drive.map((b) => b.hash) },
     );
   }
 };

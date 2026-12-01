@@ -199,6 +199,26 @@ export function libraryTests(getService: () => AppService) {
       expect(tomb?.deletedAt).toBe(1234);
     });
 
+    it('should drop only the rows named in remove and keep the rest of the floor', async () => {
+      const service = getService();
+      await service.saveLibraryBooks([
+        makeBook({ hash: 'a' }),
+        makeBook({ hash: 'b' }),
+        makeBook({ hash: 'gone-on-disk' }),
+        makeBook({ hash: 'gone-incoming' }),
+      ]);
+
+      // 'b' is missing from the incoming list (a stale in-memory library): the floor keeps it.
+      await service.saveLibraryBooks(
+        [makeBook({ hash: 'a', title: 'A2' }), makeBook({ hash: 'gone-incoming' })],
+        { remove: ['gone-on-disk', 'gone-incoming'] },
+      );
+
+      const loaded = await service.loadLibraryBooks();
+      const byHash = Object.fromEntries(loaded.map((b) => [b.hash, b.title]));
+      expect(byHash).toEqual({ a: 'A2', b: 'Test Book' });
+    });
+
     it('should let the incoming row win on a hash conflict (modify in place)', async () => {
       const service = getService();
       await service.saveLibraryBooks([makeBook({ hash: 'a', title: 'old' })]);

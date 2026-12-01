@@ -38,11 +38,11 @@ export const canScanDriveLibrary = (
 const toast = (type: 'info' | 'success' | 'warning' | 'error', message: string) =>
   eventDispatcher.dispatch('toast', { type, message, timeout: 4000 });
 
-/** A user-facing line for a scan outcome. */
+/** A user-facing line for a scan outcome; null when there is nothing to say. */
 export const describeDriveSyncOutcome = (
   _: TranslationFunc,
   outcome: DriveSyncOutcome,
-): { type: 'success' | 'warning' | 'error'; message: string } => {
+): { type: 'success' | 'warning' | 'error'; message: string } | null => {
   switch (outcome.status) {
     case 'ok':
       return outcome.hadErrors
@@ -71,6 +71,8 @@ export const describeDriveSyncOutcome = (
         type: 'warning',
         message: _('Choose a library folder in Settings → Google Drive'),
       };
+    case 'cancelled':
+      return null;
     case 'error':
       return {
         type: 'error',
@@ -96,8 +98,8 @@ export const runDriveLibrarySync = async (
     console.warn('[drive-library] scan failed', e);
     outcome = { status: 'error', message: e instanceof Error ? e.message : String(e) };
   }
-  const { type, message } = describeDriveSyncOutcome(_, outcome);
-  toast(type, message);
+  const line = describeDriveSyncOutcome(_, outcome);
+  if (line) toast(line.type, line.message);
   if (outcome.status === 'no-folder') openGoogleDriveSettings();
   return outcome;
 };
