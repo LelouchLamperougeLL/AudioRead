@@ -25,7 +25,9 @@ export type BookFormat =
   // Streaming audiobook from an OPDS catalog; filePath is opdsaudio://<encoded entry> (#6224)
   | 'OPDSAUDIO'
   // Streaming audiobook from BookOrbit's audiobook API; filePath is bookorbit://<bookId> (#6224)
-  | 'BOOKORBIT';
+  | 'BOOKORBIT'
+  // A Google Drive library book (EPUB and/or audio editions); filePath is gdrive://<bookFolderId>
+  | 'GDRIVE';
 export type BookNoteType = 'bookmark' | 'annotation' | 'excerpt' | 'notebook' | 'ink';
 export type ReadingStatus = 'unread' | 'reading' | 'finished' | 'abandoned';
 export type HighlightStyle = 'highlight' | 'underline' | 'squiggly';
@@ -186,6 +188,8 @@ export interface Book {
   // metadata), so a page-turn that wins whole-row LWW on updatedAt cannot
   // clobber a metadata edit (mirrors readingStatusUpdatedAt / coverUpdatedAt).
   metadataUpdatedAt?: number | null;
+  /** A downloaded Google Drive EPUB edition: the hash of its GDRIVE book (hidden from the shelf). */
+  driveBook?: string;
 }
 
 export interface BookGroupType {

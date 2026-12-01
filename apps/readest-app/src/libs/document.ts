@@ -182,6 +182,8 @@ export const EXTS: Record<BookFormat, string> = {
   // Same for OPDS audio: the tracks are fetched from the catalog, never stored.
   OPDSAUDIO: 'opdsaudio',
   BOOKORBIT: 'bookorbit',
+  // A Drive library book is a stub; its EPUB editions are separate EPUB records.
+  GDRIVE: 'gdrive',
 };
 
 export const MIMETYPES: Record<BookFormat, string[]> = {
@@ -202,6 +204,7 @@ export const MIMETYPES: Record<BookFormat, string[]> = {
   // never by looking a BookFormat up here.
   OPDSAUDIO: [],
   BOOKORBIT: [],
+  GDRIVE: [],
 };
 
 export interface DocumentLoaderOptions {
