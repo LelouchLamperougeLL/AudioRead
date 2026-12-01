@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { MdContentPaste, MdLanguage, MdMenuBook, MdRssFeed } from 'react-icons/md';
 import { LuLibrary } from 'react-icons/lu';
 import { IoFileTray } from 'react-icons/io5';
+import { PiGoogleDriveLogo } from 'react-icons/pi';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import MenuItem from '@/components/MenuItem';
@@ -15,6 +16,8 @@ export interface ImportMenuProps {
   onImportBooksFromDirectory?: () => void;
   onImportFromWebBrowser?: () => void;
   onImportBookFromNovelUrl?: () => void;
+  /** The Google Drive library ("The Vault"): connect or rescan. */
+  onImportFromGoogleDrive?: () => void;
   onOpenCatalogManager: () => void;
   onOpenFeeds: () => void;
 }
@@ -27,6 +30,7 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
   onImportBooksFromDirectory,
   onImportFromWebBrowser,
   onImportBookFromNovelUrl,
+  onImportFromGoogleDrive,
   onOpenCatalogManager,
   onOpenFeeds,
 }) => {
@@ -55,6 +59,11 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
 
   const handleImportFromNovelUrl = () => {
     onImportBookFromNovelUrl?.();
+    setIsDropdownOpen?.(false);
+  };
+
+  const handleImportFromGoogleDrive = () => {
+    onImportFromGoogleDrive?.();
     setIsDropdownOpen?.(false);
   };
 
@@ -93,6 +102,13 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
           label={_('From Pasted Text')}
           Icon={<MdContentPaste className='h-5 w-5' />}
           onClick={handleImportPastedText}
+        />
+      )}
+      {onImportFromGoogleDrive && (
+        <MenuItem
+          label={_('Google Drive')}
+          Icon={<PiGoogleDriveLogo className='h-5 w-5' />}
+          onClick={handleImportFromGoogleDrive}
         />
       )}
       <hr aria-hidden='true' className='border-base-200 my-1' />

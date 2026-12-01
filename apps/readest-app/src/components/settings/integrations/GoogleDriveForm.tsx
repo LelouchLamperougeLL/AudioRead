@@ -1,8 +1,10 @@
 import clsx from 'clsx';
 import React, { useState } from 'react';
+import { RiKey2Line } from 'react-icons/ri';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { isWebAppPlatform } from '@/services/environment';
+import { useDriveLibraryStore } from '@/store/driveLibraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { eventDispatcher } from '@/utils/event';
 import {
@@ -10,54 +12,80 @@ import {
   runGoogleDriveDisconnect,
 } from '@/services/sync/providers/gdrive/googleDriveConnect';
 import { hasValidWebDriveToken } from '@/services/sync/providers/gdrive/auth/webTokenStore';
-import { Tips } from '../primitives';
+import { removeDriveLibrary } from '@/services/driveLibrary/library';
+import { createDriveApi } from '@/services/driveLibrary/client';
+import { parseFolderIdFromInput } from '@/services/driveLibrary/driveApi';
+import { effectiveId, isDriveFolder } from '@/services/driveLibrary/types';
+import { BoxedList, NavigationRow, SettingsRow, SettingsSwitchRow } from '../primitives';
+import SettingsInput from '../primitives/SettingsInput';
 import FileSyncForm from './FileSyncForm';
+import GoogleAccountDialog from './GoogleAccountDialog';
 import { persistCloudProviderEnabled } from './cloudSync';
+import { runDriveLibrarySync } from './driveLibraryActions';
 
 const disconnectButtonClass = clsx(
-  'eink-bordered',
-  'h-10 rounded-lg px-4 text-sm font-medium',
+  'eink-bordered shrink-0',
+  'h-9 rounded-lg px-4 text-sm font-medium',
   'text-error hover:bg-error/10',
   'transition-colors duration-150',
   'focus-visible:ring-error/40 focus-visible:outline-hidden focus-visible:ring-2',
 );
 
 const primaryButtonClass = clsx(
-  'btn btn-contrast',
-  'h-10 min-h-10 rounded-lg border-0 px-5 text-sm font-medium',
+  'btn btn-contrast shrink-0',
+  'h-9 min-h-9 rounded-lg border-0 px-4 text-sm font-medium',
   'focus-visible:ring-base-content/40 focus-visible:outline-hidden focus-visible:ring-2',
 );
 
+const secondaryButtonClass = clsx(
+  'btn btn-ghost eink-bordered shrink-0',
+  'h-9 min-h-9 rounded-lg px-4 text-sm font-medium',
+  'focus-visible:ring-base-content/40 focus-visible:outline-hidden focus-visible:ring-2',
+);
+
+interface GoogleDriveFormProps {
+  /** Drill into Google OAuth Client ID (the panel owns sub-page state). */
+  onOpenClientId?: () => void;
+}
+
 /**
- * Google Drive provider panel, embedded in the Integrations Google Drive
- * sub-page (which owns the header). Three states:
+ * The Google Drive page body, embedded in the Integrations Google Drive
+ * sub-page (which owns the header and Tips). One Google connection serves both
+ * features:
  *
- * - **Active** (`googleDrive.enabled`): the shared {@link FileSyncForm} controls
- *   + Disconnect (which clears the keychain token — a full teardown).
- * - **Configured but inactive** (a token exists — `accountLabel` is set — but
- *   Drive itself is switched off): "Use Google Drive" re-activates it WITHOUT
- *   a fresh sign-in, so switching back is frictionless; Disconnect tears it down.
- * - **Not connected**: the OAuth Connect button.
- *
- * Activating turns Drive on; every other provider is left exactly as it was
- * (#5062).
+ * - **Account**: the signed-in email, Connect (the Google account prompt with
+ *   intent `sync`) and Disconnect (revoke, forget the token, remove the Drive
+ *   library from this device).
+ * - **Library**: the Drive library folder and Rescan with its last-scan status;
+ *   a custom-client user can paste a folder link.
+ * - **Sync**: the Drive file-sync switch and the shared {@link FileSyncForm}.
+ *   Turning sync on or off leaves every other provider as it was (#5062).
+ * - **Google OAuth Client ID**: the own-client sub-page.
  */
-const GoogleDriveForm: React.FC = () => {
+const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => {
   const _ = useTranslation();
   const { settings, setSettings, saveSettings } = useSettingsStore();
-  const { envConfig } = useEnv();
+  const { envConfig, appService } = useEnv();
+  const scanning = useDriveLibraryStore((s) => s.scanning);
+  const foldersVisited = useDriveLibraryStore((s) => s.foldersVisited);
 
   const stored = settings.googleDrive;
   const isActive = !!stored?.enabled;
-  const isConfigured = !!stored?.accountLabel;
+  const isConnected = !!stored?.accountLabel;
+  const isCustomClient = !!stored?.customClientId;
+  const library = stored?.library;
+  const isWeb = isWebAppPlatform();
   const [isConnecting, setIsConnecting] = useState(false);
+  const [showAccountDialog, setShowAccountDialog] = useState(false);
+  const [folderInput, setFolderInput] = useState('');
+  const [isSettingFolder, setIsSettingFolder] = useState(false);
 
   // On web the access token is short-lived (no refresh token) and lives in
   // sessionStorage, so an active connection can sit with an expired/absent
   // token. When that happens, swap Disconnect → Reconnect and disable Sync now;
   // the user-facing "session expired" notice is a one-time toast in the reader
   // (see useFileSync), not a hint here.
-  const sessionExpired = isActive && isWebAppPlatform() && !hasValidWebDriveToken();
+  const sessionExpired = isActive && isWeb && !hasValidWebDriveToken();
 
   const persistGDrive = async (patch: Partial<typeof stored>) => {
     const latest = useSettingsStore.getState().settings;
@@ -66,23 +94,22 @@ const GoogleDriveForm: React.FC = () => {
     await saveSettings(envConfig, next);
   };
 
-  // Switch Drive on, optionally stamping a freshly-resolved account label.
-  // Every other provider is left untouched (#5062).
-  const activate = async (accountLabel?: string) => {
-    await persistCloudProviderEnabled(envConfig, 'gdrive', true, (s) =>
-      accountLabel === undefined ? s : { ...s, googleDrive: { ...s.googleDrive, accountLabel } },
-    );
-  };
-
+  // Web keeps its full-page redirect flow; native asks for the Gmail first.
   const handleConnect = async () => {
+    if (!isWeb) {
+      setShowAccountDialog(true);
+      return;
+    }
     if (isConnecting) return;
     setIsConnecting(true);
     try {
       const result = await runGoogleDriveConnect();
-      // Only mark connected after the token persisted (runGoogleDriveConnect
-      // throws if the keychain save fails).
       if (result.status !== 'connected') throw new Error(`Google connect: ${result.status}`);
-      await activate(result.accountLabel ?? undefined);
+      await persistCloudProviderEnabled(envConfig, 'gdrive', true, (s) =>
+        result.accountLabel
+          ? { ...s, googleDrive: { ...s.googleDrive, accountLabel: result.accountLabel } }
+          : s,
+      );
       eventDispatcher.dispatch('toast', { type: 'info', message: _('Connected') });
     } catch (e) {
       console.warn('[gdrive] connect failed', e);
@@ -92,104 +119,205 @@ const GoogleDriveForm: React.FC = () => {
     }
   };
 
-  const handleActivate = async () => {
-    await activate();
-    eventDispatcher.dispatch('toast', { type: 'info', message: _('Connected') });
-  };
-
   const handleDisconnect = async () => {
     await runGoogleDriveDisconnect();
-    // Switch Drive off and clear its account label (a full teardown). Other
-    // providers keep syncing.
+    if (appService) {
+      try {
+        await removeDriveLibrary(appService);
+      } catch (e) {
+        console.warn('[drive-library] could not remove the Drive library', e);
+      }
+    }
+    // Switch Drive sync off and forget the account and library folder (a full
+    // teardown). Other providers keep syncing.
     await persistCloudProviderEnabled(envConfig, 'gdrive', false, (s) => ({
       ...s,
-      googleDrive: { ...s.googleDrive, accountLabel: undefined },
+      googleDrive: { ...s.googleDrive, accountLabel: undefined, library: undefined },
     }));
     eventDispatcher.dispatch('toast', { type: 'info', message: _('Disconnected') });
   };
 
-  if (isActive) {
-    return (
-      <div className='space-y-5'>
+  const handleToggleSync = async () => {
+    await persistCloudProviderEnabled(envConfig, 'gdrive', !isActive);
+  };
+
+  const handleSetFolder = async () => {
+    if (isSettingFolder) return;
+    const folderId = parseFolderIdFromInput(folderInput);
+    if (!folderId) {
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _('Enter a Google Drive folder link or ID'),
+      });
+      return;
+    }
+    setIsSettingFolder(true);
+    try {
+      const file = await createDriveApi().getFile(folderId);
+      if (!isDriveFolder(file)) {
+        eventDispatcher.dispatch('toast', {
+          type: 'error',
+          message: _('That link is not a Google Drive folder'),
+        });
+        return;
+      }
+      await persistGDrive({ library: { folderId: effectiveId(file), folderName: file.name } });
+      setFolderInput('');
+      eventDispatcher.dispatch('toast', {
+        type: 'info',
+        message: _('Library folder set to {{folder}}', { folder: file.name }),
+      });
+    } catch (e) {
+      console.warn('[drive-library] could not read the folder', e);
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _('Could not open that folder with this Google account'),
+      });
+    } finally {
+      setIsSettingFolder(false);
+    }
+  };
+
+  const scanStatus = scanning
+    ? _('Scanning… {{count}} folders', { count: foldersVisited })
+    : library?.lastScanError
+      ? _('Last scan failed: {{error}}', { error: library.lastScanError })
+      : library?.lastScanAt
+        ? _('Last scan {{time}}', { time: new Date(library.lastScanAt).toLocaleString() })
+        : _('Not scanned yet');
+
+  const connectButton = (
+    <button
+      type='button'
+      onClick={() => void handleConnect()}
+      disabled={isConnecting}
+      className={clsx(primaryButtonClass, isConnecting && 'opacity-60')}
+    >
+      {isConnecting ? (
+        <>
+          <span className='loading loading-spinner loading-sm' />
+          {_('Waiting for sign-in…')}
+        </>
+      ) : sessionExpired ? (
+        _('Reconnect')
+      ) : (
+        _('Connect')
+      )}
+    </button>
+  );
+
+  return (
+    <div className='space-y-5'>
+      <BoxedList title={_('Account')}>
+        <SettingsRow
+          label={isConnected ? stored.accountLabel : _('Not connected')}
+          description={
+            isConnected
+              ? isCustomClient
+                ? _('Signed in with your own client')
+                : _('Signed in with Google')
+              : _('Sign-in opens in your browser')
+          }
+        >
+          {!isConnected || sessionExpired ? (
+            connectButton
+          ) : (
+            <button
+              type='button'
+              onClick={() => void handleDisconnect()}
+              className={disconnectButtonClass}
+            >
+              {_('Disconnect')}
+            </button>
+          )}
+        </SettingsRow>
+      </BoxedList>
+
+      {!isWeb && (
+        <BoxedList title={_('Library')}>
+          <SettingsRow label={_('Folder')}>
+            <span className='text-base-content/70 min-w-0 truncate text-end'>
+              {library?.folderName ?? _('Not set')}
+            </span>
+          </SettingsRow>
+          {isCustomClient && isConnected && (
+            <SettingsRow
+              label={<label htmlFor='gdrive-folder-link'>{_('Folder link or ID')}</label>}
+            >
+              <div className='flex min-w-0 flex-1 items-center justify-end gap-2'>
+                <SettingsInput
+                  id='gdrive-folder-link'
+                  type='text'
+                  dir='ltr'
+                  autoComplete='off'
+                  spellCheck={false}
+                  placeholder='drive.google.com/drive/folders/…'
+                  value={folderInput}
+                  disabled={isSettingFolder}
+                  onChange={(e) => setFolderInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleSetFolder();
+                  }}
+                />
+                <button
+                  type='button'
+                  className={secondaryButtonClass}
+                  onClick={() => void handleSetFolder()}
+                  disabled={isSettingFolder || !folderInput.trim()}
+                >
+                  {_('Set')}
+                </button>
+              </div>
+            </SettingsRow>
+          )}
+          <SettingsRow label={_('Last Scan')} description={scanStatus}>
+            <button
+              type='button'
+              className={secondaryButtonClass}
+              onClick={() => void runDriveLibrarySync(appService, _)}
+              disabled={!isConnected || !library?.folderId || scanning}
+            >
+              {scanning && <span className='loading loading-spinner loading-xs' />}
+              {_('Rescan')}
+            </button>
+          </SettingsRow>
+        </BoxedList>
+      )}
+
+      <BoxedList title={_('Sync')}>
+        <SettingsSwitchRow
+          label={_('Sync with Google Drive')}
+          description={_('Library, reading progress, and highlights')}
+          checked={isActive}
+          disabled={!isConnected && !isActive}
+          onChange={() => void handleToggleSync()}
+        />
+      </BoxedList>
+      {isActive && (
         <FileSyncForm
           kind='gdrive'
           stored={stored}
           persist={persistGDrive}
           syncNowDisabled={sessionExpired}
         />
-        <div className='flex justify-end'>
-          {sessionExpired ? (
-            <button
-              type='button'
-              onClick={handleConnect}
-              disabled={isConnecting}
-              className={clsx(primaryButtonClass, isConnecting && 'opacity-60')}
-            >
-              {isConnecting ? (
-                <>
-                  <span className='loading loading-spinner loading-sm' />
-                  {_('Waiting for sign-in…')}
-                </>
-              ) : (
-                _('Reconnect')
-              )}
-            </button>
-          ) : (
-            <button type='button' onClick={handleDisconnect} className={disconnectButtonClass}>
-              {_('Disconnect')}
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+      )}
 
-  if (isConfigured) {
-    return (
-      <div className='space-y-5'>
-        <div className='flex justify-end gap-2'>
-          <button type='button' onClick={handleDisconnect} className={disconnectButtonClass}>
-            {_('Disconnect')}
-          </button>
-          <button type='button' onClick={handleActivate} className={primaryButtonClass}>
-            {_('Use Google Drive')}
-          </button>
-        </div>
-        <Tips>
-          <li>
-            {_('Connected as {{account}}. Turn {{provider}} on to start syncing.', {
-              account: stored.accountLabel,
-              provider: 'Google Drive',
-            })}
-          </li>
-        </Tips>
-      </div>
-    );
-  }
+      {!isWeb && onOpenClientId && (
+        <BoxedList>
+          <NavigationRow
+            icon={RiKey2Line}
+            title={_('Google OAuth Client ID')}
+            status={isCustomClient ? _('Your own client') : _('Built-in client')}
+            onClick={onOpenClientId}
+          />
+        </BoxedList>
+      )}
 
-  return (
-    <div className='space-y-5'>
-      <div className='flex justify-end pt-1'>
-        <button
-          type='button'
-          onClick={handleConnect}
-          disabled={isConnecting}
-          className={clsx(primaryButtonClass, isConnecting && 'opacity-60')}
-        >
-          {isConnecting ? (
-            <>
-              <span className='loading loading-spinner loading-sm' />
-              {_('Waiting for sign-in…')}
-            </>
-          ) : (
-            _('Connect')
-          )}
-        </button>
-      </div>
-      <Tips>
-        <li>{_('Sign-in opens in your browser.')}</li>
-        <li>{_('AudioRead only accesses the files it creates in your Drive.')}</li>
-      </Tips>
+      <GoogleAccountDialog
+        isOpen={showAccountDialog}
+        intent='sync'
+        onClose={() => setShowAccountDialog(false)}
+      />
     </div>
   );
 };

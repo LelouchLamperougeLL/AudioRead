@@ -8,6 +8,8 @@ import { useBookTransferActions } from '@/app/library/hooks/useBookTransferActio
 import { isTauriAppPlatform } from '@/services/environment';
 import { LibraryGroupByType } from '@/types/settings';
 import { isAudiobook } from '@/utils/audiobook';
+import { isDriveBook } from '@/utils/drive';
+import { useDrivePickerStore } from '@/store/drivePickerStore';
 import { navigateToReader } from '@/utils/nav';
 import { eventDispatcher } from '@/utils/event';
 import {
@@ -81,6 +83,13 @@ export function useOpenLaunchLinks() {
           timeout: 2500,
         });
         releaseLaunchLinkGate();
+        return;
+      }
+      // A Drive library book opens its edition picker, which the Library mounts.
+      if (isDriveBook(book)) {
+        useDrivePickerStore.getState().open(book);
+        if (window.location.pathname.startsWith('/library')) releaseLaunchLinkGate();
+        else router.push('/library');
         return;
       }
       // A streaming audiobook has no document: always open it in the player,

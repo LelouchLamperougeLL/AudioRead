@@ -1,0 +1,190 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { SystemSettings } from '@/types/settings';
+import { useDriveLibraryStore } from '@/store/driveLibraryStore';
+import { useFileSyncStore } from '@/store/fileSyncStore';
+import { useLibraryStore } from '@/store/libraryStore';
+import { useSettingsStore } from '@/store/settingsStore';
+
+const saveSettings = vi.hoisted(() => vi.fn(async () => {}));
+const runGoogleDriveDisconnect = vi.hoisted(() => vi.fn(async () => {}));
+const removeDriveLibrary = vi.hoisted(() => vi.fn(async () => {}));
+const syncDriveLibrary = vi.hoisted(() => vi.fn());
+const setSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
+const clearSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
+const env = vi.hoisted(() => ({ isAndroidApp: false }));
+
+const appService = {
+  saveSettings,
+  get isAndroidApp() {
+    return env.isAndroidApp;
+  },
+};
+
+vi.mock('@/context/EnvContext', () => ({
+  useEnv: () => ({
+    envConfig: { getAppService: async () => appService },
+    appService,
+  }),
+}));
+
+vi.mock('@/hooks/useTranslation', () => ({
+  useTranslation: () => (key: string, opts?: Record<string, unknown>) =>
+    key.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => String(opts?.[k] ?? '')),
+}));
+
+vi.mock('@/utils/settingsSync', () => ({ broadcastGlobalSettings: vi.fn() }));
+
+vi.mock('@/services/sync/providers/gdrive/googleDriveConnect', () => ({
+  runGoogleDriveConnect: vi.fn(),
+  runGoogleDriveDisconnect,
+}));
+
+vi.mock('@/services/sync/providers/gdrive/googleConnection', () => ({
+  GOOGLE_CUSTOM_CLIENT_SECRET_KEY: 'gdrive_custom_client_secret',
+  runGoogleConnect: vi.fn(),
+}));
+
+vi.mock('@/services/driveLibrary/library', () => ({ syncDriveLibrary, removeDriveLibrary }));
+
+vi.mock('@/utils/bridge', () => ({ setSecureItem, clearSecureItem }));
+
+vi.mock('@/components/settings/settingsSubPageBack', () => ({
+  useSettingsSubPageBack: () => {},
+}));
+
+import GoogleDriveForm from '@/components/settings/integrations/GoogleDriveForm';
+import GoogleClientIdPage from '@/components/settings/integrations/GoogleClientIdPage';
+
+const setGoogleDrive = (googleDrive: Partial<SystemSettings['googleDrive']>) =>
+  useSettingsStore.setState({
+    settings: { version: 1, googleDrive: { enabled: false, ...googleDrive } } as never,
+  } as never);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  env.isAndroidApp = false;
+  useLibraryStore.setState({ library: [], libraryLoaded: true } as never);
+  useFileSyncStore.setState({ byKind: {}, activeKind: null, lastErrorByKind: {} });
+  useDriveLibraryStore.setState({ scanning: false, foldersVisited: 0, lastOutcome: null });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('Google Drive settings page', () => {
+  it('renders Account, Library, Sync and the Client ID row', () => {
+    setGoogleDrive({
+      enabled: true,
+      accountLabel: 'reader@gmail.com',
+      library: { folderId: 'f1', folderName: 'Audiobooks', lastScanAt: Date.now() },
+    });
+    const onOpenClientId = vi.fn();
+    render(<GoogleDriveForm onOpenClientId={onOpenClientId} />);
+
+    expect(screen.getByText('Account')).toBeTruthy();
+    expect(screen.getByText('reader@gmail.com')).toBeTruthy();
+    expect(screen.getByText('Library')).toBeTruthy();
+    expect(screen.getByText('Audiobooks')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rescan' })).toBeTruthy();
+    expect(screen.getByText('Sync')).toBeTruthy();
+    expect(screen.getByText('Sync with Google Drive')).toBeTruthy();
+    // The existing file-sync controls stay on the page while sync is on.
+    expect(screen.getByText('Upload Book Files')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Google OAuth Client ID/ }));
+    expect(onOpenClientId).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows Not connected and a Connect button without an account', () => {
+    setGoogleDrive({});
+    render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+    expect(screen.getByText('Not connected')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+  });
+
+  it('shows the scan status from the store and the last scan error', () => {
+    setGoogleDrive({
+      accountLabel: 'reader@gmail.com',
+      library: { folderId: 'f1', folderName: 'Audiobooks', lastScanError: 'Quota exceeded' },
+    });
+    const { rerender } = render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+    expect(screen.getByText(/Quota exceeded/)).toBeTruthy();
+
+    useDriveLibraryStore.setState({ scanning: true, foldersVisited: 7 });
+    rerender(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+    expect(screen.getByText(/Scanning/).textContent).toContain('7');
+  });
+
+  it('Disconnect forgets the Google connection and removes the Drive library', async () => {
+    setGoogleDrive({
+      enabled: true,
+      accountLabel: 'reader@gmail.com',
+      library: { folderId: 'f1', folderName: 'Audiobooks' },
+    });
+    render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+
+    await waitFor(() => expect(removeDriveLibrary).toHaveBeenCalledWith(appService));
+    expect(runGoogleDriveDisconnect).toHaveBeenCalledTimes(1);
+    expect(runGoogleDriveDisconnect.mock.invocationCallOrder[0]!).toBeLessThan(
+      removeDriveLibrary.mock.invocationCallOrder[0]!,
+    );
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings.googleDrive.enabled).toBe(false),
+    );
+  });
+});
+
+describe('Google OAuth Client ID page', () => {
+  it('Save writes the client id to settings and the secret to the keychain', async () => {
+    setGoogleDrive({});
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText('Client ID'), {
+      target: { value: ' 123-abc.apps.googleusercontent.com ' },
+    });
+    fireEvent.change(screen.getByLabelText('Client Secret'), {
+      target: { value: 'GOCSPX-secret' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings.googleDrive.customClientId).toBe(
+        '123-abc.apps.googleusercontent.com',
+      ),
+    );
+    expect(setSecureItem).toHaveBeenCalledWith({
+      key: 'gdrive_custom_client_secret',
+      value: 'GOCSPX-secret',
+    });
+    expect(saveSettings).toHaveBeenCalled();
+  });
+
+  it('Use the built-in client clears both', async () => {
+    setGoogleDrive({ customClientId: '123-abc.apps.googleusercontent.com' });
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use the built-in client' }));
+
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings.googleDrive.customClientId).toBeUndefined(),
+    );
+    expect(clearSecureItem).toHaveBeenCalledWith({ key: 'gdrive_custom_client_secret' });
+  });
+
+  it('disables the fields on Android and says why', () => {
+    env.isAndroidApp = true;
+    setGoogleDrive({});
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+
+    expect((screen.getByLabelText('Client ID') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByText(/Android/).length).toBeGreaterThan(0);
+  });
+});

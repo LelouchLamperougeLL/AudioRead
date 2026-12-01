@@ -57,6 +57,7 @@ import SendToReadestForm from './integrations/SendToReadestForm';
 import LocalSendForm from './integrations/LocalSendForm';
 import WebDAVForm from './integrations/WebDAVForm';
 import GoogleDriveForm from './integrations/GoogleDriveForm';
+import GoogleClientIdPage from './integrations/GoogleClientIdPage';
 import OneDriveForm from './integrations/OneDriveForm';
 import ICloudForm from './integrations/ICloudForm';
 import S3Form from './integrations/S3Form';
@@ -87,6 +88,7 @@ type SubPage =
   | 'grimmory'
   | 'webdav'
   | 'gdrive'
+  | 'gdrive-client'
   | 's3'
   | 'onedrive'
   | 'icloud'
@@ -223,6 +225,10 @@ const IntegrationsPanel: React.FC = () => {
       requestedSubPage === 'localsend'
     ) {
       setSubPage(requestedSubPage);
+    } else if (requestedSubPage === 'gdrive-client') {
+      // Integrations → Google Drive → Google OAuth Client ID (the Drive library's
+      // own-client page). Not gated: it serves the library, not cloud sync.
+      setSubPage('gdrive-client');
     } else if (requestedSubPage === 'cloudsync') {
       // Back-compat with the brief unified "Cloud Sync" page.
       setSubPage('gdrive');
@@ -290,11 +296,11 @@ const IntegrationsPanel: React.FC = () => {
           parentLabel={_('Integrations')}
           currentLabel={_('Google Drive')}
           description={_(
-            'Sync your library, reading progress, and highlights with your Google Drive.',
+            'Open your Google Drive library and sync your books, progress, and highlights',
           )}
           onBack={() => setSubPage(null)}
         />
-        <GoogleDriveForm />
+        <GoogleDriveForm onOpenClientId={() => setSubPage('gdrive-client')} />
         {settings.googleDrive?.enabled && (
           <div className='mt-5'>
             <Tips>
@@ -313,6 +319,8 @@ const IntegrationsPanel: React.FC = () => {
         )}
       </div>
     );
+  if (subPage === 'gdrive-client')
+    return <GoogleClientIdPage onBack={() => setSubPage('gdrive')} />;
   if (subPage === 's3')
     return (
       <div className='my-4 w-full'>
