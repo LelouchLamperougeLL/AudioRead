@@ -208,7 +208,13 @@ fn build_windows_thumbnail() {
         .arg("--package")
         .arg("windows_thumbnail")
         .arg("--manifest-path")
-        .arg(&dll_crate_manifest);
+        .arg(&dll_crate_manifest)
+        // The DLL crate is its own workspace and is looked up below in its own
+        // target/ folder. An inherited target dir would point this nested cargo
+        // at the outer build's directory, whose lock the outer cargo holds while
+        // this build script runs: the two would wait on each other forever.
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR");
 
     if profile == "release" {
         cmd.arg("--release");

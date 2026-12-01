@@ -162,7 +162,7 @@ describe('GiftCardsSection', () => {
       // Gift Card title and the Give a Gift title").
       expect(screen.queryByRole('heading', { name: 'Gift Card' })).toBeNull();
       expect(screen.queryByRole('heading', { name: 'Give a Gift' })).toBeNull();
-      expect(screen.getByText('Give someone a year of Readest Plus or Pro')).toBeTruthy();
+      expect(screen.getByText('Give someone a year of AudioRead Plus or Pro')).toBeTruthy();
       // Owner: "we need a better header".
       expect(screen.getByRole('heading', { name: 'The gift of reading' })).toBeTruthy();
       // Owner chose "buy, then write": nothing to fill in before Buy.
@@ -196,7 +196,7 @@ describe('GiftCardsSection', () => {
   it('buying with Stripe creates a draft then checkout with its id', async () => {
     renderSection();
 
-    fireEvent.click(screen.getByRole('radio', { name: /Readest Pro/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /AudioRead Pro/ }));
     fireEvent.click(await buyButton());
 
     await waitFor(() =>
@@ -235,7 +235,7 @@ describe('GiftCardsSection', () => {
     expect(screen.getByText('5 GB Cloud Sync Storage')).toBeTruthy();
     expect(screen.queryByText('Includes All Free Plan Benefits')).toBeNull();
 
-    fireEvent.click(screen.getByRole('radio', { name: /Readest Pro/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /AudioRead Pro/ }));
     expect(screen.getByText('Includes All Plus Plan Benefits')).toBeTruthy();
     expect(screen.getByText('20 GB Cloud Sync Storage')).toBeTruthy();
     expect(screen.queryByText('Priority Support')).toBeNull();
@@ -564,7 +564,7 @@ describe('GiftCardsSection', () => {
     fireEvent.click(within(preview()).getByRole('button', { name: 'Turn over' }));
     expect(preview().getAttribute('data-side')).toBe('back');
 
-    fireEvent.click(screen.getByRole('radio', { name: /Readest Pro/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /AudioRead Pro/ }));
     expect(preview().getAttribute('data-side')).toBe('front');
   });
 

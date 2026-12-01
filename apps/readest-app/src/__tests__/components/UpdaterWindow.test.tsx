@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * UpdaterContent — the "What's New in Readest" changelog.
+ * UpdaterContent — the "What's New in AudioRead" changelog.
  *
  * When the UI locale is non-English, the release notes are auto-translated in
  * place. These tests cover the "Show original" toggle that lets the reader flip
@@ -184,7 +184,7 @@ describe('UpdaterContent — auto-translated changelog', () => {
     await waitFor(() => expect(tauriDownload).toHaveBeenCalledOnce());
     expect(vi.mocked(tauriDownload).mock.calls[0]!.slice(0, 2)).toEqual([
       `https://example.com/Readest_0.11.20_${abi}.apk`,
-      `/cache/Readest_0.11.20_${abi}.apk`,
+      `/cache/AudioRead_0.11.20_${abi}.apk`,
     ]);
   });
 
@@ -234,7 +234,7 @@ describe('UpdaterContent — auto-translated changelog', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'DOWNLOAD & INSTALL' }));
 
     expect(await screen.findByText('Failed to download and install update')).toBeTruthy();
-    expect(screen.getByText('A new version of Readest is available!')).toBeTruthy();
+    expect(screen.getByText('A new version of AudioRead is available!')).toBeTruthy();
     expect(screen.queryByText(/Downloading/)).toBeNull();
     const button = screen.getByRole('button', { name: 'DOWNLOAD & INSTALL' });
     expect(button.className).not.toContain('btn-disabled');

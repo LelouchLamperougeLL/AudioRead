@@ -1,7 +1,6 @@
 import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import { TranslationProvider } from '../types';
 import { createCustomTranslator } from '../custom';
-import { deeplProvider } from './deepl';
 import { azureProvider } from './azure';
 import { googleProvider } from './google';
 import { yandexProvider } from './yandex';
@@ -18,13 +17,14 @@ function createTranslator<T extends string>(
   return implementation as TranslationProvider & { name: T };
 }
 
-const deeplTranslator = createTranslator('deepl', deeplProvider);
 const azureTranslator = createTranslator('azure', azureProvider);
 const googleTranslator = createTranslator('google', googleProvider);
 const yandexTranslator = createTranslator('yandex', yandexProvider);
 
+// AudioRead: Readest's DeepL proxy (deepl.ts, which needs a Readest account and
+// Readest's server-held keys) is not offered. Own-key DeepL lives in
+// translators/custom.
 const availableTranslators = [
-  deeplTranslator,
   azureTranslator,
   googleTranslator,
   yandexTranslator,

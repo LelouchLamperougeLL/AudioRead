@@ -17,7 +17,7 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 36
-    namespace = "com.bilingify.readest"
+    namespace = "com.audioread.app"
     if (project.findProperty("penFlavor") == "booxPen") {
         // The BOOX Pen SDK and its mmkv dependency both bundle libc++_shared.
         packaging.jniLibs.pickFirsts.add("lib/*/libc++_shared.so")
@@ -47,7 +47,7 @@ android {
                         ?.substringAfter("=")?.trim()?.trim('"', '\'')?.takeIf { it.isNotEmpty() }
                 }
             ?: ""
-        applicationId = "com.bilingify.readest"
+        applicationId = "com.audioread.app"
         minSdk = 26
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -64,7 +64,7 @@ android {
         // the car meta-data to an inert name: Auto ignores it and Play does not
         // put the submission through Auto review. Nothing else reads it.
         manifestPlaceholders["carAppMetaName"] = if (storeFlavor == "googleplay") {
-            "com.bilingify.readest.androidauto.withheld"
+            "com.audioread.app.androidauto.withheld"
         } else {
             "com.google.android.gms.car.application"
         }
@@ -72,10 +72,13 @@ android {
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
             create("signing") {
+                // AudioRead's release keystore (inherited from AudioRead 1.x) may use
+                // different store and key passwords; fall back to the single
+                // "password" entry Readest's CI wrote.
                 keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["password"] as String
+                keyPassword = (keystoreProperties["keyPassword"] ?: keystoreProperties["password"]) as String
                 storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["password"] as String
+                storePassword = (keystoreProperties["storePassword"] ?: keystoreProperties["password"]) as String
             }
         }
     }

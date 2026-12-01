@@ -91,7 +91,7 @@ export const describeUserAgent = (
     (['iPhone', 'iPad', 'macOS'].includes(os) &&
       /AppleWebKit\//.test(ua) &&
       !/Safari\/|CriOS\/|FxiOS\/|EdgiOS\//.test(ua));
-  const client = isApp ? 'Readest' : BROWSER_NAMES.find(([pattern]) => pattern.test(ua))?.[1];
+  const client = isApp ? 'AudioRead' : BROWSER_NAMES.find(([pattern]) => pattern.test(ua))?.[1];
   if (!client) return null;
 
   const model = os === 'Android' ? ua.match(ANDROID_MODEL)?.[1] : undefined;

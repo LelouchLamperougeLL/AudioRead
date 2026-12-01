@@ -30,7 +30,7 @@ const setSettings = (settings: Partial<SystemSettings>) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  // Readest Cloud is active by default (no third-party provider enabled).
+  // AudioRead: Readest Cloud is never active, whatever the settings say.
   setSettings({});
 });
 
@@ -40,13 +40,13 @@ afterEach(() => {
 });
 
 describe('queueOPDSBookUploads', () => {
-  test('queues an upload for a new book after the init delay', () => {
-    const book = makeBook('b1');
-    queueOPDSBookUploads(true, useSettingsStore.getState().settings, [book]);
+  test('AudioRead: never queues a Readest Cloud upload, even signed in', () => {
+    queueOPDSBookUploads(true, useSettingsStore.getState().settings, [makeBook('b1')]);
+    setSettings({ readestCloud: { enabled: true } } as Partial<SystemSettings>);
+    queueOPDSBookUploads(true, useSettingsStore.getState().settings, [makeBook('b2')]);
 
-    expect(mockedQueueUpload).not.toHaveBeenCalled();
     vi.advanceTimersByTime(3000);
-    expect(mockedQueueUpload).toHaveBeenCalledWith(book);
+    expect(mockedQueueUpload).not.toHaveBeenCalled();
   });
 
   test('does NOT queue when the Manage Sync "Books" category is off', () => {
@@ -70,15 +70,5 @@ describe('queueOPDSBookUploads', () => {
 
     vi.advanceTimersByTime(3000);
     expect(mockedQueueUpload).not.toHaveBeenCalled();
-  });
-
-  test('skips books that already have a cloud copy and dedupes by hash', () => {
-    const fresh = makeBook('fresh');
-    const uploaded = makeBook('uploaded', { uploadedAt: 123 });
-    queueOPDSBookUploads(true, useSettingsStore.getState().settings, [fresh, fresh, uploaded]);
-
-    vi.advanceTimersByTime(3000);
-    expect(mockedQueueUpload).toHaveBeenCalledTimes(1);
-    expect(mockedQueueUpload).toHaveBeenCalledWith(fresh);
   });
 });

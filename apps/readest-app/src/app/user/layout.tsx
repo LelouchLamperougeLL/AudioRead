@@ -1,11 +1,7 @@
-import { Metadata } from 'next';
+import RedirectToLibrary from '@/components/RedirectToLibrary';
 
-export const metadata: Metadata = {
-  title: 'Account & Sign In',
-  description:
-    'Sign in to your Readest account or manage your subscription, cloud library storage, and account settings.',
-};
-
-export default function ProfileLayout({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
+// AudioRead has no Readest account, plans or cloud storage: /user and its
+// sub-pages are never shown and redirect to the library.
+export default function ProfileLayout(_props: { children: React.ReactNode }) {
+  return <RedirectToLibrary />;
 }

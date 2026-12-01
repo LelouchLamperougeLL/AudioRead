@@ -267,16 +267,15 @@ describe('getAIProvider', () => {
     expect(provider.id).toBe('ollama');
   });
 
-  test('should return AIGatewayProvider for ai-gateway', () => {
+  test('AudioRead: refuses the AI Gateway provider (a Readest service)', () => {
     const settings: AISettings = {
       ...DEFAULT_AI_SETTINGS,
       enabled: true,
       provider: 'ai-gateway',
       aiGatewayApiKey: 'test-key',
     };
-    const provider = getAIProvider(settings);
 
-    expect(provider.id).toBe('ai-gateway');
+    expect(() => getAIProvider(settings)).toThrow('AI Gateway is not available');
   });
 
   test('should return OpenRouterProvider for openrouter', () => {

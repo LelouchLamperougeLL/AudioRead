@@ -62,10 +62,15 @@ describe('generic provider transfer history', () => {
 });
 
 describe('TransferQueuePanel Upload All', () => {
-  it('is offered while Readest Cloud and Books sync are on', () => {
+  // AudioRead: Upload All only ever uploaded to Readest Cloud.
+  it('is never offered, even with Books sync on and a stale readestCloud flag', () => {
     withSettings();
     render(<TransferQueuePanel />);
-    expect(screen.queryByLabelText('Upload All')).not.toBeNull();
+    expect(screen.queryByLabelText('Upload All')).toBeNull();
+    cleanup();
+    withSettings({ readestCloud: { enabled: true } } as Partial<SystemSettings>);
+    render(<TransferQueuePanel />);
+    expect(screen.queryByLabelText('Upload All')).toBeNull();
   });
 
   // Uploads made with Books sync off never get a `books` row, so no other
@@ -131,7 +136,8 @@ describe('TransferQueuePanel Download All', () => {
   // A library-wide download would otherwise toast "Book downloaded" once per
   // book for the whole run (#6418); the panel itself shows the progress.
   it('queues the downloads in the background', () => {
-    withSettings();
+    setCachedUserPlan('plus');
+    withSettings({ webdav: { enabled: true } } as Partial<SystemSettings>);
     useLibraryStore.setState({ getVisibleLibrary: () => [cloudOnlyBook] });
     const queueDownload = vi.spyOn(transferManager, 'queueDownload').mockReturnValue('t-1');
 

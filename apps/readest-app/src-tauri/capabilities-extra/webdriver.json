@@ -21,7 +21,9 @@
         { "path": "**/__tests__" },
         { "path": "**/__tests__/**" },
         { "path": "**/Readest" },
-        { "path": "**/Readest/**" }
+        { "path": "**/Readest/**" },
+        { "path": "**/AudioRead" },
+        { "path": "**/AudioRead/**" }
       ]
     },
     "os:default",

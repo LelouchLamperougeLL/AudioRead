@@ -88,9 +88,9 @@ describe('GET /api/auth/sessions', () => {
     expect(h.rpcCalls).toEqual([['list_user_sessions', { p_user_id: 'u1' }]]);
     // This device is named from the request, since its session has no agent.
     expect(body.devices).toEqual([
-      expect.objectContaining({ client: 'Readest', os: 'iPhone', current: true }),
+      expect.objectContaining({ client: 'AudioRead', os: 'iPhone', current: true }),
       expect.objectContaining({ client: 'KOReader', os: 'Kindle Paperwhite 5', current: false }),
-      expect.objectContaining({ client: 'Readest', os: 'Pixel 7', current: false }),
+      expect.objectContaining({ client: 'AudioRead', os: 'Pixel 7', current: false }),
       expect.objectContaining({ client: 'Chrome', os: 'macOS', current: false }),
     ]);
     // Session ids stay on the server.
@@ -144,15 +144,15 @@ describe('DELETE /api/auth/sessions', () => {
     const body = await res.json();
     expect(body.blocked).toBe(false);
     expect(body.devices.map((d: { client: string }) => d.client)).toEqual([
-      'Readest',
-      'Readest',
+      'AudioRead',
+      'AudioRead',
       'Chrome',
     ]);
     expect(h.rpcCalls.map(([fn]) => fn)).toEqual(['list_user_sessions', 'delete_user_sessions']);
   });
 
   it('refuses to sign out this device', async () => {
-    const id = await deviceId('Readest');
+    const id = await deviceId('AudioRead');
     h.rpcCalls = [];
     expect((await DELETE(req('DELETE', { id }))).status).toBe(404);
     expect(h.rpcCalls.map(([fn]) => fn)).not.toContain('delete_user_sessions');

@@ -12,7 +12,6 @@ vi.mock('@/utils/event', () => ({
 }));
 
 import { transferManager } from '@/services/transferManager';
-import { eventDispatcher } from '@/utils/event';
 import type { Book } from '@/types/book';
 
 function makeBook(overrides: Partial<Book> = {}): Book {
@@ -151,11 +150,12 @@ describe('provider gating of book uploads', () => {
     expect(Object.keys(useTransferStore.getState().transfers)).toHaveLength(0);
   });
 
-  test('queueUpload works when Readest Cloud is the provider', async () => {
+  test('AudioRead: queueUpload returns null with no third-party provider (no Readest Cloud)', async () => {
     await initManager();
 
     const id = transferManager.queueUpload(makeBook());
-    expect(id).toBeTruthy();
+    expect(id).toBeNull();
+    expect(Object.keys(useTransferStore.getState().transfers)).toHaveLength(0);
   });
 
   test('queueBatchUploads returns empty when gated', async () => {
@@ -198,9 +198,12 @@ describe('Books sync category gating of book uploads', () => {
   });
 
   test('turning Books sync off policy-cancels pending book uploads', async () => {
+    // Only an upload queued before settings hydrate can be pending in AudioRead.
+    settingsNotLoaded();
     await initManager();
     useTransferStore.getState().pauseQueue();
     const id = transferManager.queueUpload(makeBook())!;
+    expect(id).toBeTruthy();
 
     booksSyncOff();
     await flushAsync();
@@ -210,9 +213,14 @@ describe('Books sync category gating of book uploads', () => {
     expect(transfer?.cancelReason).toBe('policy');
   });
 
-  test('isBookUploadAllowed reflects the Books sync category', () => {
+  test('AudioRead: isBookUploadAllowed is false whatever the Books sync category says', () => {
     settingsLoaded();
-    expect(transferManager.isBookUploadAllowed()).toBe(true);
+    expect(transferManager.isBookUploadAllowed()).toBe(false);
+    settingsLoaded({
+      readestCloud: { enabled: true },
+      syncCategories: { book: true },
+    } as Partial<SystemSettings>);
+    expect(transferManager.isBookUploadAllowed()).toBe(false);
     booksSyncOff();
     expect(transferManager.isBookUploadAllowed()).toBe(false);
   });
@@ -236,6 +244,9 @@ describe('ABS books never enter the cloud file transfer queue', () => {
   });
 
   test('queueBatchUploads drops ABS books but still queues the rest', async () => {
+    // Before settings hydrate uploads are queued (deferred), so the ABS check
+    // is what drops the first book.
+    settingsNotLoaded();
     await initManager();
 
     const ids = transferManager.queueBatchUploads([
@@ -263,7 +274,7 @@ describe('settings-loaded barrier', () => {
     expect(useTransferStore.getState().transfers['t1']?.status).toBe('pending');
   });
 
-  test('the deferred upload executes once settings hydrate with readest selected', async () => {
+  test('AudioRead: the deferred upload is policy-cancelled once settings hydrate', async () => {
     settingsNotLoaded();
     localStorage.setItem(
       'readest_transfer_queue',
@@ -278,7 +289,9 @@ describe('settings-loaded barrier', () => {
     settingsLoaded();
     await flushAsync();
 
-    expect(appService['uploadBook']).toHaveBeenCalledTimes(1);
+    expect(appService['uploadBook']).not.toHaveBeenCalled();
+    expect(useTransferStore.getState().transfers['t1']?.status).toBe('cancelled');
+    expect(useTransferStore.getState().transfers['t1']?.cancelReason).toBe('policy');
   });
 
   test('replica transfers are not stalled by the barrier', async () => {
@@ -332,9 +345,11 @@ describe('policy cancellation on restore/reconcile', () => {
   });
 
   test('switching providers after init policy-cancels pending book uploads', async () => {
+    settingsNotLoaded();
     await initManager();
     useTransferStore.getState().pauseQueue();
     const id = transferManager.queueUpload(makeBook())!;
+    expect(id).toBeTruthy();
 
     webdavSelected();
     await flushAsync();
@@ -428,7 +443,7 @@ describe('cancelled bucket accounting', () => {
   test('user cancelTransfer records cancelReason user', async () => {
     await initManager();
     useTransferStore.getState().pauseQueue();
-    const id = transferManager.queueUpload(makeBook())!;
+    const id = transferManager.queueDownload(makeBook())!;
 
     transferManager.cancelTransfer(id);
 
@@ -455,53 +470,14 @@ describe('cancelled bucket accounting', () => {
   });
 });
 
-describe('quota failure handling', () => {
-  test('quota 403 fails immediately with zero retries', async () => {
-    const appService = makeAppService({
-      uploadBook: vi.fn().mockRejectedValue(new Error('Insufficient storage quota')),
-    });
-    const book = makeBook();
-    await initManager(appService, [book]);
-
-    transferManager.queueUpload(book);
-    await flushAsync();
-
-    const transfers = Object.values(useTransferStore.getState().transfers);
-    expect(transfers).toHaveLength(1);
-    expect(transfers[0]?.status).toBe('failed');
-    expect(transfers[0]?.retryCount).toBe(0);
-    expect(appService['uploadBook']).toHaveBeenCalledTimes(1);
-  });
-
-  test('a batch of quota failures produces one summary toast, not one per book', async () => {
-    const appService = makeAppService({
-      uploadBook: vi.fn().mockRejectedValue(new Error('Insufficient storage quota')),
-    });
-    const books = [makeBook(), makeBook({ hash: 'hash2' }), makeBook({ hash: 'hash3' })];
-    await initManager(appService, books);
-
-    transferManager.queueBatchUploads(books);
-    await flushAsync(10000);
-
-    const dispatched = vi.mocked(eventDispatcher.dispatch).mock.calls.filter(
-      ([event, payload]) =>
-        event === 'toast' &&
-        String((payload as { message?: string })?.message ?? '')
-          .toLowerCase()
-          .includes('quota'),
-    );
-    expect(dispatched).toHaveLength(1);
-    expect(String((dispatched[0]![1] as { message: string }).message)).toContain('3');
-  });
-
+describe('failure handling', () => {
   test('non-quota errors keep the existing retry behavior', async () => {
-    const appService = makeAppService({
-      uploadBook: vi.fn().mockRejectedValue(new Error('network boom')),
-    });
+    // No file backend holds the book, so the download fails on every try.
+    const appService = makeAppService();
     const book = makeBook();
     await initManager(appService, [book]);
 
-    transferManager.queueUpload(book);
+    transferManager.queueDownload(book);
     await flushAsync(60000);
 
     const transfer = Object.values(useTransferStore.getState().transfers)[0];

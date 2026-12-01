@@ -359,8 +359,9 @@ const buildNoteBlocks = (
 // into formatting or a link.
 const escapeMarkdown = (text: string): string => text.replace(/[\\`*_{}[\]()#+\-.!|<>~:]/g, '\\$&');
 
-// The same variables as the export template, one annotation at a time; the
-// annotation link is always the web form, which opens from Notion anywhere.
+// The same variables as the export template, one annotation at a time. The
+// annotation link is the audioread:// app link (AudioRead has no web app);
+// Notion accepts only http(s) hrefs, so the block renderer leaves it unlinked.
 const renderTemplate = (note: BookNote, chapter: string | null, template: NoteTemplate) => {
   const link = { bookHash: template.bookHash, noteId: note.id, cfi: note.cfi };
   return renderNoteTemplate(template.source, {
@@ -369,8 +370,8 @@ const renderTemplate = (note: BookNote, chapter: string | null, template: NoteTe
     annotation: {
       ...note,
       bookHash: template.bookHash,
-      link: buildAnnotationWebUrl(link),
-      webLink: buildAnnotationWebUrl(link),
+      link: buildAnnotationAppUrl(link),
+      webLink: buildAnnotationAppUrl(link),
       appLink: buildAnnotationAppUrl(link),
       text: escapeMarkdown(note.text || ''),
       note: escapeMarkdown(note.note || ''),
@@ -502,7 +503,7 @@ export class NotionClient {
   private async proxyHeaders(body?: string): Promise<Record<string, string>> {
     const readestToken = await getAccessToken();
     if (!readestToken) {
-      throw new Error('Notion sync requires signing in to Readest on the web');
+      throw new Error('Notion sync requires signing in to AudioRead on the web');
     }
     return {
       Authorization: `Bearer ${readestToken}`,
@@ -670,7 +671,7 @@ export class NotionClient {
       type: 'paragraph',
       paragraph: {
         rich_text: richTextItems(
-          'Synced from Readest',
+          'Synced from AudioRead',
           { italic: true, color: 'gray' },
           bookMarkerUrl(bookHash),
         ),

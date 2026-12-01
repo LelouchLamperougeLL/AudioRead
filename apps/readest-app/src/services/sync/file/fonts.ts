@@ -8,7 +8,7 @@ import type { FileSyncProvider } from './provider';
 import type { SyncStrategy } from './engine';
 import { ancestorsOf, buildFontDirPath, buildFontsIndexPath } from './layout';
 
-/** One custom font in `Readest/fonts.json`, keyed by the font's contentId. */
+/** One custom font in `AudioRead/fonts.json`, keyed by the font's contentId. */
 export interface RemoteFont {
   contentId: string;
   filename: string;

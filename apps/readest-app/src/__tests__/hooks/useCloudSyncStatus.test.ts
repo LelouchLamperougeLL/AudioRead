@@ -73,11 +73,12 @@ describe('useCloudSyncStatus (issue #5910)', () => {
     expect(result.current.providers.map((p) => p.kind)).toEqual(['webdav']);
   });
 
-  it('still asks for sign-in when Readest Cloud is the only provider', () => {
+  it('AudioRead: never asks for sign-in, with no provider at all by default', () => {
     const { result } = renderHook(() => useCloudSyncStatus(0));
 
-    expect(result.current.needsSignIn).toBe(true);
-    expect(result.current.label).toBe('Sign in to Sync');
+    expect(result.current.providers).toEqual([]);
+    expect(result.current.needsSignIn).toBe(false);
+    expect(result.current.label).toBe('Never synced');
   });
 
   it('ignores the native stamp when Readest Cloud is switched off', () => {
@@ -95,7 +96,7 @@ describe('useCloudSyncStatus (issue #5910)', () => {
     expect(result.current.label).toBe('Never synced');
   });
 
-  it('lists both providers with their own timestamps', () => {
+  it('AudioRead: lists only the backend, ignoring a stale readestCloud flag', () => {
     mockUser = { id: 'u1' };
     mockSettings = {
       readestCloud: { enabled: true },
@@ -104,10 +105,9 @@ describe('useCloudSyncStatus (issue #5910)', () => {
     const { result } = renderHook(() => useCloudSyncStatus(NOW - 300_000));
 
     expect(result.current.providers).toEqual([
-      expect.objectContaining({ kind: 'readest', lastSyncedAt: NOW - 300_000 }),
       expect.objectContaining({ kind: 'webdav', lastSyncedAt: NOW - 120_000 }),
     ]);
-    // The row shows the freshest; the per-provider breakdown is the dialog's job.
+    // The native stamp is never shown: there is no Readest Cloud provider.
     expect(result.current.lastSyncedAt).toBe(NOW - 120_000);
   });
 
@@ -205,7 +205,7 @@ describe('useCloudSyncStatus Hardcover (book scope)', () => {
     mockSettings = { hardcover: { enabled: true, autoSync: true, accessToken: 'tok' } } as never;
     const { result } = renderHook(() => useCloudSyncStatus(0, 'book-a'));
 
-    expect(result.current.providers.map((p) => p.kind)).toEqual(['readest', 'hardcover']);
+    expect(result.current.providers.map((p) => p.kind)).toEqual(['hardcover']);
     expect(result.current.needsSignIn).toBe(false);
   });
 });

@@ -29,7 +29,8 @@ export const rollIntoTelemetryPromptBucket = (rng: () => number = Math.random) =
 };
 
 export const captureEvent = (event: string, properties?: Record<string, unknown>) => {
-  if (!hasOptedOutTelemetry()) {
+  // PostHog only loads when a key is baked in; AudioRead ships none.
+  if (posthog.__loaded && !hasOptedOutTelemetry()) {
     posthog.capture(event, properties);
   }
 };

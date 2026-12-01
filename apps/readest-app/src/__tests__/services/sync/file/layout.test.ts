@@ -23,17 +23,17 @@ const book = {
 } as Book;
 
 describe('sync layout (frozen)', () => {
-  test('book tree paths under <root>/Readest/books/<hash>', () => {
-    expect(buildBasePath('/')).toBe('/Readest');
-    expect(buildBasePath('/MyDav')).toBe('/MyDav/Readest');
-    expect(buildBookDirPath('/', 'h1')).toBe('/Readest/books/h1');
-    expect(buildBookConfigPath('/', 'h1')).toBe('/Readest/books/h1/config.json');
-    expect(buildBookCoverPath('/', 'h1')).toBe('/Readest/books/h1/cover.png');
-    expect(buildLibraryPath('/')).toBe('/Readest/library.json');
+  test('book tree paths under <root>/AudioRead/books/<hash>', () => {
+    expect(buildBasePath('/')).toBe('/AudioRead');
+    expect(buildBasePath('/MyDav')).toBe('/MyDav/AudioRead');
+    expect(buildBookDirPath('/', 'h1')).toBe('/AudioRead/books/h1');
+    expect(buildBookConfigPath('/', 'h1')).toBe('/AudioRead/books/h1/config.json');
+    expect(buildBookCoverPath('/', 'h1')).toBe('/AudioRead/books/h1/cover.png');
+    expect(buildLibraryPath('/')).toBe('/AudioRead/library.json');
   });
 
   test('book file path uses safe title + ext inside the hash dir', () => {
-    expect(buildBookFilePath('/', book)).toBe('/Readest/books/h1/My Book.epub');
+    expect(buildBookFilePath('/', book)).toBe('/AudioRead/books/h1/My Book.epub');
   });
 
   test('normalizeRoot strips trailing slash, adds leading', () => {

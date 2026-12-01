@@ -178,22 +178,24 @@ describe('LangPanel — Custom Translators premium gate', () => {
     cleanup();
   });
 
-  it('sends a signed-out reader to sign in', () => {
+  it('AudioRead: never sends a signed-out reader to a sign-in page', () => {
     render(<LangPanel bookKey='book-1' onRegisterReset={vi.fn()} />);
 
     expect(getCustomTranslatorsRow().textContent).toContain('Premium');
     fireEvent.click(getCustomTranslatorsRow());
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/auth\?redirect=/));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(state.push).not.toHaveBeenCalled();
   });
 
-  it('sends a free user to the plans page', () => {
+  it('AudioRead: never sends a free user to a plans page', () => {
     state.token = sessionToken({ plan: 'free' });
     state.user = { id: 'u' };
 
     render(<LangPanel bookKey='book-1' onRegisterReset={vi.fn()} />);
 
     fireEvent.click(getCustomTranslatorsRow());
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/user\?redirect=/));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(state.push).not.toHaveBeenCalled();
     expect(screen.queryByText('Add Translator')).toBeNull();
   });
 

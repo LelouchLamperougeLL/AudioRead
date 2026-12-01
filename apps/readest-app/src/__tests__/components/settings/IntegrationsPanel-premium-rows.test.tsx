@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * #7755: opening a Premium cloud-sync row while signed out went to /user,
- * which showed "Loading profile..." for a second before bouncing to /auth.
- * A signed-out reader now goes straight to sign-in; a signed-in free one
- * still gets the plans page.
+ * #7755 sent a signed-out reader on a Premium cloud-sync row to sign-in and a
+ * free one to the plans page. AudioRead has neither page: a row never
+ * navigates there. Google Drive and OneDrive need AudioRead's own OAuth
+ * client id (no Readest fallback), so their rows are hidden without one.
  */
 
 const push = vi.fn();
@@ -41,27 +41,40 @@ vi.mock('@/app/opds/components/CatalogManager', () => ({ CatalogManager: () => n
 
 import IntegrationsPanel from '@/components/settings/IntegrationsPanel';
 
-const premiumRows = ['Google Drive', 'WebDAV', 'S3 Storage', 'OneDrive', 'iCloud'];
+const shownRows = ['WebDAV', 'S3 Storage'];
+
+beforeEach(() => {
+  vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', '');
+  vi.stubEnv('NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID', '');
+  vi.stubEnv('NEXT_PUBLIC_MICROSOFT_CLIENT_ID', '');
+});
 
 afterEach(() => {
   cleanup();
   push.mockClear();
   auth.user = null;
+  vi.unstubAllEnvs();
 });
 
-describe('IntegrationsPanel premium cloud-sync rows', () => {
-  it.each(premiumRows)('opens sign-in directly for %s when signed out', (title) => {
+describe('IntegrationsPanel premium cloud-sync rows (AudioRead)', () => {
+  it.each(shownRows)('never sends a signed-out reader from %s to sign-in', (title) => {
     render(<IntegrationsPanel />);
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/auth\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
   });
 
-  it.each(premiumRows)('opens the plans page for %s on a free plan', (title) => {
+  it.each(shownRows)('never sends a free plan from %s to a plans page', (title) => {
     auth.user = { id: 'u1' };
     render(<IntegrationsPanel />);
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/user\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('hides Google Drive and OneDrive without an AudioRead client id, and iCloud', () => {
+    render(<IntegrationsPanel />);
+    expect(screen.getByRole('button', { name: 'WebDAV' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Google Drive' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'OneDrive' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'iCloud' })).toBeNull();
   });
 });

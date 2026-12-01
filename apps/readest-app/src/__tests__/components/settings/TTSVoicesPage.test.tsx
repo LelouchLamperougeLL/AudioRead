@@ -147,10 +147,11 @@ describe('TTSVoicesPage', () => {
     expect(TTSUtils.getDefaultVoice('en')?.voiceId).toBe('en-GB-RyanNeural');
   });
 
-  it('a voice the plan lacks can be previewed but leads to the plans to be chosen', async () => {
+  it('AudioRead: a voice the plan lacks can be previewed and leads to no plans page', async () => {
     renderPage();
     fireEvent.click(await screen.findByText('Ethan'));
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/user/));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(state.push).not.toHaveBeenCalled();
     expect(TTSUtils.getDefaultVoice('en')).toBeNull();
     fireEvent.click(screen.getByLabelText('Preview Ethan'));
     await waitFor(() => expect(state.play).toHaveBeenCalled());
@@ -186,11 +187,12 @@ describe('TTSVoicesPage', () => {
     });
   });
 
-  it('a signed-out reader is sent to sign in to preview Readest Voice, not other engines', async () => {
+  it('AudioRead: a signed-out reader is never sent to a sign-in page', async () => {
     state.user = null;
     renderPage();
     fireEvent.click(await screen.findByLabelText('Preview Heart'));
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/auth/));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(state.push).not.toHaveBeenCalled();
     expect(state.play).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('Preview Ryan'));
     await waitFor(() => expect(state.play).toHaveBeenCalled());

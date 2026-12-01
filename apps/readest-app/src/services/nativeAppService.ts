@@ -1004,7 +1004,7 @@ export class NativeAppService extends BaseAppService {
         srcPath,
         fileName: galleryName,
         mimeType,
-        albumName: 'Readest',
+        albumName: 'AudioRead',
       });
       if (!res.success) {
         // The plugin returns the MediaStore exception here. Dropping it left an

@@ -21,6 +21,10 @@ type CustomModelStatus = 'idle' | 'validating' | 'valid' | 'invalid';
 
 const CUSTOM_MODEL_VALUE = '__custom__';
 
+// AudioRead: the AI Gateway provider ran through Readest's /api/ai routes, so
+// it is not offered (no radio, no settings). Ollama and OpenAI-compatible stay.
+const SHOW_AI_GATEWAY: boolean = false;
+
 interface ModelOption {
   id: string;
   label: string;
@@ -424,16 +428,7 @@ const AIPanel: React.FC = () => {
             disabled={!enabled}
           />
         </SettingsRow>
-        <SettingsRow label={_('AI Gateway (Cloud)')} asLabel>
-          <input
-            type='radio'
-            name='ai-provider'
-            className='radio'
-            checked={provider === 'ai-gateway'}
-            onChange={() => setProvider('ai-gateway')}
-            disabled={!enabled}
-          />
-        </SettingsRow>
+        {/* AudioRead: no AI Gateway (it ran through Readest's /api/ai routes). */}
         <SettingsRow label={_('OpenAI Compatible')} asLabel>
           <input
             type='radio'
@@ -515,7 +510,7 @@ const AIPanel: React.FC = () => {
         </BoxedList>
       )}
 
-      {provider === 'ai-gateway' && (
+      {SHOW_AI_GATEWAY && provider === 'ai-gateway' && (
         <BoxedList
           title={_('AI Gateway Configuration')}
           description={_(
@@ -750,7 +745,7 @@ const AIPanel: React.FC = () => {
             ? _(
                 'Uses Turso vector search + CFI-anchored citations. The model decides when to look up passages instead of getting them stuffed into the system prompt.',
               )
-            : _('Reedy is desktop-only in this beta. Use the Readest desktop app to try it.')
+            : _('Reedy is desktop-only in this beta. Use the AudioRead desktop app to try it.')
         }
       >
         <SettingsSwitchRow

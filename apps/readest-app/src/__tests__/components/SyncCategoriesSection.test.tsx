@@ -51,7 +51,7 @@ const renderSection = (userPlan: UserPlan = 'plus') =>
   render(<SyncCategoriesSection userPlan={userPlan} customizationPurchased={false} />);
 
 const accountSubtitle =
-  'Always synced via Readest Cloud while signed in; turning a category off keeps it on this device';
+  'Always synced via AudioRead Cloud while signed in; turning a category off keeps it on this device';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -130,7 +130,8 @@ describe('SyncCategoriesSection', () => {
     } as never);
     renderSection();
     const fonts = row('Fonts').closest('li')!.textContent;
-    expect(fonts).toContain('Readest Cloud');
+    // AudioRead: a stale readestCloud flag syncs nothing.
+    expect(fonts).toContain('Local only');
     expect(fonts).not.toContain('WebDAV');
     expect(row('Books').closest('li')!.textContent).toContain('WebDAV');
 
@@ -152,11 +153,14 @@ describe('SyncCategoriesSection', () => {
     renderSection();
 
     expect(screen.getByText('Library & Media')).toBeTruthy();
-    expect(screen.getByText('Synced to Readest Cloud')).toBeTruthy();
+    // AudioRead: no Readest Cloud default, so nothing syncs the library.
+    expect(
+      screen.getByText('Not syncing — enable a cloud sync provider in Settings → Integrations'),
+    ).toBeTruthy();
     expect(screen.getByText('Account & Preferences')).toBeTruthy();
     expect(screen.getByText(accountSubtitle)).toBeTruthy();
-    expect(row('Books').closest('li')!.textContent).toContain('Readest Cloud');
-    expect(row('Dictionaries').closest('li')!.textContent).not.toContain('Readest Cloud');
+    expect(row('Books').closest('li')!.textContent).toContain('Local only');
+    expect(row('Dictionaries').closest('li')!.textContent).not.toContain('Local only');
   });
 
   test('says Account & Preferences still sync via Readest Cloud with its library switch off', () => {
@@ -169,7 +173,7 @@ describe('SyncCategoriesSection', () => {
     expect(screen.getByText(accountSubtitle)).toBeTruthy();
   });
 
-  test('shows parallel destination badges when both Readest Cloud and Google Drive are enabled', () => {
+  test('AudioRead: a stale readestCloud flag beside Google Drive shows Google Drive alone', () => {
     useSettingsStore.setState({
       settings: {
         ...base,
@@ -180,26 +184,18 @@ describe('SyncCategoriesSection', () => {
     } as never);
     renderSection();
 
-    expect(screen.getByText('Synced to Readest Cloud, Google Drive')).toBeTruthy();
+    expect(screen.getByText('Synced to Google Drive')).toBeTruthy();
 
     const progressLi = row('Reading progress').closest('li')!.textContent;
-    expect(progressLi).toContain('Readest Cloud');
+    expect(progressLi).not.toContain('Cloud');
     expect(progressLi).toContain('Google Drive');
 
-    const booksItem = row('Books').closest('li')!;
-    const booksHeader = booksItem.querySelector('div > div')!.textContent;
-    expect(booksHeader).not.toContain('Readest Cloud');
-    expect(booksHeader).toContain('Google Drive');
-    expect(booksItem.textContent).toContain(
-      'Readest Cloud sync is off; still synced via Google Drive',
-    );
-
     const bookDataLi = row('Book Data').closest('li')!.textContent;
-    expect(bookDataLi).not.toContain('Readest Cloud');
+    expect(bookDataLi).not.toContain('Cloud');
     expect(bookDataLi).not.toContain('Google Drive');
 
     const dictLi = row('Dictionaries').closest('li')!.textContent;
-    expect(dictLi).not.toContain('Readest Cloud');
+    expect(dictLi).not.toContain('Cloud');
     expect(dictLi).not.toContain('Google Drive');
   });
 
@@ -257,22 +253,22 @@ describe('SyncCategoriesSection', () => {
     renderSection('free');
 
     expect(
-      screen.getByText('Paused on Google Drive — upgrade or enable Readest Cloud to resume'),
+      screen.getByText('Paused on Google Drive — upgrade or enable AudioRead Cloud to resume'),
     ).toBeTruthy();
     expect(row('Books').closest('li')!.textContent).toContain('Local only');
   });
 
-  test('says the third-party provider is paused while Readest Cloud keeps syncing', () => {
+  test('AudioRead: a stale readestCloud flag does not keep syncing while Google Drive is paused', () => {
     useSettingsStore.setState({
       settings: { ...base, readestCloud: { enabled: true }, googleDrive: { enabled: true } },
     } as never);
     renderSection('free');
 
     expect(
-      screen.getByText('Synced to Readest Cloud; paused on Google Drive — upgrade to resume'),
+      screen.getByText('Paused on Google Drive — upgrade or enable AudioRead Cloud to resume'),
     ).toBeTruthy();
     const booksLi = row('Books').closest('li')!.textContent;
-    expect(booksLi).toContain('Readest Cloud');
+    expect(booksLi).toContain('Local only');
     expect(booksLi).not.toContain('Google Drive');
   });
 });

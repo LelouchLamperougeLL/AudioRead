@@ -106,7 +106,7 @@ describe('auth proxy worker', () => {
 
       expect(response.status).toBe(200);
       expect(describeUserAgent(forwarded().headers.get('user-agent'))).toEqual({
-        client: 'Readest',
+        client: 'AudioRead',
         os: '阅读器',
       });
     });

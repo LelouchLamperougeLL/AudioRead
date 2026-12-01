@@ -10,10 +10,9 @@ export function getAIProvider(settings: AISettings): AIProvider {
     case 'ollama':
       return new OllamaProvider(settings);
     case 'ai-gateway':
-      if (!settings.aiGatewayApiKey) {
-        throw new Error('API key required for AI Gateway');
-      }
-      return new AIGatewayProvider(settings);
+      // AudioRead: the AI Gateway ran through Readest's /api/ai routes. A
+      // provider saved by an older settings file is not used.
+      throw new Error('AI Gateway is not available; choose Ollama or OpenAI Compatible');
     case 'openrouter':
       if (!settings.openrouterApiKey) {
         throw new Error('API key required for OpenRouter');

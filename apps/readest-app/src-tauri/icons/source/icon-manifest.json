@@ -1,0 +1,7 @@
+{
+  "default": "audioread-icon.png",
+  "bg_color": "#1E1754",
+  "android_fg": "audioread-android-fg.png",
+  "android_fg_scale": 100,
+  "android_monochrome": "audioread-android-mono.png"
+}

@@ -62,7 +62,7 @@ function createMockFs(overrides: Partial<FileSystem> = {}): FileSystem {
       atime: null,
       birthtime: null,
     }),
-    getPrefix: vi.fn().mockResolvedValue('Readest/Books'),
+    getPrefix: vi.fn().mockResolvedValue('AudioRead/Books'),
     ...overrides,
   } as FileSystem;
 }
@@ -119,7 +119,7 @@ describe('uploadBookCover (issue #4544)', () => {
     expect(fs.openFile).toHaveBeenCalledWith(
       'abc123/cover.png',
       'Books',
-      'Readest/Books/abc123/cover.png',
+      'AudioRead/Books/abc123/cover.png',
     );
     expect(book.uploadedAt).toBe(1000); // unchanged
   });
@@ -139,7 +139,11 @@ describe('downloadBookCovers (issue #6816)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(batchGetDownloadUrls).mockResolvedValue([
-      { lfp: 'abc123/cover.png', cfp: 'Readest/Books/abc123/cover.png', downloadUrl: 'https://r2' },
+      {
+        lfp: 'abc123/cover.png',
+        cfp: 'AudioRead/Books/abc123/cover.png',
+        downloadUrl: 'https://r2',
+      },
     ]);
   });
 

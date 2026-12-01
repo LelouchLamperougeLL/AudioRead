@@ -135,7 +135,7 @@ describe('useOPDSSubscriptions', () => {
     );
   });
 
-  test('queues a cloud upload for a new book when Books sync is on', async () => {
+  test('AudioRead: never queues a cloud upload for a new book, even with Books sync on', async () => {
     vi.useFakeTimers();
     try {
       currentUser = { id: 'user-1' };
@@ -153,7 +153,8 @@ describe('useOPDSSubscriptions', () => {
         vi.advanceTimersByTime(3000);
       });
 
-      expect(mockedQueueUpload).toHaveBeenCalledWith(book);
+      // AudioRead: there is no Readest Cloud to upload the book to.
+      expect(mockedQueueUpload).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

@@ -122,7 +122,8 @@ describe('ReadwiseClient base URL', () => {
       author: 'Test Author',
       highlighted_at: new Date(bookmark.createdAt).toISOString(),
     });
-    expect(pushedHighlight().highlight_url).toContain(bookmark.id);
+    // AudioRead has no web app to link the passage to.
+    expect(pushedHighlight().highlight_url).toBeUndefined();
   });
 
   test('exports bookmarks without captured text or a note', async () => {

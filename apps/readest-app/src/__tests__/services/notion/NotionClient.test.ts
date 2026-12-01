@@ -783,7 +783,7 @@ describe('NotionClient note sync', () => {
     ).toEqual(await appended(makeSettings()));
   });
 
-  test('gives the template the annotation web link as its link', async () => {
+  test('gives the template the audioread:// app link, left unlinked in Notion', async () => {
     const { store } = makeStore();
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ results: [], has_more: false }))
@@ -806,9 +806,10 @@ describe('NotionClient note sync', () => {
 
     const { children } = JSON.parse((fetchMock.mock.calls[2]![1] as RequestInit).body as string);
     const link = { bookHash: 'book-hash', noteId: 'note-1', cfi: 'epubcfi(/6/2!/4)' };
-    expect(children[2].paragraph.rich_text[0].text.link).toEqual({
-      url: buildAnnotationWebUrl(link),
-    });
+    // AudioRead has no web app, and Notion takes only http(s) hrefs, so the
+    // markdown link to the passage renders as plain text.
+    expect(children[2].paragraph.rich_text[0].text.content).toBe('Open');
+    expect(children[2].paragraph.rich_text[0].text.link).toBeUndefined();
     expect(children[3].paragraph.rich_text[0].text.content).toBe(buildAnnotationAppUrl(link));
   });
 

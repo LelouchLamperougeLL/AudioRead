@@ -3,14 +3,14 @@ import { EXTS } from '@/libs/document';
 import { makeSafeFilename } from '@/utils/misc';
 
 /**
- * Layout convention for the "Readest" subtree under the user's configured
+ * Layout convention for the "AudioRead" subtree under the user's configured
  * rootPath, shared by every file-based sync provider (WebDAV today; Google
  * Drive / Dropbox / FTP / SFTP in future). The whole sync feature is scoped
  * to this subtree so we never touch unrelated files in the user's storage.
  *
  * Tree:
  *   <rootPath>/
- *     Readest/
+ *     AudioRead/
  *       library.json                                 ← shared index
  *       books/
  *         <hash>/
@@ -28,9 +28,11 @@ import { makeSafeFilename } from '@/utils/misc';
  * These builders are pure functions of `rootPath` — no transport knowledge.
  * The directory/file names below are a FROZEN wire layout: changing them
  * would orphan every existing remote tree, so they must stay byte-stable.
+ * (AudioRead's base dir is `AudioRead/`; Readest's own clients use `Readest/`,
+ * so the two apps do not share a remote tree.)
  */
 
-export const SYNC_BASE_DIR = 'Readest';
+export const SYNC_BASE_DIR = 'AudioRead';
 export const SYNC_BOOKS_DIR = 'books';
 export const SYNC_LIBRARY_FILE = 'library.json';
 export const SYNC_BOOK_CONFIG_FILE = 'config.json';

@@ -18,17 +18,13 @@ import { createOneDriveTokenPersistence } from './onedriveTokenStore';
 import { webOneDriveTokenPersistence } from './webAuthCodeFlow';
 
 /**
- * Official Readest Microsoft (Azure) app registration client id, baked into the
- * build so OneDrive sync works out of the box. One public client serves every
- * platform (native custom-scheme redirect + web SPA redirect). Not a secret — it
- * ships inside the app binary, like the Google client id. A forker overrides it
- * via `NEXT_PUBLIC_MICROSOFT_CLIENT_ID` at build (and must register their own
- * redirect URIs on that client).
+ * Microsoft (Azure) app registration client id, baked in at build time via
+ * `NEXT_PUBLIC_MICROSOFT_CLIENT_ID`. AudioRead never falls back to Readest's
+ * registration: without a client id of our own, OneDrive sync is unavailable
+ * (the settings row is hidden and the provider builds to null).
  */
-const OFFICIAL_MICROSOFT_CLIENT_ID = '99ebebbc-a44b-40fc-b418-aade0f28900c';
-
 export const getMicrosoftClientId = (): string | undefined =>
-  process.env['NEXT_PUBLIC_MICROSOFT_CLIENT_ID'] || OFFICIAL_MICROSOFT_CLIENT_ID || undefined;
+  process.env['NEXT_PUBLIC_MICROSOFT_CLIENT_ID'] || undefined;
 
 /** Native `fetch` bypasses the WebView CSP for the graph.microsoft.com host. */
 const resolveFetch = (): FetchFn =>

@@ -144,6 +144,8 @@ export const resolveNightlyUpdate = async (
   return candidates[0]!;
 };
 
+const NIGHTLY_CHANNEL_ENABLED: boolean = false;
+
 export const checkForAppUpdates = async (
   _: TranslationFunc,
   isAutoCheck = true,
@@ -159,7 +161,9 @@ export const checkForAppUpdates = async (
   const OS_TYPE = osType();
 
   try {
-    if (updateChannel === 'nightly') {
+    // AudioRead has no nightly channel: a saved 'nightly' choice from an older
+    // settings file is ignored and the stable manifest is used.
+    if (NIGHTLY_CHANNEL_ENABLED && updateChannel === 'nightly') {
       const platformKey = getNightlyPlatformKey(
         OS_TYPE,
         osArch(),

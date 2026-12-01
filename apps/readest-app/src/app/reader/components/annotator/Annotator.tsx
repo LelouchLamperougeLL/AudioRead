@@ -1814,8 +1814,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
       .join('')
       .trim();
     const text = rendered || selection.text;
-    // Cameras open the HTTPS form; App Links hand it to an installed app.
-    const qrUrl = getSelectionLink('web') ?? undefined;
+    // AudioRead has no web app: the QR code carries the audioread:// app link.
+    const qrUrl = getSelectionLink('app') ?? undefined;
     const { book } = bookData;
     // The passage's chapter, before the page can turn while the cover loads.
     const chapter = getBookProgress(bookKey)?.sectionLabel;
@@ -2690,7 +2690,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
       accept: '.json,application/json',
       extensions: ['json'],
       multiple: false,
-      dialogTitle: _('Select Readest Annotations File'),
+      dialogTitle: _('Select AudioRead Annotations File'),
     });
     if (result.error || result.files.length === 0) return;
 
@@ -2708,7 +2708,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     if (!payload) {
       eventDispatcher.dispatch('toast', {
         type: 'warning',
-        message: _('This is not a Readest annotations file.'),
+        message: _('This is not an AudioRead annotations file.'),
         timeout: 3000,
       });
       return;

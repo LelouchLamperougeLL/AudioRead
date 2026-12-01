@@ -865,27 +865,29 @@ describe('TTSPlayerSheet', () => {
     expect(routerPush).not.toHaveBeenCalled();
   });
 
-  test('offline audio row: a free user sees a Premium badge and is routed to upgrade', () => {
+  test('offline audio row: a free user sees a Premium badge and is not routed anywhere (AudioRead)', () => {
     mockQuota.userProfilePlan = 'free';
     const props = makeProps({ downloads: makeDownloads() });
     render(<TTSPlayerSheet {...props} />);
     expect(screen.getByText('Premium')).toBeTruthy();
     expect(screen.getByText('Download chapters for offline playback')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Offline Audio'));
-    expect(routerPush).toHaveBeenCalledWith(expect.stringMatching(/^\/user\?redirect=/));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(routerPush).not.toHaveBeenCalled();
     expect(props.onClose).toHaveBeenCalled();
     // The premium chapters view must not open for a free user.
     expect(screen.queryByText('chapters-view')).toBeNull();
   });
 
-  test('offline audio row: a signed-out user is routed to sign-in', () => {
+  test('offline audio row: a signed-out user is not routed to sign-in (AudioRead)', () => {
     mockAuth.user = null;
     mockQuota.userProfilePlan = undefined;
     const props = makeProps({ downloads: makeDownloads() });
     render(<TTSPlayerSheet {...props} />);
     expect(screen.getByText('Premium')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Offline Audio'));
-    expect(routerPush).toHaveBeenCalledWith(expect.stringContaining('/auth?redirect='));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(routerPush).not.toHaveBeenCalled();
     expect(screen.queryByText('chapters-view')).toBeNull();
   });
 
@@ -1078,7 +1080,7 @@ describe('TTSPlayerSheet', () => {
     expect(screen.getByLabelText('Preview Guy')).toBeTruthy();
   });
 
-  test('a Readest voice the plan lacks sends the reader to upgrade', async () => {
+  test('a Readest voice the plan lacks sends the reader nowhere (AudioRead)', async () => {
     const groups = [
       {
         id: 'readest-tts',
@@ -1099,11 +1101,12 @@ describe('TTSPlayerSheet', () => {
     fireEvent.click(screen.getByLabelText('Voice'));
     fireEvent.click(await waitFor(() => screen.getByText('Clara')));
     expect(props.onSetVoice).not.toHaveBeenCalled();
-    expect(routerPush).toHaveBeenCalledWith(expect.stringMatching(/^\/user\?redirect=/));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(routerPush).not.toHaveBeenCalled();
     expect(props.onClose).toHaveBeenCalled();
   });
 
-  test('a signed-out reader tapping a Readest voice is sent to sign in', async () => {
+  test('a signed-out reader tapping a Readest voice is not sent to sign in (AudioRead)', async () => {
     mockAuth.user = null;
     const groups = [
       {
@@ -1125,7 +1128,8 @@ describe('TTSPlayerSheet', () => {
     fireEvent.click(screen.getByLabelText('Voice'));
     fireEvent.click(await waitFor(() => screen.getByText('Heart')));
     expect(props.onSetVoice).not.toHaveBeenCalled();
-    expect(routerPush).toHaveBeenCalledWith(expect.stringMatching(/^\/auth/));
+    // AudioRead has no account or plans page to send the reader to.
+    expect(routerPush).not.toHaveBeenCalled();
   });
 
   test('reopening the sheet returns to the main view', async () => {

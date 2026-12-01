@@ -13,7 +13,7 @@ describe('localSendDeviceModel', () => {
   });
 
   it('falls back to Readest for an unknown platform', () => {
-    expect(localSendDeviceModel('unknown', false)).toBe('Readest');
+    expect(localSendDeviceModel('unknown', false)).toBe('AudioRead');
   });
 
   it('only splits iPad out of iOS, never other platforms', () => {

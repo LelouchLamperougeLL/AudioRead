@@ -27,12 +27,7 @@ import { renderNoteTemplate, formatBlockQuote } from '@/utils/note';
 import { getPublicCoverUrl } from '@/utils/cover';
 import { sanitizeNoteHtml } from '@/app/reader/utils/noteMarkdown';
 import { toDateKey } from '@/services/statistics/readingStats';
-import {
-  AnnotationLinkType,
-  buildAnnotationAppUrl,
-  buildAnnotationUrl,
-  buildAnnotationWebUrl,
-} from '@/utils/deeplink';
+import { AnnotationLinkType, buildAnnotationAppUrl, buildAnnotationUrl } from '@/utils/deeplink';
 import Dialog from '@/components/Dialog';
 
 interface ExportMarkdownDialogProps {
@@ -86,7 +81,7 @@ const ExportMarkdownDialog: React.FC<ExportMarkdownDialogProps> = ({
 {% endif %}## {{ title }}
 **${_('Author')}**: {{ author }}
 
-**${_('Exported from Readest')}**: {{ exportDate | date('%Y-%m-%d') }}
+**${_('Exported from AudioRead')}**: {{ exportDate | date('%Y-%m-%d') }}
 
 ---
 
@@ -318,7 +313,8 @@ const ExportMarkdownDialog: React.FC<ExportMarkdownDialogProps> = ({
               { bookHash, noteId: note.id, cfi: note.cfi },
               exportConfig.linkType,
             ),
-            webLink: buildAnnotationWebUrl({ bookHash, noteId: note.id, cfi: note.cfi }),
+            // AudioRead has no web app: {{webLink}} in older templates gets the app link.
+            webLink: buildAnnotationAppUrl({ bookHash, noteId: note.id, cfi: note.cfi }),
             appLink: buildAnnotationAppUrl({ bookHash, noteId: note.id, cfi: note.cfi }),
             text: note.text || '',
             context: contexts?.[note.id] ?? '',
@@ -359,7 +355,7 @@ const ExportMarkdownDialog: React.FC<ExportMarkdownDialogProps> = ({
 
       // Add export date
       if (exportConfig.includeDate) {
-        lines.push(`**${_('Exported from Readest')}**: ${toDateKey(new Date())}`);
+        lines.push(`**${_('Exported from AudioRead')}**: ${toDateKey(new Date())}`);
         lines.push('');
       }
 
@@ -525,13 +521,13 @@ const ExportMarkdownDialog: React.FC<ExportMarkdownDialogProps> = ({
           >
             <option value='markdown'>{_('Markdown')}</option>
             <option value='text'>{_('Plain Text')}</option>
-            <option value='json'>{_('JSON (Readest)')}</option>
+            <option value='json'>{_('JSON (AudioRead)')}</option>
           </select>
         </div>
 
         {isJson && (
           <p className='text-base-content/70 text-xs'>
-            {_('A machine-readable file that Readest can import back into any book.')}
+            {_('A machine-readable file that AudioRead can import back into any book.')}
           </p>
         )}
 
@@ -681,7 +677,6 @@ const ExportMarkdownDialog: React.FC<ExportMarkdownDialogProps> = ({
                 className='select select-sm eink-bordered'
               >
                 <option value='app'>{_('App Link')}</option>
-                <option value='web'>{_('Web Link')}</option>
               </select>
             </div>
           </div>
@@ -898,11 +893,7 @@ const ExportMarkdownDialog: React.FC<ExportMarkdownDialogProps> = ({
                           </li>
                           <li className='ml-8'>
                             <code className='bg-base-300 rounded-sm px-1'>annotation.appLink</code>{' '}
-                            - {_('App deeplink (readest://)')}
-                          </li>
-                          <li className='ml-8'>
-                            <code className='bg-base-300 rounded-sm px-1'>annotation.webLink</code>{' '}
-                            - {_('Universal web link (https://)')}
+                            - {_('App deeplink (audioread://)')}
                           </li>
                         </ul>
                       </div>

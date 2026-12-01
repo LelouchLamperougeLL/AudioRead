@@ -138,7 +138,7 @@ describe('AuthPanel: sign in with a QR code', () => {
 
     expect(
       await screen.findByText(
-        'Unable to connect to Readest. Please check your network connection.',
+        'Unable to connect to AudioRead. Please check your network connection.',
       ),
     ).toBeTruthy();
   });

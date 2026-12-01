@@ -44,7 +44,7 @@ export default function CodeSignIn({ supabaseClient, onCancel }: CodeSignInProps
         setError(
           e instanceof CodeSignInError && e.code === 'expired_token'
             ? _('The code expired. Please try again.')
-            : _('Unable to connect to Readest. Please check your network connection.'),
+            : _('Unable to connect to AudioRead. Please check your network connection.'),
         );
       }
     })();
@@ -73,7 +73,7 @@ export default function CodeSignIn({ supabaseClient, onCancel }: CodeSignInProps
             verificationUriComplete={code.verificationUriComplete}
           />
           <p className='text-base-content/70 text-xs'>
-            {_('Approve on a phone or computer signed in to Readest.')}
+            {_('Approve on a phone or computer signed in to AudioRead.')}
           </p>
         </>
       ) : (

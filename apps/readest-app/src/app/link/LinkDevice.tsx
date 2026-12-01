@@ -82,7 +82,7 @@ export default function LinkDevice() {
           <h1 className='text-xl font-semibold tracking-tight'>{_('Link a Reader')}</h1>
           <p className='text-base-content/70 mt-1 text-sm'>
             {_(
-              'The reader gets your Readest library, reading statistics and reading progress. Only enter a code shown on your own reader.',
+              'The reader gets your AudioRead library, reading statistics and reading progress. Only enter a code shown on your own reader.',
             )}
           </p>
         </header>
@@ -94,7 +94,7 @@ export default function LinkDevice() {
               Link), so offer the app, which usually is signed in. */}
             {!inApp && (
               <a
-                href={`readest://link?code=${encodeURIComponent(code)}`}
+                href={`audioread://link?code=${encodeURIComponent(code)}`}
                 className='btn btn-contrast'
               >
                 <IoOpenOutline className='h-5 w-5' aria-hidden='true' />

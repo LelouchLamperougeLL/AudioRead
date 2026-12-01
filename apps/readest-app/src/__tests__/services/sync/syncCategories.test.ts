@@ -28,13 +28,13 @@ afterEach(() => clearSettings());
 
 describe('isSyncCategoryEnabled', () => {
   test('defaults to true when settings are not loaded yet', () => {
-    expect(isSyncCategoryEnabled('book')).toBe(true);
+    expect(isSyncCategoryEnabled('stats')).toBe(true);
     expect(isSyncCategoryEnabled('dictionary')).toBe(true);
   });
 
   test('defaults to true when syncCategories map is missing', () => {
     setSettings({});
-    expect(isSyncCategoryEnabled('book')).toBe(true);
+    expect(isSyncCategoryEnabled('stats')).toBe(true);
     expect(isSyncCategoryEnabled('opds_catalog')).toBe(true);
   });
 
@@ -47,7 +47,7 @@ describe('isSyncCategoryEnabled', () => {
     setSettings({ syncCategories: { dictionary: false } });
     expect(isSyncCategoryEnabled('dictionary')).toBe(false);
     // Other unset categories still default to true.
-    expect(isSyncCategoryEnabled('font')).toBe(true);
+    expect(isSyncCategoryEnabled('stats')).toBe(true);
   });
 
   describe('book_data', () => {
@@ -72,6 +72,15 @@ describe('isSyncCategoryEnabled', () => {
   });
 
   describe('cloud sync provider gate (exclusive routing, #4380)', () => {
+    // AudioRead has no Readest Cloud, so the native book/progress/note/font
+    // channels are gated off whatever the settings say.
+    test('AudioRead: native library channels are off even before settings load', () => {
+      expect(isSyncCategoryEnabled('book')).toBe(false);
+      expect(isSyncCategoryEnabled('progress')).toBe(false);
+      expect(isSyncCategoryEnabled('note')).toBe(false);
+      expect(isSyncCategoryEnabled('font')).toBe(false);
+    });
+
     test('book/progress/note are gated off while a third-party provider is selected', () => {
       setSettings({ webdav: { enabled: true } } as Partial<SystemSettings>);
       expect(isSyncCategoryEnabled('book')).toBe(false);
@@ -82,11 +91,12 @@ describe('isSyncCategoryEnabled', () => {
     test('fonts follow the file provider while Readest Cloud is off (#7793)', () => {
       setSettings({ webdav: { enabled: true } } as Partial<SystemSettings>);
       expect(isSyncCategoryEnabled('font')).toBe(false);
+      // A stale readestCloud flag can't turn the native font channel back on.
       setSettings({
         readestCloud: { enabled: true },
         webdav: { enabled: true },
       } as Partial<SystemSettings>);
-      expect(isSyncCategoryEnabled('font')).toBe(true);
+      expect(isSyncCategoryEnabled('font')).toBe(false);
     });
 
     test('legacy plural/singular aliases are gated too', () => {
@@ -114,14 +124,14 @@ describe('isSyncCategoryEnabled', () => {
       expect(isSyncCategoryEnabled('progress')).toBe(false);
     });
 
-    test('no gating when readest is the provider', () => {
+    test('still gated with no third-party provider (no Readest Cloud fallback)', () => {
       setSettings({
         webdav: { enabled: false },
         googleDrive: { enabled: false },
       } as Partial<SystemSettings>);
-      expect(isSyncCategoryEnabled('book')).toBe(true);
-      expect(isSyncCategoryEnabled('progress')).toBe(true);
-      expect(isSyncCategoryEnabled('note')).toBe(true);
+      expect(isSyncCategoryEnabled('book')).toBe(false);
+      expect(isSyncCategoryEnabled('progress')).toBe(false);
+      expect(isSyncCategoryEnabled('note')).toBe(false);
     });
   });
 
@@ -224,14 +234,14 @@ describe('isSyncCategoryEnabled', () => {
   });
 
   describe('provider gating with multiple providers', () => {
-    test('native book channels stay on when Readest Cloud runs alongside Drive', () => {
+    test('native book channels stay off even with a stale readestCloud flag beside Drive', () => {
       setSettings({
         readestCloud: { enabled: true },
         googleDrive: { enabled: true },
       } as Partial<SystemSettings>);
-      expect(isSyncCategoryEnabled('book')).toBe(true);
-      expect(isSyncCategoryEnabled('progress')).toBe(true);
-      expect(isSyncCategoryEnabled('note')).toBe(true);
+      expect(isSyncCategoryEnabled('book')).toBe(false);
+      expect(isSyncCategoryEnabled('progress')).toBe(false);
+      expect(isSyncCategoryEnabled('note')).toBe(false);
     });
 
     test('native book channels gate off when Readest Cloud is unchecked', () => {

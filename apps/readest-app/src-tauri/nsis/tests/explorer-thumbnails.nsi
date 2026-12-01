@@ -2,7 +2,7 @@
 ; Tests the actual installer hooks, not a copy of their registration logic.
 Unicode true
 Target amd64-unicode
-Name "Readest Explorer registration tests"
+Name "AudioRead Explorer registration tests"
 OutFile "explorer-thumbnails-test.exe"
 RequestExecutionLevel user
 SilentInstall silent
@@ -26,9 +26,9 @@ SilentInstall silent
 Section
     SetRegView 64
     SetShellVarContext current
-    StrCpy $INSTDIR "$TEMP\readest-explorer-registration-test"
+    StrCpy $INSTDIR "$TEMP\audioread-explorer-registration-test"
     FileOpen $8 "$EXEDIR\explorer-thumbnails-test.log" w
-    DeleteRegValue HKCU "Software\Readest" "ExplorerThumbnails"
+    DeleteRegValue HKCU "Software\AudioRead" "ExplorerThumbnails"
 
     ; A provider registered under a ProgID rather than directly on the extension.
     WriteRegStr HKCR ".epub" "" "Other.Epub"
@@ -65,7 +65,7 @@ Section
     !insertmacro ASSERT_VALUE HKCR ".epub\ShellEx\${SHELL_THUMBNAIL_HANDLER}\Unrelated" "" "keep-subkey" "upgrade preserves unrelated subkeys"
     FileWrite $8 "PASS: upgrade$\r$\n"
     ; Explicit preference survives reinstall and never overwrites another handler.
-    WriteRegDWORD HKCU "Software\Readest" "ExplorerThumbnails" 1
+    WriteRegDWORD HKCU "Software\AudioRead" "ExplorerThumbnails" 1
     !insertmacro NSIS_HOOK_POSTINSTALL
     !insertmacro ASSERT_VALUE HKCU "Software\Classes\.epub\ShellEx\${SHELL_THUMBNAIL_HANDLER}" "" "${CLSID_READEST_THUMBNAIL}" "opt-in enables user thumbnails"
     !insertmacro ASSERT_VALUE HKCR ".pdf\ShellEx\${SHELL_THUMBNAIL_HANDLER}" "" "third-party-thumbnail" "opt-in preserves another provider"
@@ -73,7 +73,7 @@ Section
     !insertmacro ASSERT_VALUE HKCU "Software\Classes\.epub\ShellEx\${SHELL_THUMBNAIL_HANDLER}" "" "${CLSID_READEST_THUMBNAIL}" "opt-in survives reinstall"
 
     ; Disable persists across updates, including removal of per-user opt-in slots.
-    WriteRegDWORD HKCU "Software\Readest" "ExplorerThumbnails" 0
+    WriteRegDWORD HKCU "Software\AudioRead" "ExplorerThumbnails" 0
     ; An old machine registration can be hidden underneath the per-user opt-in.
     WriteRegStr HKLM "Software\Classes\.epub\ShellEx\${SHELL_THUMBNAIL_HANDLER}" "" "${CLSID_READEST_THUMBNAIL}"
     !insertmacro NSIS_HOOK_POSTINSTALL
@@ -82,7 +82,7 @@ Section
     !insertmacro ASSERT_VALUE HKCR ".pdf\ShellEx\${SHELL_THUMBNAIL_HANDLER}" "" "third-party-thumbnail" "opt-out preserves another provider"
 
     ; Uninstall also removes an opted-in per-user slot for a machine install.
-    WriteRegDWORD HKCU "Software\Readest" "ExplorerThumbnails" 1
+    WriteRegDWORD HKCU "Software\AudioRead" "ExplorerThumbnails" 1
     !insertmacro NSIS_HOOK_POSTINSTALL
     WriteRegStr HKCU "Software\Classes\.epub\ShellEx\${SHELL_THUMBNAIL_HANDLER}" "UserMetadata" "keep-user-value"
     WriteRegStr HKCU "Software\Classes\.epub\ShellEx\${SHELL_THUMBNAIL_HANDLER}\UserMetadata" "" "keep-user-subkey"

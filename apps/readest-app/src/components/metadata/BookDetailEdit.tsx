@@ -14,6 +14,9 @@ import CoverSearchDialog from './CoverSearchDialog';
 import { browserFetch } from '@/services/webBrowser/browserFetch';
 import { useDefaultBookshelfCovers } from '@/hooks/useDefaultBookshelfCovers';
 
+/** AudioRead has no Readest metadata-search API, so Auto-Retrieve is hidden. */
+const SHOW_AUTO_RETRIEVE: boolean = false;
+
 interface BookDetailEditProps {
   book: Book;
   metadata: BookMetadata;
@@ -375,20 +378,24 @@ const BookDetailEdit: React.FC<BookDetailEditProps> = ({
       {/* Action Buttons */}
       <div className='flex flex-col items-center justify-between gap-4'>
         <div className='flex w-full items-center gap-2'>
-          <button
-            onClick={onAutoRetrieve}
-            disabled={searchLoading}
-            className='flex items-center gap-2 rounded-md bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600 disabled:opacity-50'
-            title={_('Auto-Retrieve Metadata')}
-          >
-            {searchLoading ? (
-              <span className='loading loading-spinner h-4 w-4'></span>
-            ) : (
-              <MdOutlineSearch className='mt-[1px] h-4 w-4' />
-            )}
-            <span className='sm:hidden'>{_('Auto')}</span>
-            <span className='hidden sm:inline'>{_('Auto-Retrieve')}</span>
-          </button>
+          {/* AudioRead: no Auto-Retrieve. Metadata search ran through the
+              Readest API (/api/metadata/search) and needed a Readest account. */}
+          {SHOW_AUTO_RETRIEVE && (
+            <button
+              onClick={onAutoRetrieve}
+              disabled={searchLoading}
+              className='flex items-center gap-2 rounded-md bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600 disabled:opacity-50'
+              title={_('Auto-Retrieve Metadata')}
+            >
+              {searchLoading ? (
+                <span className='loading loading-spinner h-4 w-4'></span>
+              ) : (
+                <MdOutlineSearch className='mt-[1px] h-4 w-4' />
+              )}
+              <span className='sm:hidden'>{_('Auto')}</span>
+              <span className='hidden sm:inline'>{_('Auto-Retrieve')}</span>
+            </button>
+          )}
 
           {/* Lock/Unlock All Buttons */}
           <div className='flex items-center gap-1 border-l border-gray-300 pl-2'>

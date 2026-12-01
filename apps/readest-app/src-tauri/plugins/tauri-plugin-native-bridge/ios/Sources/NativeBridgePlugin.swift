@@ -31,7 +31,7 @@ func getLocalizedDisplayName(familyName: String) -> String? {
 
 class SafariAuthRequestArgs: Decodable {
   let authUrl: String
-  // ASWebAuthenticationSession callback scheme. Defaults to "readest" (the
+  // ASWebAuthenticationSession callback scheme. Defaults to "audioread" (the
   // Supabase login); the Google Drive flow passes its reverse-DNS scheme so the
   // session intercepts that redirect instead.
   let callbackScheme: String?
@@ -832,7 +832,7 @@ class NativeBridgePlugin: Plugin {
 
   /// Bridge between the Readest Share Extension (separate process) and
   /// the host app's JS, via the App Group container at
-  /// `group.com.bilingify.readest`. Two directions on every activation:
+  /// `group.com.audioread.app`. Two directions on every activation:
   ///
   ///   1. Groups (host → extension). Read the current library group list
   ///      from JS (`window.__readestGetGroups`) and persist it so the
@@ -1076,7 +1076,7 @@ class NativeBridgePlugin: Plugin {
   @objc public func auth_with_safari(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(SafariAuthRequestArgs.self)
     let authUrl = URL(string: args.authUrl)!
-    let callbackScheme = args.callbackScheme ?? "readest"
+    let callbackScheme = args.callbackScheme ?? "audioread"
 
     authSession = ASWebAuthenticationSession(url: authUrl, callbackURLScheme: callbackScheme) {
       [weak self] callbackURL, error in
@@ -1671,7 +1671,7 @@ class NativeBridgePlugin: Plugin {
   // CryptoSession reads/writes via these commands so the user's sync
   // passphrase persists across app launches.
 
-  private static let syncKeychainService = "com.bilingify.readest.sync-passphrase"
+  private static let syncKeychainService = "com.audioread.app.sync-passphrase"
   private static let syncKeychainAccount = "default"
 
   private func syncKeychainBaseQuery() -> [String: Any] {
@@ -1749,7 +1749,7 @@ class NativeBridgePlugin: Plugin {
   // store: one service, the caller's `key` as the account, so secrets
   // like the Google Drive token set persist the same way.
 
-  private static let secureItemsService = "com.bilingify.readest.secure-items"
+  private static let secureItemsService = "com.audioread.app.secure-items"
 
   private func secureItemBaseQuery(_ key: String) -> [String: Any] {
     return [
@@ -2092,7 +2092,7 @@ class NativeBridgePlugin: Plugin {
   }
 
   /// Resolve the default ubiquity container (nil = the first container in the
-  /// entitlements, iCloud.com.bilingify.readest) and ensure Documents/ exists.
+  /// entitlements, iCloud.com.audioread.app) and ensure Documents/ exists.
   /// url(forUbiquityContainerIdentifier:) may block, so hop off the main
   /// thread before touching it.
   @objc public func icloud_container_status(_ invoke: Invoke) {

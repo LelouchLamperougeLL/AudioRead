@@ -254,7 +254,7 @@ describe('voices', () => {
     h.customInit = false;
     await controller.init();
     vi.mocked(readest().getVoices).mockResolvedValue([
-      { id: 'readest-tts', name: 'Readest Voice', voices: READEST_VOICES },
+      { id: 'readest-tts', name: 'AudioRead Voice', voices: READEST_VOICES },
     ]);
     vi.mocked(controller.ttsEdgeClient.getVoices).mockResolvedValue([
       { id: 'edge-tts', name: 'Edge TTS', voices: [] },
@@ -269,7 +269,7 @@ describe('voices', () => {
     await controller.init();
     const locked = READEST_VOICES.map((voice) => ({ ...voice, disabled: true }));
     vi.mocked(readest().getVoices).mockResolvedValue([
-      { id: 'readest-tts', name: 'Readest Voice', voices: locked, disabled: true },
+      { id: 'readest-tts', name: 'AudioRead Voice', voices: locked, disabled: true },
     ]);
     const groups = await controller.getVoices('en');
     expect(groups.find((g) => g.id === 'readest-tts')?.voices).toEqual(locked);
@@ -306,7 +306,7 @@ describe('book language', () => {
   test('the picker hides an empty Readest group', async () => {
     await controller.init();
     vi.mocked(readest().getVoices).mockResolvedValue([
-      { id: 'readest-tts', name: 'Readest Voice', voices: [], disabled: true },
+      { id: 'readest-tts', name: 'AudioRead Voice', voices: [], disabled: true },
     ]);
     const groups = await controller.getVoices('de');
     expect(groups.map((g) => g.id)).not.toContain('readest-tts');
@@ -414,7 +414,7 @@ describe('custom TTS services', () => {
   test('list their groups right after narration, for any language', async () => {
     await controller.init();
     vi.mocked(readest().getVoices).mockResolvedValue([
-      { id: 'readest-tts', name: 'Readest Voice', voices: READEST_VOICES },
+      { id: 'readest-tts', name: 'AudioRead Voice', voices: READEST_VOICES },
     ]);
     vi.mocked(controller.ttsEdgeClient.getVoices).mockResolvedValue([
       { id: 'edge-tts', name: 'Edge TTS', voices: [] },

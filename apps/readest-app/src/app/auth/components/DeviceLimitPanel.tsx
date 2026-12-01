@@ -31,7 +31,7 @@ export default function DeviceLimitPanel({
     try {
       await onSignOut(device);
     } catch {
-      setError(_('Unable to connect to Readest. Please check your network connection.'));
+      setError(_('Unable to connect to AudioRead. Please check your network connection.'));
     } finally {
       setBusyId(null);
     }

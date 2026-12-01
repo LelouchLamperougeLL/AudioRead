@@ -16,6 +16,9 @@ import {
   type TTSLane,
 } from './types';
 
+/** AudioRead never offers Readest Voice (a Readest server product). */
+const READEST_VOICE_DISABLED = true;
+
 // Readest Voice: premium voices synthesized by the Readest Voice service on a
 // GPU worker, behind /api/tts/readest/stream. Sentences are requested in
 // windows (one synthesis job per window, one NDJSON line back per sentence),
@@ -123,6 +126,7 @@ export const fetchReadestVoicePreview = async (
   req: { text: string; voice: string; lang: string },
   signal: AbortSignal,
 ): Promise<ArrayBuffer> => {
+  if (READEST_VOICE_DISABLED) throw new Error('AudioRead Voice is not available');
   previewClientId ??= crypto.randomUUID();
   const res = await fetchWithAuth(`${getReadestVoiceAPIBaseUrl()}/tts/readest/stream`, {
     method: 'POST',
@@ -168,7 +172,7 @@ const saveCatalog = (voices: TTSVoice[]) => {
 
 export class ReadestVoiceProvider implements SpeechProvider {
   readonly id = 'readest-tts';
-  readonly label = 'Readest Voice';
+  readonly label = 'AudioRead Voice';
   readonly cacheable = true;
   // A sentence in a language without a Readest voice is skipped, never read
   // with a wrong-language voice.
@@ -198,8 +202,10 @@ export class ReadestVoiceProvider implements SpeechProvider {
     this.#events = events;
   }
 
-  // BufferedTTSClient calls getAllVoices before init: both share one request.
+  // AudioRead: Readest Voice is a Readest server product and is never offered.
+  // No catalogue is fetched, so the engine has no voices.
   getAllVoices(): Promise<TTSVoice[]> {
+    if (READEST_VOICE_DISABLED) return Promise.resolve([]);
     this.#voices ??= this.#fetchVoices();
     return this.#voices;
   }
@@ -209,8 +215,9 @@ export class ReadestVoiceProvider implements SpeechProvider {
   async init(): Promise<boolean> {
     // A new session (or day) may have fresh quota.
     this.#quotaExhaustedAt = 0;
-    this.#voices = null; // the next listing asks again (plan or catalog may change)
-    return true;
+    this.#voices = null;
+    // AudioRead: never available, so TTSController never registers this engine.
+    return false;
   }
 
   // Plus voices before Pro ones, each by name.
@@ -221,7 +228,8 @@ export class ReadestVoiceProvider implements SpeechProvider {
 
   // Boots a worker when the voice picker opens; once per provider.
   warmup(): void {
-    if (this.#warmupFired) return;
+    // AudioRead: never contacts the Readest Voice server.
+    if (READEST_VOICE_DISABLED || this.#warmupFired) return;
     this.#warmupFired = true;
     fetchWithAuth(`${getReadestVoiceAPIBaseUrl()}/tts/readest`, {
       method: 'POST',
@@ -243,7 +251,7 @@ export class ReadestVoiceProvider implements SpeechProvider {
     // it with a wrong-language voice.
     if (!req.voice) {
       return Promise.reject(
-        new SpeechSynthesisPermanentError('no Readest Voice for this language'),
+        new SpeechSynthesisPermanentError('no AudioRead Voice for this language'),
       );
     }
     if (signal.aborted) return Promise.reject(abortError());

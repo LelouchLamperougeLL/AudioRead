@@ -140,7 +140,7 @@ const LocalSendManager: React.FC = () => {
     } catch {
       /* fall through to the generic default */
     }
-    return 'Readest';
+    return 'AudioRead';
   }, []);
 
   // Service lifecycle: match the running state to the per-device preference.
@@ -305,7 +305,7 @@ const LocalSendManager: React.FC = () => {
           try {
             const raw = await appService.readFile(payload.path, 'None', 'binary');
             const pack = typeof raw === 'string' ? null : await extractCollectionPack(raw);
-            if (!pack) throw new Error('Not a readable Readest pack');
+            if (!pack) throw new Error('Not a readable AudioRead pack');
             const { getGroupId, getGroupName, updateBooks } = useLibraryStore.getState();
             const importedBooks: Book[] = [];
             for (const { file: innerFile, groupName: packGroupName } of pack.books) {

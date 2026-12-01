@@ -2,6 +2,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildAnnotationUrl,
+  buildBookAppLink,
+  parseAnnotationDeepLink,
+  parseBookDeepLink,
+  parseDeviceLinkDeepLink,
   parseWidgetEditShelfDeepLink,
   parseWidgetGroupDeepLink,
 } from '../../utils/deeplink';
@@ -11,13 +15,15 @@ describe('buildAnnotationUrl', () => {
 
   it('builds the custom-scheme app URL when linkType is "app"', () => {
     const url = buildAnnotationUrl(link, 'app');
-    expect(url.startsWith('readest://book/abc/annotation/n1')).toBe(true);
+    expect(url.startsWith('audioread://book/abc/annotation/n1')).toBe(true);
   });
 
-  it('builds the HTTPS web URL when linkType is "web"', () => {
+  // AudioRead has no web app: a saved 'web' choice still yields the app link.
+  it('builds the audioread:// app URL even when linkType is "web"', () => {
     const url = buildAnnotationUrl(link, 'web');
-    expect(url.startsWith('https://')).toBe(true);
-    expect(url).toContain('/o/book/abc/annotation/n1');
+    expect(url).toBe(buildAnnotationUrl(link, 'app'));
+    expect(url.startsWith('audioread://book/abc/annotation/n1')).toBe(true);
+    expect(url).not.toContain('readest.com');
   });
 
   it('preserves the cfi query for both link types', () => {
@@ -28,7 +34,7 @@ describe('buildAnnotationUrl', () => {
 
   it('omits the cfi query when no cfi is provided', () => {
     const url = buildAnnotationUrl({ bookHash: 'abc', noteId: 'n1' }, 'app');
-    expect(url).toBe('readest://book/abc/annotation/n1');
+    expect(url).toBe('audioread://book/abc/annotation/n1');
   });
 });
 
@@ -43,8 +49,35 @@ describe('widget group deep link', () => {
     expect(parseWidgetGroupDeepLink('readest://widget-group/series/a%')).toBeNull();
   });
 
-  it('only accepts the readest:// scheme, never the web host', () => {
+  it('only accepts the app scheme, never the web host', () => {
     expect(parseWidgetGroupDeepLink('https://web.readest.com/o/widget-group/series/x')).toBeNull();
+  });
+});
+
+describe('audioread:// app scheme', () => {
+  it('builds book links with the audioread:// scheme', () => {
+    expect(buildBookAppLink('abc', '/6/4')).toBe(
+      `audioread://book/abc?cfi=${encodeURIComponent('/6/4')}`,
+    );
+  });
+
+  it('parses audioread:// links and still accepts legacy readest:// links', () => {
+    expect(parseBookDeepLink('audioread://book/abc')).toEqual({ bookHash: 'abc' });
+    expect(parseBookDeepLink('readest://book/abc')).toEqual({ bookHash: 'abc' });
+    expect(parseAnnotationDeepLink('audioread://book/abc/annotation/n1')).toEqual({
+      bookHash: 'abc',
+      noteId: 'n1',
+      cfi: undefined,
+    });
+    expect(parseWidgetGroupDeepLink('audioread://widget-group/series/s1')).toEqual({
+      groupBy: 'series',
+      groupId: 's1',
+    });
+    expect(parseDeviceLinkDeepLink('audioread://link?code=AB')).toEqual({ code: 'AB' });
+  });
+
+  it('rejects other custom schemes', () => {
+    expect(parseBookDeepLink('foo://book/abc')).toBeNull();
   });
 });
 
@@ -58,7 +91,7 @@ describe('widget edit-shelf deep link', () => {
     expect(parseWidgetEditShelfDeepLink('readest://widget-edit-shelf/a%')).toBeNull();
   });
 
-  it('only accepts the readest:// scheme, never the web host', () => {
+  it('only accepts the app scheme, never the web host', () => {
     expect(
       parseWidgetEditShelfDeepLink('https://web.readest.com/o/widget-edit-shelf/x'),
     ).toBeNull();

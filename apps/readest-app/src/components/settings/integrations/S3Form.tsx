@@ -96,7 +96,7 @@ const S3Form: React.FC = () => {
     try {
       // One signed listing under the sync namespace validates endpoint,
       // bucket, and keys in a single round-trip (empty result included).
-      await createS3Provider(draft).list('/Readest');
+      await createS3Provider(draft).list('/AudioRead');
     } catch (e) {
       eventDispatcher.dispatch('toast', {
         type: 'error',
@@ -127,7 +127,7 @@ const S3Form: React.FC = () => {
   const handleForget = async () => {
     const confirmed = await appService?.ask(
       _(
-        'Forget this S3 bucket? Its endpoint and keys are removed from this device, from Readest Cloud and from your other devices that are not connected to it. Files in the bucket are not touched.',
+        'Forget this S3 bucket? Its endpoint and keys are removed from this device, from AudioRead Cloud and from your other devices that are not connected to it. Files in the bucket are not touched.',
       ),
     );
     if (!confirmed) return;

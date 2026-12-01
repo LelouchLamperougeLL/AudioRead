@@ -180,64 +180,23 @@ describe('navigateToReader', () => {
   });
 });
 
+// AudioRead has no Readest account, so neither helper may open a page.
 describe('navigateToLogin', () => {
-  test('navigates to /auth with redirect from current path', () => {
-    Object.defineProperty(window, 'location', {
-      value: { pathname: '/library', search: '?q=test' },
-      writable: true,
-    });
-
+  test('is a no-op', () => {
     const router = mockRouter();
     navigateToLogin(router);
-
-    const url = router.push.mock.calls[0]![0] as string;
-    expect(url).toContain('/auth?redirect=');
-    expect(url).toContain(encodeURIComponent('/library?q=test'));
-  });
-
-  test('uses / as redirect when already on /auth', () => {
-    Object.defineProperty(window, 'location', {
-      value: { pathname: '/auth', search: '' },
-      writable: true,
-    });
-
-    const router = mockRouter();
-    navigateToLogin(router);
-
-    const url = router.push.mock.calls[0]![0] as string;
-    expect(url).toBe('/auth?redirect=%2F');
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 });
 
 describe('navigateToProfile', () => {
-  test('navigates to /user with redirect from current path', () => {
-    Object.defineProperty(window, 'location', {
-      value: { pathname: '/reader', search: '?ids=book1' },
-      writable: true,
-    });
-
+  test('is a no-op, with or without a section', () => {
     const router = mockRouter();
     navigateToProfile(router);
-
-    expect(router.push).toHaveBeenCalledWith(
-      `/user?redirect=${encodeURIComponent('/reader?ids=book1')}`,
-    );
-    expect(document.documentElement.getAttribute('data-nav-direction')).toBe('forward');
-  });
-
-  test('navigates to /user with section when specified', () => {
-    Object.defineProperty(window, 'location', {
-      value: { pathname: '/library', search: '' },
-      writable: true,
-    });
-
-    const router = mockRouter();
     navigateToProfile(router, 'sync');
-
-    expect(router.push).toHaveBeenCalledWith(
-      `/user?section=sync&redirect=${encodeURIComponent('/library')}`,
-    );
-    expect(document.documentElement.getAttribute('data-nav-direction')).toBe('forward');
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 });
 
@@ -474,7 +433,7 @@ describe('showReaderWindow', async () => {
     const options = constructorCall[1]!;
     // The overlay title bar hides its title text natively, so the window is
     // named like every other platform's.
-    expect(options.title).toBe('Readest');
+    expect(options.title).toBe('AudioRead');
     expect(options.decorations).toBe(true);
     expect(options.titleBarStyle).toBe('overlay');
   });
@@ -485,7 +444,7 @@ describe('showReaderWindow', async () => {
 
     const constructorCall = vi.mocked(WebviewWindow).mock.calls[0]!;
     const options = constructorCall[1]!;
-    expect(options.title).toBe('Readest');
+    expect(options.title).toBe('AudioRead');
     expect(options.decorations).toBe(false);
     expect(options.transparent).toBe(true);
     expect(options.shadow).toBe(true);

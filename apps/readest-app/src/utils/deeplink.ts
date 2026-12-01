@@ -1,5 +1,15 @@
 import { READEST_WEB_BASE_URL } from '@/services/constants';
 
+/** The app's custom URL scheme; every link the app builds uses it. */
+export const APP_LINK_SCHEME = 'audioread';
+
+/**
+ * URL protocols accepted on incoming app links: `audioread:` plus the
+ * `readest:` scheme this fork inherited, so links made before the rename
+ * still parse.
+ */
+export const APP_LINK_PROTOCOLS: ReadonlySet<string> = new Set(['audioread:', 'readest:']);
+
 export type AnnotationDeepLink = {
   bookHash: string;
   noteId: string;
@@ -7,15 +17,16 @@ export type AnnotationDeepLink = {
 };
 
 /**
- * Which form of annotation link markdown export embeds: the custom-scheme
- * `readest://` app deeplink or the universal `https://` web link.
+ * Which form of annotation link markdown export embeds. AudioRead has no web
+ * app, so both resolve to the `audioread://` app deeplink; 'web' stays only so
+ * settings saved by older builds still parse.
  */
 export type AnnotationLinkType = 'app' | 'web';
 
 const ANNOTATION_PATH_PREFIX = '/o/book/';
 
 /**
- * Shared readest:// / https://web.readest.com URL parsing: validates the
+ * Shared audioread:// / https://web.readest.com URL parsing: validates the
  * scheme and returns a uniform path-segment list, or null if neither
  * matches. Pass `allowWebHost: false` for links only ever sent natively
  * (widget group taps).
@@ -33,8 +44,8 @@ const parseReadestUrl = (
 
   let segments: string[];
 
-  if (parsed.protocol === 'readest:') {
-    // readest:// URLs park their first path segment in `host`, not pathname.
+  if (APP_LINK_PROTOCOLS.has(parsed.protocol)) {
+    // App-scheme URLs park their first path segment in `host`, not pathname.
     segments = [parsed.host, ...parsed.pathname.split('/')].filter(Boolean);
   } else if (
     allowWebHost &&
@@ -54,10 +65,11 @@ const parseReadestUrl = (
 };
 
 /**
- * Build the canonical HTTPS URL for an annotation. Used in markdown export
- * and Readwise sync. Mobile App Links (web.readest.com) intercept this URL
- * and open the native app; on desktop browsers it resolves to the smart
- * landing page at /o/book/{hash}/annotation/{id}.
+ * Build the Readest web (HTTPS) URL for an annotation. AudioRead has no web
+ * app, so this is never exported as a link to a passage; it is kept only as
+ * the identity of the Notion sync's note markers, which Notion requires to be
+ * https and which earlier syncs already wrote. Use {@link buildAnnotationAppUrl}
+ * for links a reader opens.
  */
 export const buildAnnotationWebUrl = ({ bookHash, noteId, cfi }: AnnotationDeepLink): string => {
   const base = `${READEST_WEB_BASE_URL}${ANNOTATION_PATH_PREFIX}${bookHash}/annotation/${noteId}`;
@@ -65,25 +77,25 @@ export const buildAnnotationWebUrl = ({ bookHash, noteId, cfi }: AnnotationDeepL
 };
 
 /**
- * Build the custom-scheme URL. Kept as a parallel form for share-sheet flows
- * and direct deeplink scenarios. Markdown export uses the HTTPS form.
+ * Build the custom-scheme `audioread://` URL: the link AudioRead exports for an
+ * annotation (markdown export, copied links, Obsidian, quote-card QR codes).
  */
 export const buildAnnotationAppUrl = ({ bookHash, noteId, cfi }: AnnotationDeepLink): string => {
-  const base = `readest://book/${bookHash}/annotation/${noteId}`;
+  const base = `${APP_LINK_SCHEME}://book/${bookHash}/annotation/${noteId}`;
   return cfi ? `${base}?cfi=${encodeURIComponent(cfi)}` : base;
 };
 
 /**
  * Build the annotation link for the requested {@link AnnotationLinkType}.
- * `app` yields the custom-scheme deeplink; `web` yields the universal HTTPS form.
+ * AudioRead has no web app, so every type yields the `audioread://` deeplink.
  */
 export const buildAnnotationUrl = (
   link: AnnotationDeepLink,
-  linkType: AnnotationLinkType,
-): string => (linkType === 'app' ? buildAnnotationAppUrl(link) : buildAnnotationWebUrl(link));
+  _linkType: AnnotationLinkType,
+): string => buildAnnotationAppUrl(link);
 
 /**
- * Parse an incoming readest:// or https://web.readest.com annotation URL.
+ * Parse an incoming audioread:// or https://web.readest.com annotation URL.
  * Accepts the new hierarchical form (book/{hash}/annotation/{id}) and the
  * legacy flat form (annotation/{hash}/{id}) emitted by older Readwise syncs.
  * Returns null if the URL doesn't match.
@@ -110,7 +122,7 @@ export const parseAnnotationDeepLink = (url: string): AnnotationDeepLink | null 
 };
 
 /**
- * Parse an incoming readest:// or https://web.readest.com book-open URL.
+ * Parse an incoming audioread:// or https://web.readest.com book-open URL.
  * Matches only the bare form `book/{hash}` (the widget tap target); the
  * 4-segment annotation form `book/{hash}/annotation/{id}` is handled by
  * parseAnnotationDeepLink and must NOT match here.
@@ -138,12 +150,12 @@ export const parseBookDeepLink = (
 
 /** The app link that opens a book, at `cfi` when given (see `parseBookDeepLink`). */
 export const buildBookAppLink = (bookHash: string, cfi?: string): string =>
-  `readest://book/${encodeURIComponent(bookHash)}${cfi ? `?cfi=${encodeURIComponent(cfi)}` : ''}`;
+  `${APP_LINK_SCHEME}://book/${encodeURIComponent(bookHash)}${cfi ? `?cfi=${encodeURIComponent(cfi)}` : ''}`;
 
 /**
  * Parse a CrossPoint reader sign-in link: `https://web.readest.com/link?code=…`
  * (from the Readest card on the reader's web Settings page) or
- * `readest://link?code=…` (from the web /link page). The code may be empty.
+ * `audioread://link?code=…` (from the web /link page). The code may be empty.
  */
 export const parseDeviceLinkDeepLink = (url: string): { code: string } | null => {
   let parsed: URL;
@@ -153,7 +165,8 @@ export const parseDeviceLinkDeepLink = (url: string): { code: string } | null =>
     return null;
   }
   const path = parsed.pathname.replace(/\/+$/, '');
-  const isAppLink = parsed.protocol === 'readest:' && parsed.host === 'link' && path === '';
+  const isAppLink =
+    APP_LINK_PROTOCOLS.has(parsed.protocol) && parsed.host === 'link' && path === '';
   const isWebLink =
     (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
     parsed.host === 'web.readest.com' &&
@@ -163,7 +176,7 @@ export const parseDeviceLinkDeepLink = (url: string): { code: string } | null =>
 };
 
 /**
- * Parse an incoming `readest://widget-group/{groupBy}/{groupId}` deep link (a
+ * Parse an incoming `audioread://widget-group/{groupBy}/{groupId}` deep link (a
  * "browse groups" tile tap), where `groupId` is the group's Library id.
  */
 export const parseWidgetGroupDeepLink = (
@@ -184,7 +197,7 @@ export const parseWidgetGroupDeepLink = (
 };
 
 /**
- * Parse an incoming `readest://widget-edit-shelf/{shelfId}` deep link (the
+ * Parse an incoming `audioread://widget-edit-shelf/{shelfId}` deep link (the
  * configure dialog's "Edit bookshelf" button), where `shelfId` is the
  * currently-selected shelf's id.
  */

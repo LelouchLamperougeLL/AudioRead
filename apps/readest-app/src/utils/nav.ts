@@ -35,7 +35,7 @@ const createReaderWindow = async (appService: AppService, url: string) => {
     height: 600,
     center: true,
     resizable: true,
-    title: 'Readest',
+    title: 'AudioRead',
     decorations: !!appService.isMacOSApp,
     // Linux stays opaque: a transparent WebKitGTK window turns invisible when
     // its web process is busy (#3682). macOS uses native decorations instead.
@@ -94,7 +94,7 @@ export const ensureMainLibraryWindow = async (appService: AppService) => {
     height: 600,
     center: true,
     resizable: true,
-    title: 'Readest',
+    title: 'AudioRead',
     decorations: !!appService.isMacOSApp,
     // Linux stays opaque: a transparent WebKitGTK window turns invisible when
     // its web process is busy (#3682). macOS uses native decorations instead.
@@ -128,31 +128,17 @@ export const navigateToReader = (
   }
 };
 
-export const navigateToLogin = (router: ReturnType<typeof useRouter>) => {
-  const pathname = window.location.pathname;
-  const search = window.location.search;
-  const currentPath = pathname !== '/auth' ? pathname + search : '/';
-  router.push(`/auth?redirect=${encodeURIComponent(currentPath)}`);
-};
+// AudioRead has no Readest account: there is no login page to open. Kept as a
+// no-op so the remaining call sites never navigate anywhere.
+export const navigateToLogin = (_router: ReturnType<typeof useRouter>) => {};
 
 export const navigateToHardcoverConnect = (router: ReturnType<typeof useRouter>) => {
   const redirect = encodeURIComponent(window.location.pathname + window.location.search);
   router.push(`/hardcover/connect?redirect=${redirect}`);
 };
 
-// Remember the opener so leaving the profile returns to it, e.g. the book
-// being read when Plans was opened from the reader settings (#6607). The
-// direction picks the slide of the route view transition (useAppRouter).
-export const navigateToProfile = (router: ReturnType<typeof useRouter>, section?: string) => {
-  const { pathname, search } = window.location;
-  document.documentElement.setAttribute('data-nav-direction', 'forward');
-  const params = new URLSearchParams();
-  if (section) {
-    params.set('section', section);
-  }
-  params.set('redirect', pathname + search);
-  router.push(`/user?${params.toString()}`);
-};
+// AudioRead has no account/plans page: a no-op, like navigateToLogin.
+export const navigateToProfile = (_router: ReturnType<typeof useRouter>, _section?: string) => {};
 
 export const navigateBackFromProfile = (
   router: ReturnType<typeof useRouter>,

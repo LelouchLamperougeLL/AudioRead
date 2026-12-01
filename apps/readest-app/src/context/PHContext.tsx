@@ -6,12 +6,10 @@ import { PostHogProvider } from 'posthog-js/react';
 import { applyPostHogConsent, getTelemetryDecision } from '@/utils/telemetry';
 import { getAppVersion } from '@/utils/version';
 
-const posthogUrl =
-  process.env['NEXT_PUBLIC_POSTHOG_HOST'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_POSTHOG_URL_BASE64']!);
-const posthogKey =
-  process.env['NEXT_PUBLIC_POSTHOG_KEY'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_POSTHOG_KEY_BASE64']!);
+// AudioRead ships no telemetry: Readest's PostHog defaults are gone, so with no
+// NEXT_PUBLIC_POSTHOG_KEY baked in at build time PostHog never starts.
+const posthogUrl = process.env['NEXT_PUBLIC_POSTHOG_HOST'] || '';
+const posthogKey = process.env['NEXT_PUBLIC_POSTHOG_KEY'] || '';
 
 let initialized = false;
 
@@ -26,7 +24,8 @@ export const initPostHog = () => {
     initialized ||
     typeof window === 'undefined' ||
     process.env['NODE_ENV'] !== 'production' ||
-    !posthogKey
+    !posthogKey ||
+    !posthogUrl
   ) {
     return;
   }

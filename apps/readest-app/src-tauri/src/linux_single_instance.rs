@@ -1,4 +1,4 @@
-//! Hands a relaunch to the running Readest before CEF starts (#6394).
+//! Hands a relaunch to the running AudioRead before CEF starts (#6394).
 //!
 //! Chromium's process singleton sees a second launch on the same profile
 //! first: it passes the command line to the running browser process, where

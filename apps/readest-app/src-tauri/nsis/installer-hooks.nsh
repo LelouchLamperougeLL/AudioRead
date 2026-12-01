@@ -1,10 +1,13 @@
-; Readest NSIS Installer Hooks
+; AudioRead NSIS Installer Hooks
 ; Registers/unregisters the thumbnail and preview handler DLL for Windows Explorer
 
 !include "LogicLib.nsh"
 
-; CLSID for Readest Thumbnail Provider
-!define CLSID_READEST_THUMBNAIL "{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"
+; CLSID for the AudioRead Thumbnail Provider. AudioRead's own GUID, distinct from
+; Readest's {A1B2C3D4-...}, so the two apps never claim or remove each other's class.
+; Must match CLSID_READEST_THUMBNAIL in extensions/windows-thumbnail/src/com_provider.rs
+; and PROVIDER in src-tauri/src/windows/explorer_thumbnails.rs.
+!define CLSID_READEST_THUMBNAIL "{2E65AC8C-A6F2-42E8-A4FC-80EF995B86BA}"
 
 ; IThumbnailProvider Shell Extension Handler GUID
 !define SHELL_THUMBNAIL_HANDLER "{e357fccd-a995-4576-b01f-234630154e96}"
@@ -54,7 +57,7 @@
     !insertmacro REMOVE_THUMBNAIL SHCTX "${EXT}"
     !insertmacro REMOVE_THUMBNAIL HKCU "${EXT}"
     Push $0
-    ReadRegDWORD $0 HKCU "Software\Readest" "ExplorerThumbnails"
+    ReadRegDWORD $0 HKCU "Software\AudioRead" "ExplorerThumbnails"
     ${If} $0 == 1
         ReadRegStr $0 HKCR "${EXT}\ShellEx\${SHELL_THUMBNAIL_HANDLER}" ""
         ${If} $0 == ""
@@ -77,14 +80,14 @@
 ; NSIS_HOOK_POSTINSTALL - Called after files are installed
 ;------------------------------------------------------------------------------
 !macro NSIS_HOOK_POSTINSTALL
-    DetailPrint "Registering Readest Thumbnail Provider..."
+    DetailPrint "Registering AudioRead Thumbnail Provider..."
 
     ; Always do manual registration for reliability
     ; regsvr32 may fail silently if DLL can't find dependencies
 
     ; Register CLSID with full DLL path
-    WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}" "" "Readest Thumbnail Provider"
-    WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}\InprocServer32" "" "$INSTDIR\readest_thumbnail.dll"
+    WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}" "" "AudioRead Thumbnail Provider"
+    WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}\InprocServer32" "" "$INSTDIR\audioread_thumbnail.dll"
     WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}\InprocServer32" "ThreadingModel" "Apartment"
 
     ; CRITICAL: Disable process isolation - required because we use IInitializeWithItem, not IInitializeWithStream
@@ -93,8 +96,8 @@
 
     ; The same class is the preview handler, hosted by prevhost.exe
     WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}" "AppID" "${APPID_PREVHOST}"
-    WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}" "DisplayName" "Readest Preview Handler"
-    WriteRegStr SHCTX "${PREVIEW_HANDLERS_KEY}" "${CLSID_READEST_THUMBNAIL}" "Readest Preview Handler"
+    WriteRegStr HKCR "CLSID\${CLSID_READEST_THUMBNAIL}" "DisplayName" "AudioRead Preview Handler"
+    WriteRegStr SHCTX "${PREVIEW_HANDLERS_KEY}" "${CLSID_READEST_THUMBNAIL}" "AudioRead Preview Handler"
 
     ; Register the handlers directly on each extension (this is what Windows Shell uses)
     !insertmacro REGISTER_EXT ".epub"
@@ -117,7 +120,7 @@
 ; NSIS_HOOK_PREUNINSTALL - Called before files are removed
 ;------------------------------------------------------------------------------
 !macro NSIS_HOOK_PREUNINSTALL
-    DetailPrint "Unregistering Readest Thumbnail Provider..."
+    DetailPrint "Unregistering AudioRead Thumbnail Provider..."
 
     ; Remove CLSID
     DeleteRegKey HKCR "CLSID\${CLSID_READEST_THUMBNAIL}"
@@ -135,7 +138,7 @@
     !insertmacro UNREGISTER_EXT ".pdf"
 
     ; Delete the DLL file
-    Delete "$INSTDIR\readest_thumbnail.dll"
+    Delete "$INSTDIR\audioread_thumbnail.dll"
 
     ; Refresh shell
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

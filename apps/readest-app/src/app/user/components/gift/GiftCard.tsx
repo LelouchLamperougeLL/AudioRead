@@ -370,7 +370,7 @@ const GiftCard: React.FC<GiftCardProps> = ({
                 GILT,
               )}
             >
-              Readest
+              AudioRead
             </span>
             <Fleuron className='mb-[1.2cqw] mt-[1.6cqw] h-auto w-[24cqw] not-eink:text-[#d9bd72]' />
             <span className={clsx('text-[max(12px,4.4cqw)] leading-tight', italic(plan), GILT)}>
@@ -507,7 +507,7 @@ const GiftCard: React.FC<GiftCardProps> = ({
                 aria-hidden='true'
                 className='shrink-0 text-[max(7px,2.2cqw)] uppercase tracking-[0.22em] text-(--gift-ink) not-eink:opacity-80'
               >
-                {`Readest · ${roman}`}
+                {`AudioRead · ${roman}`}
               </span>
               {shown.senderName && (
                 <span className='flex min-w-0 items-baseline gap-[1cqw] text-[max(11px,3.4cqw)]'>

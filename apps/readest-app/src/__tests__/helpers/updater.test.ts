@@ -340,7 +340,7 @@ describe('updater', () => {
       expect(stored).toBeLessThanOrEqual(after);
     });
 
-    test('nightly channel resolves and opens the updater window', async () => {
+    test('AudioRead: a saved nightly channel is ignored and never fetched', async () => {
       const past = Date.now() - 86400 * 1000 - 1000;
       localStorage.setItem('lastAppUpdateCheck', past.toString());
       mockOsType.mockReturnValue('macos');
@@ -367,9 +367,11 @@ describe('updater', () => {
 
       const result = await checkForAppUpdates(dummyTranslate, false, 'nightly');
 
-      expect(result).toBe(true);
-      expect(mockCheck).not.toHaveBeenCalled(); // isolated from Tauri check()
-      expect(mockSetUpdaterWindowVisible).toHaveBeenCalled();
+      // AudioRead has no nightly channel: a saved 'nightly' choice is ignored
+      // and the nightly manifest is never fetched.
+      expect(result).toBe(false);
+      const fetchedUrls = mockTauriFetch.mock.calls.map(([url]) => String(url));
+      expect(fetchedUrls.some((url) => url.includes('nightly'))).toBe(false);
     });
   });
 

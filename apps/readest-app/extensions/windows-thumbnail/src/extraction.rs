@@ -16,7 +16,7 @@ use crate::pdf::{open_pdf, render_pdf_page};
 
 /// Thumbnail cache directory (per-user)
 static CACHE_DIR: Lazy<Option<std::path::PathBuf>> = Lazy::new(|| {
-    ProjectDirs::from("app", "Readest", "").map(|pd| {
+    ProjectDirs::from("app", "AudioRead", "").map(|pd| {
         let dir = pd.cache_dir().join("thumbnails");
         let _ = std::fs::create_dir_all(&dir);
         dir
@@ -383,7 +383,7 @@ pub fn extract_cover_bytes_by_ext(path: &Path, ext: &str) -> Result<Vec<u8>> {
 // Thumbnail creation with overlay
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Create a thumbnail from cover image bytes with Readest icon overlay.
+/// Create a thumbnail from cover image bytes with AudioRead icon overlay.
 pub fn create_thumbnail_with_overlay(cover_bytes: &[u8], requested_size: u32) -> Result<Vec<u8>> {
     let img = image::load_from_memory(cover_bytes)?;
     let thumbnail = img.thumbnail(requested_size, requested_size);
@@ -434,7 +434,7 @@ pub fn create_thumbnail_with_overlay(cover_bytes: &[u8], requested_size: u32) ->
     Ok(out)
 }
 
-/// Load the Readest overlay icon.
+/// Load the AudioRead overlay icon.
 fn load_overlay_icon() -> Option<DynamicImage> {
     // Try embedded icon
     let icon_bytes = include_bytes!("../../../public/icon.png");
@@ -475,7 +475,7 @@ pub fn cached_thumbnail_for_path(path: &Path, ext: &str, size: u32) -> Result<Ve
     // Compute cache key by hashing file parts for stability without loading entire file
     let mut hasher = Context::new();
     hasher.consume(ext.as_bytes());
-    hasher.consume(&size.to_le_bytes());
+    hasher.consume(size.to_le_bytes());
 
     let file = std::fs::File::open(path)?;
     let metadata = file.metadata()?;

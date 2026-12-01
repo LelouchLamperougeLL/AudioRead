@@ -42,48 +42,21 @@ describe('purgeCloudBookData', () => {
     expect(syncClient.pushChanges).not.toHaveBeenCalled();
   });
 
-  test('purges configs and notes when Readest Cloud is enabled alongside a third-party provider (#5062)', async () => {
-    setSettings({
-      readestCloud: { enabled: true },
-      webdav: { enabled: true },
-    } as Partial<SystemSettings>);
-    const syncClient = makeSyncClient();
-    syncClient.pullChanges
-      .mockResolvedValueOnce({ configs: [{ book_hash: 'book-1', meta_hash: 'm1' }] })
-      .mockResolvedValueOnce({
-        notes: [{ id: 'n1', book_hash: 'book-1', type: 'bookmark', deleted_at: null }],
-      });
-
-    await purgeCloudBookData('book-1', syncClient);
-
-    expect(syncClient.pullChanges).toHaveBeenCalledTimes(2);
-    expect(syncClient.pushChanges).toHaveBeenCalledTimes(1);
-    const payload = syncClient.pushChanges.mock.calls[0]![0];
-    expect(payload.configs).toHaveLength(1);
-    expect(payload.configs[0]).toMatchObject({
-      bookHash: 'book-1',
-      metaHash: 'm1',
-      location: null,
-      progress: null,
-    });
-    expect(payload.notes).toHaveLength(1);
-    expect(payload.notes[0].deletedAt).toBeTypeOf('number');
-  });
-
-  test('fails fast when Readest Cloud is enabled and the server is unreachable', async () => {
+  // AudioRead has no Readest Cloud, so there is never server-side book data to
+  // purge: the derived default and a stale readestCloud flag both skip it.
+  test.each([
+    ['default settings', {}],
+    [
+      'a stale readestCloud flag beside WebDAV',
+      { readestCloud: { enabled: true }, webdav: { enabled: true } },
+    ],
+  ] as const)('AudioRead: never calls the Readest server (%s)', async (_label, settings) => {
+    setSettings(settings as Partial<SystemSettings>);
     const syncClient = makeSyncClient();
     syncClient.pullChanges.mockRejectedValue(new Error('Failed to pull changes'));
 
-    await expect(purgeCloudBookData('book-1', syncClient)).rejects.toThrow(
-      'Failed to pull changes',
-    );
-  });
-
-  test('does not push when the book has no cloud configs or active notes', async () => {
-    const syncClient = makeSyncClient();
-
-    await purgeCloudBookData('book-1', syncClient);
-    expect(syncClient.pullChanges).toHaveBeenCalledTimes(2);
+    await expect(purgeCloudBookData('book-1', syncClient)).resolves.toBeUndefined();
+    expect(syncClient.pullChanges).not.toHaveBeenCalled();
     expect(syncClient.pushChanges).not.toHaveBeenCalled();
   });
 });

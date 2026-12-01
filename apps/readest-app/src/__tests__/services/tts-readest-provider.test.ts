@@ -171,79 +171,21 @@ afterEach(() => {
 });
 
 describe('voices and init', () => {
-  it('lists every voice to every reader, greying out what the plan lacks', async () => {
-    const catalog = [
-      ...VOICES,
-      { id: 'omnivoice:clara', name: 'Clara', lang: 'en-US', tier: 'pro' },
-    ];
+  // AudioRead never offers Readest Voice (a Readest server product): the
+  // engine lists no voices, never initializes and never contacts the server.
+  it('AudioRead: lists no voices, never initializes and never fetches the catalog', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(Response.json({ voices: catalog }));
-    m.fetchWithAuth.mockResolvedValue(Response.json({ voices: catalog }));
-    // Signed out: no auth needed for the catalog, nothing playable, yet the
-    // engine is available: a voice is gated only when it is picked.
-    m.getAccessToken.mockResolvedValue(null);
-    const signedOut = new ReadestVoiceProvider(events);
-    expect((await signedOut.getAllVoices()).map((v) => [v.id, !!v.disabled])).toEqual([
-      ['kokoro:af_heart', true],
-      ['omnivoice:clara', true],
-    ]);
-    expect(await signedOut.init()).toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith('https://web.test/api/tts/readest?all=1');
-    // Plus: the Pro voice stays visible but greyed out.
-    m.getAccessToken.mockResolvedValue('tok');
-    m.getSubscriptionPlan.mockReturnValue('plus');
-    const plus = new ReadestVoiceProvider(events);
-    expect((await plus.getAllVoices()).map((v) => [v.id, !!v.disabled])).toEqual([
-      ['kokoro:af_heart', false],
-      ['omnivoice:clara', true],
-    ]);
-    expect(await plus.init()).toBe(true);
-    expect(m.fetchWithAuth).toHaveBeenCalledWith('https://web.test/api/tts/readest?all=1', {
-      method: 'GET',
-    });
-  });
-
-  it('fetches the voices once for getAllVoices + init', async () => {
-    expect(await provider.getAllVoices()).toEqual(VOICES);
-    expect(await provider.init()).toBe(true);
-    expect(m.fetchWithAuth).toHaveBeenCalledTimes(1);
-  });
-
-  it('lists nothing when the server cannot answer and no voices were saved', async () => {
-    m.fetchWithAuth.mockRejectedValueOnce(new Error('NOT_CONFIGURED'));
+      .mockResolvedValue(Response.json({ voices: VOICES }));
+    m.fetchWithAuth.mockResolvedValue(Response.json({ voices: VOICES }));
     expect(await provider.getAllVoices()).toEqual([]);
-    expect(await provider.init()).toBe(true);
-  });
-
-  it('keeps the last voices when a later listing fails (offline, cold server)', async () => {
-    expect(await provider.getAllVoices()).toEqual(VOICES);
-    m.fetchWithAuth.mockRejectedValue(new TypeError('Failed to fetch'));
-    const next = new ReadestVoiceProvider(events);
-    expect(await next.getAllVoices()).toEqual(VOICES);
-    expect(await next.init()).toBe(true);
-  });
-
-  it('answers from the saved voices at once and refreshes them in the background', async () => {
-    await provider.getAllVoices();
-    let answer!: (res: Response) => void;
-    m.fetchWithAuth.mockImplementation(() => new Promise<Response>((r) => (answer = r)));
-    const next = new ReadestVoiceProvider(events);
-    // The server has not answered: the saved list still lists at once.
-    expect(await next.getAllVoices()).toEqual(VOICES);
-    const fresh = [...VOICES, { id: 'kokoro:am_adam', name: 'Adam', lang: 'en-US', tier: 'plus' }];
-    answer(Response.json({ voices: fresh }));
+    expect(await provider.init()).toBe(false);
+    // Even with a catalogue saved by an older build.
+    m.getAccessToken.mockResolvedValue(null);
+    expect(await new ReadestVoiceProvider(events).getAllVoices()).toEqual([]);
     await flush();
-    m.fetchWithAuth.mockRejectedValue(new TypeError('Failed to fetch'));
-    expect(await new ReadestVoiceProvider(events).getAllVoices()).toEqual(fresh);
-  });
-
-  it('keeps the saved voices whatever error the server answers', async () => {
-    await provider.getAllVoices();
-    m.fetchWithAuth.mockRejectedValue(new Error('NOT_CONFIGURED'));
-    await new ReadestVoiceProvider(events).getAllVoices();
-    await flush();
-    expect(await new ReadestVoiceProvider(events).getAllVoices()).toEqual(VOICES);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(m.fetchWithAuth).not.toHaveBeenCalled();
   });
 
   it('orders voices Plus before Pro, each by name', () => {
@@ -264,13 +206,11 @@ describe('voices and init', () => {
     expect(sorted).toEqual(['Bella', 'Emma', 'Arthur', 'Clara']);
   });
 
-  it('fires the warmup at most once', async () => {
+  it('AudioRead: the warmup never contacts the server', async () => {
     provider.warmup();
     provider.warmup();
     await flush();
-    const posts = m.fetchWithAuth.mock.calls.filter(([, init]) => init.method === 'POST');
-    expect(posts).toHaveLength(1);
-    expect(JSON.parse(posts[0]![1].body)).toEqual({ warmup: true });
+    expect(m.fetchWithAuth).not.toHaveBeenCalled();
   });
 });
 
@@ -533,7 +473,9 @@ describe('errors', () => {
     );
     expect(quota).toHaveBeenCalledTimes(1);
     expect(m.fetchWithAuth).toHaveBeenCalledTimes(1);
-    expect(await provider.init()).toBe(true); // a new session may have fresh quota
+    // AudioRead: init reports the engine unavailable, but still resets the
+    // quota state like a new session.
+    expect(await provider.init()).toBe(false);
     await flush();
     provider.synthesize(req('Tomorrow.'), signal).catch(() => {});
     await flush();

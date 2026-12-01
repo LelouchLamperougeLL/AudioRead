@@ -6,19 +6,14 @@ import {
   RiPlanetLine,
   RiRssLine,
   RiBookReadLine,
-  RiBook3Line,
   RiBookmark3Line,
   RiFileList3Line,
   RiMarkdownLine,
-  RiDiscordLine,
-  RiSendPlaneLine,
   RiWifiLine,
   RiCloudLine,
-  RiCloudFill,
   RiDatabase2Line,
   RiGoogleLine,
   RiMicrosoftLine,
-  RiAppleLine,
   RiHeadphoneLine,
   RiBookShelfLine,
   RiAlertLine,
@@ -35,7 +30,6 @@ import { useABSServerStore } from '@/store/absServerStore';
 import { useFileSyncStore } from '@/store/fileSyncStore';
 import { useLocalSendStore } from '@/store/localsendStore';
 import { CatalogManager } from '@/app/opds/components/CatalogManager';
-import { saveSysSettings } from '@/helpers/settings';
 import { isCloudSyncAllowed } from '@/utils/access';
 import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import {
@@ -43,10 +37,11 @@ import {
   isLocalSendEnabled,
   setLocalSendEnabled,
 } from '@/services/localsend/devicePrefs';
-import { getGoogleWebClientId } from '@/services/sync/providers/gdrive/buildGoogleDriveProvider';
+import {
+  getGoogleClientId,
+  getGoogleWebClientId,
+} from '@/services/sync/providers/gdrive/buildGoogleDriveProvider';
 import { getMicrosoftClientId } from '@/services/sync/providers/onedrive/buildOneDriveProvider';
-import { isICloudSupportedPlatform } from '@/services/sync/providers/icloud/buildICloudProvider';
-import { getICloudContainerStatus } from '@/utils/bridge';
 import { navigateToLogin, navigateToProfile } from '@/utils/nav';
 import { eventDispatcher } from '@/utils/event';
 import ABSForm from './integrations/ABSForm';
@@ -68,7 +63,6 @@ import S3Form from './integrations/S3Form';
 import { persistCloudProviderEnabled } from './integrations/cloudSync';
 import {
   canToggleCloudProvider,
-  getReadestCloudRowStatus,
   getThirdPartyRowStatus,
   shouldShowCloudProviderBadge,
 } from './integrations/cloudSyncStatus';
@@ -153,17 +147,6 @@ const IntegrationsPanel: React.FC = () => {
   const gdriveLastError = useFileSyncStore((s) => s.lastErrorByKind.gdrive);
   const s3LastError = useFileSyncStore((s) => s.lastErrorByKind.s3);
   const onedriveLastError = useFileSyncStore((s) => s.lastErrorByKind.onedrive);
-  const isICloudSyncing = useFileSyncStore((s) => s.byKind.icloud?.isSyncing ?? false);
-  const icloudLastError = useFileSyncStore((s) => s.lastErrorByKind.icloud);
-  // "Configured" for iCloud = the container is reachable (an entitled build
-  // with an iCloud session). Probed once; Apple Tauri platforms only.
-  const [icloudAvailable, setICloudAvailable] = useState(false);
-  useEffect(() => {
-    if (!isICloudSupportedPlatform()) return;
-    getICloudContainerStatus()
-      .then((s) => setICloudAvailable(!!s.available && !!s.documentsPath))
-      .catch(() => setICloudAvailable(false));
-  }, []);
   // Third-party cloud sync will be a premium feature (any paid plan), but it is
   // temporarily UNGATED while the feature stabilises — `isCloudSyncAllowed`
   // returns true for every plan until `CLOUD_SYNC_REQUIRES_PREMIUM` is flipped
@@ -204,14 +187,6 @@ const IntegrationsPanel: React.FC = () => {
     void useABSServerStore.getState().loadABSServers(envConfig);
   }, [envConfig]);
 
-  const toggleDiscordPresence = () => {
-    const discordRichPresenceEnabled = !settings.discordRichPresenceEnabled;
-    saveSysSettings(envConfig, 'discordRichPresenceEnabled', discordRichPresenceEnabled);
-    if (discordRichPresenceEnabled && !user) {
-      navigateToLogin(router);
-    }
-  };
-
   // Deep-link consumption: when a caller (e.g. OPDS browser close handler)
   // sets `requestedSubPage` in the store before opening the dialog, drill
   // straight into that sub-page on mount and clear the request so it doesn't
@@ -240,14 +215,11 @@ const IntegrationsPanel: React.FC = () => {
       requestedSubPage === 'gdrive' ||
       requestedSubPage === 's3' ||
       requestedSubPage === 'onedrive' ||
-      requestedSubPage === 'icloud' ||
       requestedSubPage === 'readwise' ||
-      requestedSubPage === 'hardcover' ||
       requestedSubPage === 'pagebound' ||
       requestedSubPage === 'notion' ||
       requestedSubPage === 'opds' ||
       requestedSubPage === 'audiobookshelf' ||
-      requestedSubPage === 'send' ||
       requestedSubPage === 'localsend'
     ) {
       setSubPage(requestedSubPage);
@@ -306,11 +278,6 @@ const IntegrationsPanel: React.FC = () => {
                   provider: _('WebDAV'),
                 })}
               </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
             </Tips>
           </div>
         )}
@@ -338,7 +305,7 @@ const IntegrationsPanel: React.FC = () => {
               </li>
               <li>
                 {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
+                  'App settings, reading statistics, and dictionaries still sync through your AudioRead account while signed in.',
                 )}
               </li>
             </Tips>
@@ -370,7 +337,7 @@ const IntegrationsPanel: React.FC = () => {
             {
               <li>
                 {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
+                  'App settings, reading statistics, and dictionaries still sync through your AudioRead account while signed in.',
                 )}
               </li>
             }
@@ -412,7 +379,7 @@ const IntegrationsPanel: React.FC = () => {
               </li>
               <li>
                 {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
+                  'App settings, reading statistics, and dictionaries still sync through your AudioRead account while signed in.',
                 )}
               </li>
             </Tips>
@@ -442,7 +409,7 @@ const IntegrationsPanel: React.FC = () => {
               </li>
               <li>
                 {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
+                  'App settings, reading statistics, and dictionaries still sync through your AudioRead account while signed in.',
                 )}
               </li>
             </Tips>
@@ -455,8 +422,10 @@ const IntegrationsPanel: React.FC = () => {
       <div className='my-4 w-full'>
         <SubPageHeader
           parentLabel={_('Integrations')}
-          currentLabel={_('Readest Cloud')}
-          description={_('Sync your library, reading progress, and highlights with Readest Cloud.')}
+          currentLabel={_('AudioRead Cloud')}
+          description={_(
+            'Sync your library, reading progress, and highlights with AudioRead Cloud.',
+          )}
           onBack={() => setSubPage(null)}
         />
         <BoxedList>
@@ -551,7 +520,6 @@ const IntegrationsPanel: React.FC = () => {
     : _('Not connected');
 
   const readwiseStatus = settings.readwise?.enabled ? _('Connected') : _('Not connected');
-  const hardcoverStatus = settings.hardcover?.enabled ? _('Connected') : _('Not connected');
   const pageboundStatus =
     settings.pagebound?.enabled && settings.pagebound.refreshToken
       ? _('Connected')
@@ -627,20 +595,6 @@ const IntegrationsPanel: React.FC = () => {
     syncBooks: settings.onedrive?.syncBooks ?? false,
     booksBackedUpElsewhere: booksBackedUpBy('onedrive'),
   });
-  const icloudStatus = getThirdPartyRowStatus(_, {
-    enabled: !!settings.icloud?.enabled,
-    configured: icloudAvailable,
-    syncing: isICloudSyncing,
-    paused: cloudGate.paused,
-    lastError: icloudLastError,
-    syncBooks: settings.icloud?.syncBooks ?? false,
-    booksBackedUpElsewhere: booksBackedUpBy('icloud'),
-  });
-  const readestStatus = getReadestCloudRowStatus(_, {
-    signedIn: !!user,
-    planLoading: userProfilePlan === undefined,
-    enabled: readestEnabled,
-  });
 
   const toggleCloudProvider = async (kind: CloudSyncProviderKind, next: boolean) => {
     await persistCloudProviderEnabled(envConfig, kind, next);
@@ -684,7 +638,7 @@ const IntegrationsPanel: React.FC = () => {
           </button>
         </div>
         <p className='text-base-content/70 text-sm leading-relaxed'>
-          {_('Connect Readest to external services for sync, highlights, and catalogs.')}
+          {_('Connect AudioRead to external services for sync, highlights, and catalogs.')}
         </p>
       </div>
 
@@ -736,12 +690,6 @@ const IntegrationsPanel: React.FC = () => {
               status={readwiseStatus}
               onClick={() => setSubPage('readwise')}
             />
-            <IntegrationRow
-              icon={RiBook3Line}
-              title={_('Hardcover')}
-              status={hardcoverStatus}
-              onClick={() => setSubPage('hardcover')}
-            />
             {/* Pagebound's API sends no CORS headers, so only native HTTP reaches it. */}
             {isTauriAppPlatform() && (
               <IntegrationRow
@@ -778,23 +726,14 @@ const IntegrationsPanel: React.FC = () => {
             role='group'
             aria-label={_('Cloud sync providers')}
           >
-            <CloudProviderRow
-              icon={RiCloudFill}
-              title={_('Readest Cloud')}
-              status={readestStatus}
-              checked={!!user && readestEnabled}
-              canToggle={!!user}
-              onToggle={(next) => toggleCloudProvider('readest', next)}
-              onOpen={() => (user ? setSubPage('readest-cloud') : navigateToLogin(router))}
-              toggleLabel={_('Sync with Readest Cloud')}
-            />
             {/* Third-party providers are premium: every row carries the tier
                 badge; on a free plan the checkbox is disabled and opening a
                 row routes to the upgrade page instead of the config sub-page. */}
-            {(appService?.isDesktopApp ||
-              appService?.isAndroidApp ||
-              appService?.isIOSApp ||
-              // Web: only when a Web-type GIS client id is configured for this build.
+            {/* Only when this build carries an AudioRead Google client id
+                (NEXT_PUBLIC_GOOGLE_CLIENT_ID; web: NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID).
+                There is no fallback to Readest's Google project. */}
+            {(((appService?.isDesktopApp || appService?.isAndroidApp || appService?.isIOSApp) &&
+              !!getGoogleClientId()) ||
               (isWebAppPlatform() && !!getGoogleWebClientId())) && (
               <CloudProviderRow
                 icon={RiGoogleLine}
@@ -842,11 +781,9 @@ const IntegrationsPanel: React.FC = () => {
               onOpen={() => openPremiumProvider('s3')}
               toggleLabel={_('Sync with S3')}
             />
-            {(appService?.isDesktopApp ||
-              appService?.isAndroidApp ||
-              appService?.isIOSApp ||
-              // Web: only when a Web-type Microsoft client id is configured for this build.
-              (isWebAppPlatform() && !!getMicrosoftClientId())) && (
+            {/* AudioRead: OneDrive needs a Microsoft app registration of our own
+                (NEXT_PUBLIC_MICROSOFT_CLIENT_ID); Readest's is not used. */}
+            {!!getMicrosoftClientId() && (
               <CloudProviderRow
                 icon={RiMicrosoftLine}
                 title={_('OneDrive')}
@@ -863,23 +800,6 @@ const IntegrationsPanel: React.FC = () => {
                 toggleLabel={_('Sync with OneDrive')}
               />
             )}
-            {(appService?.isIOSApp || appService?.isMacOSApp) && (
-              <CloudProviderRow
-                icon={RiAppleLine}
-                title={_('iCloud')}
-                status={icloudStatus}
-                badge={premiumBadge}
-                checked={!!settings.icloud?.enabled}
-                canToggle={canToggleCloudProvider({
-                  isPremium: isCloudSyncPremium,
-                  isConfigured: icloudAvailable,
-                  isEnabled: !!settings.icloud?.enabled,
-                })}
-                onToggle={(next) => toggleCloudProvider('icloud', next)}
-                onOpen={() => openPremiumProvider('icloud')}
-                toggleLabel={_('Sync with iCloud')}
-              />
-            )}
           </div>
         </div>
         {providers.length === 0 && (
@@ -892,7 +812,7 @@ const IntegrationsPanel: React.FC = () => {
               </li>
               <li>
                 {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
+                  'App settings, reading statistics, and dictionaries still sync through your AudioRead account while signed in.',
                 )}
               </li>
             </Tips>
@@ -916,32 +836,9 @@ const IntegrationsPanel: React.FC = () => {
               status={absStatus}
               onClick={() => setSubPage('audiobookshelf')}
             />
-            <IntegrationRow
-              icon={RiSendPlaneLine}
-              title={_('Send to Readest')}
-              status={_('Email books to your library')}
-              onClick={() => setSubPage('send')}
-            />
           </div>
         </div>
       </div>
-
-      {appService?.isDesktopApp && (
-        <div className='w-full' data-setting-id='settings.integrations.discord'>
-          <SectionTitle className='mb-2'>{_('Discord')}</SectionTitle>
-          <div className='card eink-bordered border-base-200 bg-base-100 overflow-hidden border'>
-            <div className='divide-base-200 divide-y'>
-              <IntegrationToggleRow
-                icon={RiDiscordLine}
-                title={_('Show on Discord')}
-                description={_("Display what I'm reading on Discord")}
-                checked={settings.discordRichPresenceEnabled}
-                onChange={toggleDiscordPresence}
-              />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
@@ -1064,45 +961,6 @@ const CloudProviderRow: React.FC<CloudProviderRowProps> = ({
         <MdChevronRight className='h-5 w-5' />
       </button>
     </div>
-  );
-};
-
-interface IntegrationToggleRowProps {
-  icon: React.ElementType;
-  title: string;
-  description: string;
-  checked: boolean;
-  onChange: () => void;
-}
-
-/**
- * Sibling of IntegrationRow for settings that are a simple on/off toggle
- * (no sub-page). Keeps the same circular-badge chassis so toggle and
- * navigation rows read as one consistent list.
- */
-const IntegrationToggleRow: React.FC<IntegrationToggleRowProps> = ({
-  icon: Icon,
-  title,
-  description,
-  checked,
-  onChange,
-}) => {
-  return (
-    <label className='flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left'>
-      <span
-        className={clsx(
-          'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
-          'bg-base-200 text-base-content/70',
-        )}
-      >
-        <Icon className='h-5 w-5' />
-      </span>
-      <div className='flex min-w-0 flex-1 flex-col gap-0.5'>
-        <SettingLabel>{title}</SettingLabel>
-        <span className='text-base-content/65 truncate text-[0.85em]'>{description}</span>
-      </div>
-      <input type='checkbox' className='toggle shrink-0' checked={checked} onChange={onChange} />
-    </label>
   );
 };
 

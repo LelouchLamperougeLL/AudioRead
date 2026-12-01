@@ -296,8 +296,8 @@ describe('TTS book-data kind', () => {
       createFileSyncDestination('webdav', provider),
     ]);
     expect([...provider.files.keys()]).toEqual([
-      '/Readest/books/bookhash1/tts/3-f.mp3',
-      '/Readest/books/bookhash1/tts/3-f.json',
+      '/AudioRead/books/bookhash1/tts/3-f.mp3',
+      '/AudioRead/books/bookhash1/tts/3-f.json',
     ]);
     const to = makeStore([]);
     expect(

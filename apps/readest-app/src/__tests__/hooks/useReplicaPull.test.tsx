@@ -229,12 +229,14 @@ describe('useReplicaPull', () => {
     // override applied uniformly.
     expect(managerMock.pullMany).toHaveBeenCalledTimes(1);
     const [batchedKinds, batchedOpts] = managerMock.pullMany.mock.calls[0]!;
-    expect([...batchedKinds].sort()).toEqual(['dictionary', 'font', 'texture']);
+    // AudioRead: the font channel syncs only through Readest Cloud, which is
+    // always off, so fonts are not pulled.
+    expect([...batchedKinds].sort()).toEqual(['dictionary', 'texture']);
     expect(batchedOpts).toEqual({ since: null });
     // pullSpy is `replicaPullAndApply`; expect 1 invocation per kind
-    // (settings + the three from the batch) all running through the
+    // (settings + the two from the batch) all running through the
     // apply path.
-    expect(pullSpy).toHaveBeenCalledTimes(4);
+    expect(pullSpy).toHaveBeenCalledTimes(3);
   });
 
   test('skips when appService is null', () => {

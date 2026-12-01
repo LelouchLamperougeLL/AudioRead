@@ -349,7 +349,8 @@ describe('ViewMenu layout', () => {
       'Webtoon Mode',
       'hr',
     ]);
-    expect(seq[autoScroll + 5]).toBe('Sign in to Sync');
+    // AudioRead has no account: the sync row never asks the reader to sign in.
+    expect(seq[autoScroll + 5]).toBe('Never synced');
   });
 });
 

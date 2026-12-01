@@ -196,7 +196,7 @@ const cloudConnectors = ({ settings, signedIn, plan }: ConnectorContext): FlowCo
     ];
     connectors.push({
       id: 'readest-cloud',
-      title: _('Readest Cloud'),
+      title: _('AudioRead Cloud'),
       sources: kinds,
       sinks: kinds,
       // Asks for changes from now on: there are none, so nothing is transferred.
@@ -259,7 +259,7 @@ const contentConnectors = (ctx: ConnectorContext): FlowConnector[] => {
   if (ctx.signedIn && isInboxDrainEnabled()) {
     connectors.push({
       id: 'send',
-      title: _('Send to Readest'),
+      title: _('Send to AudioRead'),
       sources: ['books'],
       sinks: [],
       // Lists the inbox rather than calling /send/inbox/claim: a claim leases

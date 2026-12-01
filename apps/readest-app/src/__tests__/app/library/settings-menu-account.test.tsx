@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import SettingsMenu from '@/app/library/components/SettingsMenu';
 
@@ -110,33 +110,28 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('opens each Account menu entry on the account page', () => {
+// AudioRead has no Readest account: the menu offers no sign-in, account,
+// quota, upgrade or download entries, whatever the auth context reports.
+it('shows no Readest account, plan or download entries', () => {
   render(<SettingsMenu onPullLibrary={vi.fn()} setIsDropdownOpen={mocks.setIsDropdownOpen} />);
 
-  expect(screen.getByText('Logged in')).toBeTruthy();
-  expect(screen.getByText('Account')).toBeTruthy();
-  expect(screen.getByText('Sync Settings')).toBeTruthy();
-  expect(screen.queryByText('Shared Links')).toBeNull();
-  expect(
-    screen.getAllByText(/^(Account|Sign Out|Sync Settings)$/).map((el) => el.textContent),
-  ).toEqual(['Account', 'Sign Out', 'Sync Settings']);
-
-  // The Storage and Translation quota rows open the account page.
-  fireEvent.click(screen.getByText('Storage,Translation'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router);
-  mocks.navigateToProfile.mockClear();
-
-  fireEvent.click(screen.getByText('Account'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router);
-
-  fireEvent.click(screen.getByText('Sync Settings'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router, 'sync');
-
-  fireEvent.click(screen.getByText('Sign Out'));
-  expect(mocks.handleLogout).toHaveBeenCalledTimes(1);
+  for (const label of [
+    'Logged in',
+    'Sign In',
+    'Account',
+    'Sign Out',
+    'Sync Settings',
+    'Upgrade to Readest Premium',
+    'Download Readest',
+  ]) {
+    expect(screen.queryByText(label)).toBeNull();
+  }
+  expect(screen.queryByText('Storage,Translation')).toBeNull();
+  expect(mocks.navigateToProfile).not.toHaveBeenCalled();
+  expect(mocks.handleLogout).not.toHaveBeenCalled();
 });
 
-it('drops Data Sync from Advanced Settings, now Sync Settings under Account', () => {
+it('drops Data Sync from Advanced Settings', () => {
   render(<SettingsMenu onPullLibrary={vi.fn()} setIsDropdownOpen={mocks.setIsDropdownOpen} />);
 
   expect(screen.getByText('Advanced Settings')).toBeTruthy();
