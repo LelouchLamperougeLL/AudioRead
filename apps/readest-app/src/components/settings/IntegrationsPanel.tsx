@@ -195,9 +195,10 @@ const IntegrationsPanel: React.FC = () => {
   // stick to the next open. Recognised values match the SubPage union.
   useEffect(() => {
     if (!requestedSubPage) return;
+    // Google Drive ('gdrive', 'gdrive-client') is not gated: it serves the Drive
+    // library and AudioRead's zero-setup sync.
     const isCloudRequest =
       requestedSubPage === 'webdav' ||
-      requestedSubPage === 'gdrive' ||
       requestedSubPage === 's3' ||
       requestedSubPage === 'onedrive' ||
       requestedSubPage === 'icloud' ||
@@ -571,7 +572,8 @@ const IntegrationsPanel: React.FC = () => {
     enabled: !!settings.googleDrive?.enabled,
     configured: gdriveConfigured,
     syncing: isGDriveSyncing,
-    paused: cloudGate.paused,
+    // Google Drive syncs on every plan.
+    paused: false,
     lastError: gdriveLastError,
     syncBooks: settings.googleDrive?.syncBooks ?? false,
     booksBackedUpElsewhere: booksBackedUpBy('gdrive'),
@@ -743,19 +745,20 @@ const IntegrationsPanel: React.FC = () => {
             {(((appService?.isDesktopApp || appService?.isAndroidApp || appService?.isIOSApp) &&
               !!getGoogleClientId()) ||
               (isWebAppPlatform() && !!getGoogleWebClientId())) && (
+              // Not premium: the Drive page holds the Drive library, and Drive is
+              // AudioRead's zero-setup sync for everyone.
               <CloudProviderRow
                 icon={RiGoogleLine}
                 title={_('Google Drive')}
                 status={gdriveStatus}
-                badge={premiumBadge}
                 checked={!!settings.googleDrive?.enabled}
                 canToggle={canToggleCloudProvider({
-                  isPremium: isCloudSyncPremium,
+                  isPremium: true,
                   isConfigured: gdriveConfigured,
                   isEnabled: !!settings.googleDrive?.enabled,
                 })}
                 onToggle={(next) => toggleCloudProvider('gdrive', next)}
-                onOpen={() => openPremiumProvider('gdrive')}
+                onOpen={() => setSubPage('gdrive')}
                 toggleLabel={_('Sync with Google Drive')}
               />
             )}

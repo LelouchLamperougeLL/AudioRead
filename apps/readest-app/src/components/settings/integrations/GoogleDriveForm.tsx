@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { RiKey2Line } from 'react-icons/ri';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -12,6 +12,10 @@ import {
   runGoogleDriveDisconnect,
 } from '@/services/sync/providers/gdrive/googleDriveConnect';
 import { hasValidWebDriveToken } from '@/services/sync/providers/gdrive/auth/webTokenStore';
+import {
+  getGoogleConnectionState,
+  type GoogleConnectionState,
+} from '@/services/sync/providers/gdrive/googleConnection';
 import { removeDriveLibrary } from '@/services/driveLibrary/library';
 import { createDriveApi } from '@/services/driveLibrary/client';
 import { parseFolderIdFromInput } from '@/services/driveLibrary/driveApi';
@@ -72,7 +76,11 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   const stored = settings.googleDrive;
   const isActive = !!stored?.enabled;
   const isConnected = !!stored?.accountLabel;
-  const isCustomClient = !!stored?.customClientId;
+  const [connection, setConnection] = useState<GoogleConnectionState | null>(null);
+  // The client that issued the stored token; the saved custom id can be stale.
+  const isCustomClient = connection?.connected
+    ? connection.clientSource === 'custom'
+    : !!stored?.customClientId;
   const library = stored?.library;
   const isWeb = isWebAppPlatform();
   const [isConnecting, setIsConnecting] = useState(false);
@@ -86,6 +94,13 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   // the user-facing "session expired" notice is a one-time toast in the reader
   // (see useFileSync), not a hint here.
   const sessionExpired = isActive && isWeb && !hasValidWebDriveToken();
+
+  // Re-read on connect and disconnect, which change the account label.
+  useEffect(() => {
+    void getGoogleConnectionState()
+      .then(setConnection)
+      .catch(() => setConnection(null));
+  }, [stored?.accountLabel]);
 
   const persistGDrive = async (patch: Partial<typeof stored>) => {
     const latest = useSettingsStore.getState().settings;

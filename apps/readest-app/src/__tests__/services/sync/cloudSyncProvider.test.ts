@@ -244,7 +244,7 @@ describe('resolveCloudSyncGate (backends only; readest never on)', () => {
     expect(gate).toEqual({ readest: false, backends: ['gdrive'], paused: false });
   });
 
-  test('pauses every backend at once on a plan without cloud sync', () => {
+  test('pauses the plan-gated backends on a plan without cloud sync; Google Drive keeps running', () => {
     vi.mocked(isCloudSyncAllowed).mockReturnValue(false);
     const settings = s({
       readestCloud: { enabled: true },
@@ -256,6 +256,27 @@ describe('resolveCloudSyncGate (backends only; readest never on)', () => {
     expect(gate.readest).toBe(false);
     expect(gate.backends).toEqual(['webdav', 'gdrive']);
     expect(gate.paused).toBe(true);
+    expect(getActiveFileSyncBackends(settings, 'free')).toEqual(['gdrive']);
+  });
+});
+
+describe('Google Drive is exempt from the plan gate (AudioRead: no accounts or payments)', () => {
+  beforeEach(() => vi.mocked(isCloudSyncAllowed).mockReturnValue(false));
+
+  test('Drive alone runs on a plan without cloud sync and is not paused', () => {
+    const settings = s({ googleDrive: { enabled: true } as never });
+    expect(resolveCloudSyncGate(settings, 'free').paused).toBe(false);
+    expect(getActiveFileSyncBackends(settings, 'free')).toEqual(['gdrive']);
+  });
+
+  test.each([
+    'webdav',
+    's3',
+    'onedrive',
+    'icloud',
+  ] as const)('%s stays paused on a plan without cloud sync', (key) => {
+    const settings = s({ [key]: { enabled: true } } as never);
+    expect(resolveCloudSyncGate(settings, 'free').paused).toBe(true);
     expect(getActiveFileSyncBackends(settings, 'free')).toEqual([]);
   });
 });

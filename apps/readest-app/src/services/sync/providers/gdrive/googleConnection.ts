@@ -46,6 +46,7 @@ import {
 } from '@/services/sync/providers/oauth/tokenEndpoint';
 import type { GoogleDriveSettings } from '@/types/settings';
 import { getSecureItem } from '@/utils/bridge';
+import { deriveReverseDnsRedirectScheme } from './auth/reverseDnsRedirect';
 import { aboutUrl } from './driveRest';
 import { createDriveTokenPersistence, DRIVE_TOKEN_KEY } from './driveTokenStore';
 import { createGoogleDriveAuth, resolveGoogleAccountLabel } from './googleDriveAuth';
@@ -127,6 +128,7 @@ export const getGoogleAuth = (): PersistedOAuth => {
 };
 
 const resetGoogleAuth = async (): Promise<void> => {
+  googleAuth?.supersede();
   googleAuth = null;
   // Imported lazily: the provider registry imports the sync provider, which imports this module.
   const { resetFileSyncProviderCache } = await import('@/services/sync/file/providerRegistry');
@@ -266,11 +268,12 @@ const driveApiFor = (tokens: TokenSet, fetchFn: FetchFn) =>
 /**
  * Member sign-in step 1: identity only (`openid email` is non-sensitive: no
  * unverified-app screen, no cap, no offline access). Returns the verified email
- * when it is allowlisted, else null, before any restricted consent. Kept apart
- * so it can be dropped later.
+ * when it is allowlisted, else null (revoking the identity grant), before any
+ * restricted consent. Kept apart so it can be dropped later.
  */
 const verifyMemberIdentity = async (
   typedEmail: string,
+  sameGrantStored: boolean,
   deps: GoogleConnectDeps,
 ): Promise<string | null> => {
   const { clientId } = deps.client;
@@ -279,12 +282,21 @@ const verifyMemberIdentity = async (
     deps.fetchFn,
   );
   const email = readVerifiedIdTokenEmail(tokens.idToken, clientId, deps.now());
-  return email && (await isEmailAllowlisted(email, deps.allowlist)) ? email : null;
+  if (email && (await isEmailAllowlisted(email, deps.allowlist))) return email;
+  // Signed in with the stored account, the revoke would end that connection too;
+  // an identity-only grant left behind is harmless.
+  if (!sameGrantStored) await revokeGrant(tokens, deps.fetchFn);
+  return null;
 };
 
-/** Member sign-in step 2: the Vault scopes, then the post-checks; persists only on success. */
+/**
+ * Member sign-in step 2: the Vault scopes, then the post-checks; persists only
+ * on success. Google revokes per account and client, so a revoke here also ends
+ * a stored token of this client (`sameGrantStored`).
+ */
 const connectMember = async (
   email: string,
+  sameGrantStored: boolean,
   deps: GoogleConnectDeps,
 ): Promise<GoogleConnectResult> => {
   const tokens = await deps.runOAuth(
@@ -295,8 +307,10 @@ const connectMember = async (
     }),
     deps.fetchFn,
   );
+  // A gate outcome: the stored token died with the grant, so it goes too.
   const revoked = async (result: GoogleConnectResult) => {
     await revokeGrant(tokens, deps.fetchFn);
+    if (sameGrantStored) await deps.persistence.clear();
     return result;
   };
   try {
@@ -322,8 +336,9 @@ const connectMember = async (
       libraryRoot: vault.libraryRoot,
     };
   } catch (e) {
-    // Never leave a grant behind that was not persisted.
-    await revokeGrant(tokens, deps.fetchFn);
+    // Network, server or parse errors are no gate decision: never leave an
+    // unpersisted grant behind, unless revoking would end a stored, working one.
+    if (!sameGrantStored) await revokeGrant(tokens, deps.fetchFn);
     throw e;
   }
 };
@@ -354,7 +369,11 @@ const runWithRegisteredScheme = async (config: OAuthClientConfig, deps: GoogleCo
   try {
     return await deps.runOAuth(config, deps.fetchFn);
   } finally {
-    await deps.unregisterScheme(config.redirectScheme).catch(() => {});
+    // The built-in client's scheme is registered at startup and must stay.
+    const builtIn = getGoogleClientId();
+    if (!builtIn || config.redirectScheme !== deriveReverseDnsRedirectScheme(builtIn)) {
+      await deps.unregisterScheme(config.redirectScheme).catch(() => {});
+    }
   }
 };
 
@@ -394,8 +413,11 @@ export const connectGoogle = async (
   if (deps.client.source === 'custom') return connectCustomClient(deps);
   const email = request.email?.trim() ?? '';
   if (email && (await isEmailAllowlisted(email, deps.allowlist))) {
-    const verified = await verifyMemberIdentity(email, deps);
-    return verified ? connectMember(verified, deps) : { status: 'own-client' };
+    // A token stored without a client id was issued by the built-in client.
+    const stored = await deps.persistence.load();
+    const sameGrant = !!stored && (!stored.clientId || stored.clientId === deps.client.clientId);
+    const verified = await verifyMemberIdentity(email, sameGrant, deps);
+    return verified ? connectMember(verified, sameGrant, deps) : { status: 'own-client' };
   }
   // Not a member: sync works with drive.file alone; the library needs their own client.
   return request.intent === 'sync' ? connectSyncOnly(email, deps) : { status: 'own-client' };
@@ -420,7 +442,8 @@ const resolveGoogleClient = async (
   settings: GoogleDriveSettings | undefined,
 ): Promise<GoogleOAuthClient> => {
   const customClientId = settings?.customClientId?.trim();
-  if (customClientId) {
+  // A saved custom id that is the built-in one gets the built-in client, gate included.
+  if (customClientId && !isBuiltInGoogleClientId(customClientId)) {
     const secret = await getSecureItem({ key: GOOGLE_CUSTOM_CLIENT_SECRET_KEY }).catch(() => null);
     return {
       source: 'custom',
@@ -451,6 +474,10 @@ export const runGoogleConnect = async (
   if (!persistence) {
     throw new Error('Google Drive requires an AudioRead app build with secure storage');
   }
+  const hadToken = !!(await persistence.load());
+  // First, so a refresh in flight cannot write the old token over what this
+  // connect persists or clears.
+  await resetGoogleAuth();
   const platform = osType();
   const result = await connectGoogle(request, {
     client: await resolveGoogleClient(useSettingsStore.getState().settings.googleDrive),
@@ -473,16 +500,25 @@ export const runGoogleConnect = async (
       : await getGoogleAuth()
           .accountLabel()
           .catch(() => null);
+    // A folder the user chose survives a reconnect that found no Vault.
+    const current = useSettingsStore.getState().settings.googleDrive?.library;
     await saveGoogleDriveSettings({
       accountLabel: accountLabel ?? undefined,
-      library: connected ? result.libraryRoot : undefined,
+      library: connected ? (result.libraryRoot ?? current) : undefined,
     });
+  } else if (hadToken && !(await persistence.load())) {
+    // A gate outcome revoked the grant, and the stored connection with it.
+    await resetGoogleAuth();
+    await saveGoogleDriveSettings({ accountLabel: undefined, library: undefined });
   }
   return result;
 };
 
 /** Revoke (best effort) and forget the Google connection on this device. */
 export const disconnectGoogle = async (): Promise<void> => {
+  // Before the clear, so a refresh in flight cannot write the token back; again
+  // after it, for a token source created while the token was still stored.
+  await resetGoogleAuth();
   const persistence = await createDriveTokenPersistence();
   if (persistence) {
     await revokeGrant(await persistence.load(), resolveFetch());
@@ -522,10 +558,13 @@ export const getGoogleConnectionState = async (): Promise<GoogleConnectionState>
 
 /**
  * False when the built-in client holds drive.readonly for an account that is not
- * on this build's allowlist (a removed member); true otherwise.
+ * on this build's allowlist (a removed member); true otherwise, and when it
+ * cannot know (no allowlist in this build, or no stored account).
  */
 export const isVaultMembershipCurrent = async (): Promise<boolean> => {
   const state = await getGoogleConnectionState();
   if (!state.connected || state.clientSource === 'custom' || !state.driveReadonly) return true;
-  return !!state.accountLabel && isEmailAllowlisted(state.accountLabel, getBuiltInAllowlist());
+  const allowlist = getBuiltInAllowlist();
+  if (!allowlist?.hashes.length || !state.accountLabel) return true;
+  return isEmailAllowlisted(state.accountLabel, allowlist);
 };

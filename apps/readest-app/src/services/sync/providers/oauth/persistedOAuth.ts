@@ -30,6 +30,7 @@ export class PersistedOAuth {
   private tokens: TokenSet | null;
   private loaded: boolean;
   private refreshInFlight: Promise<TokenSet> | null = null;
+  private superseded = false;
 
   constructor(private readonly deps: PersistedOAuthDeps) {
     this.tokens = deps.initialTokens ?? null;
@@ -42,6 +43,14 @@ export class PersistedOAuth {
    */
   async getAccessToken(minValidityMs = 0): Promise<string> {
     return (await this.ensureValidTokens(minValidityMs)).accessToken;
+  }
+
+  /**
+   * A newer connection or a disconnect replaced this token source: a refresh
+   * still in flight must not write its token back over what replaced it.
+   */
+  supersede(): void {
+    this.superseded = true;
   }
 
   async accountLabel(): Promise<string | null> {
@@ -98,7 +107,7 @@ export class PersistedOAuth {
           scope: refreshed.scope ?? previous.scope,
         };
         this.tokens = merged;
-        await this.deps.persistence.save(merged);
+        if (!this.superseded) await this.deps.persistence.save(merged);
         return merged;
       } finally {
         this.refreshInFlight = null;

@@ -141,6 +141,17 @@ describe('runFileLibrarySyncPass', () => {
     expect(result?.booksSynced).toBe(2);
   });
 
+  test('on a free plan runs Google Drive while WebDAV stays gated', async () => {
+    setCachedUserPlan('free');
+    vi.mocked(createFileSyncProvider).mockClear();
+    await runFileLibrarySyncPass(envConfig, translationFn);
+    expect(syncLibrary).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(createFileSyncProvider).mock.calls.map(([kind]) => kind)).not.toContain(
+      'webdav',
+    );
+    expect(vi.mocked(createFileSyncProvider).mock.calls[0]![0]).toBe('gdrive');
+  });
+
   test('aggregates failures across backends instead of keeping only the last (#5900)', async () => {
     // A spread of the LAST result silently replaced the earlier backends'
     // failure counts, so a pass where the first mirror failed every book and
@@ -425,9 +436,9 @@ describe('getReadyFileSyncBackends', () => {
     expect(getReadyFileSyncBackends(settings)).toEqual(['webdav', 'gdrive']);
   });
 
-  test('excludes everything when the plan gate pauses third-party sync', () => {
+  test('keeps only Google Drive when the plan gate pauses third-party sync', () => {
     setCachedUserPlan('free');
-    expect(getReadyFileSyncBackends(settings)).toEqual([]);
+    expect(getReadyFileSyncBackends(settings)).toEqual(['gdrive']);
   });
 
   test('rules icloud out off Apple platforms (canBackendRun false)', () => {

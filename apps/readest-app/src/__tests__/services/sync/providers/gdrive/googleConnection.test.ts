@@ -43,7 +43,16 @@ vi.mock('@/store/settingsStore', () => ({
 vi.mock('@/services/sync/file/providerRegistry', () => ({
   resetFileSyncProviderCache: h.resetFileSyncProviderCache,
 }));
+const desktop = vi.hoisted(() => ({ runOAuth: vi.fn(), runLoopback: vi.fn() }));
+vi.mock('@/services/sync/providers/oauth/oauthDesktop', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/sync/providers/oauth/oauthDesktop')>()),
+  runDesktopDeepLinkOAuth: desktop.runOAuth,
+}));
+vi.mock('@/services/sync/providers/oauth/oauthLoopback', () => ({
+  runLoopbackOAuth: desktop.runLoopback,
+}));
 
+import { register, unregister } from '@tauri-apps/plugin-deep-link';
 import { hashEmail, type VaultAllowlist } from '@/services/driveLibrary/allowlist';
 import type { DriveFile } from '@/services/driveLibrary/types';
 import {
@@ -55,6 +64,7 @@ import {
   isVaultMembershipCurrent,
   parseGrantedScopes,
   readVerifiedIdTokenEmail,
+  runGoogleConnect,
   type GoogleConnectDeps,
 } from '@/services/sync/providers/gdrive/googleConnection';
 import type { OAuthClientConfig } from '@/services/sync/providers/oauth/oauthFlow';
@@ -600,8 +610,17 @@ describe('connection state, disconnect and membership (real wiring)', () => {
     store({ refreshToken: 'RT', clientId: CLIENT_ID, scope: GRANTED_ALL });
     h.settings = { googleDrive: { enabled: true, accountLabel: STRANGER } };
     expect(await isVaultMembershipCurrent()).toBe(false);
+  });
+
+  test('isVaultMembershipCurrent: true (unknown) without an allowlist or a stored account', async () => {
+    store({ refreshToken: 'RT', clientId: CLIENT_ID, scope: GRANTED_ALL });
     h.settings = { googleDrive: { enabled: true } };
-    expect(await isVaultMembershipCurrent()).toBe(false);
+    expect(await isVaultMembershipCurrent()).toBe(true);
+    h.settings = { googleDrive: { enabled: true, accountLabel: STRANGER } };
+    vi.stubEnv('NEXT_PUBLIC_VAULT_ALLOWLIST', '');
+    expect(await isVaultMembershipCurrent()).toBe(true);
+    vi.stubEnv('NEXT_PUBLIC_VAULT_ALLOWLIST', JSON.stringify({ ...allowlist, hashes: [] }));
+    expect(await isVaultMembershipCurrent()).toBe(true);
   });
 
   test('isVaultMembershipCurrent: true without drive.readonly, for a custom client, or when disconnected', async () => {
@@ -630,5 +649,292 @@ describe('isBuiltInGoogleClientId', () => {
     vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', '');
     expect(isBuiltInGoogleClientId('')).toBe(false);
     expect(isBuiltInGoogleClientId(CLIENT_ID)).toBe(false);
+  });
+});
+
+describe('connectGoogle: identity grant and a stored connection', () => {
+  const STORED: TokenSet = {
+    accessToken: '',
+    refreshToken: 'RT-OLD',
+    expiresAt: 0,
+    clientId: CLIENT_ID,
+    scope: FILE,
+  };
+  const storing = (stored: TokenSet | null) => ({
+    load: vi.fn(async () => stored),
+    save: vi.fn(async (_tokens: TokenSet) => {}),
+    clear: vi.fn(async () => {}),
+  });
+  const member = (step2Tokens: TokenSet = step2(MEMBER)) =>
+    vi.fn<Runner>().mockResolvedValueOnce(step1(MEMBER)).mockResolvedValueOnce(step2Tokens);
+  /** The Vault answers 200 with a body that is not JSON: a parse error, not a gate decision. */
+  const garbledVault = () => {
+    const drive = makeFetch();
+    return vi.fn(async (url: string, init?: RequestInit) =>
+      new URL(url).pathname === `/drive/v3/files/${VAULT_ID}`
+        ? new Response('<html>', { status: 200 })
+        : drive(url, init),
+    );
+  };
+
+  test('step 1 signs in a non-member: the identity grant is revoked', async () => {
+    const deps = makeDeps({ runOAuth: vi.fn<Runner>().mockResolvedValueOnce(step1(STRANGER)) });
+    expect(await connectGoogle({ intent: 'library', email: MEMBER }, deps)).toEqual({
+      status: 'own-client',
+    });
+    expect(revokedTokens(deps.fetchFn)).toEqual(['AT1']);
+  });
+
+  test('step 1 non-member with a token of this client stored: no revoke (it would end that grant)', async () => {
+    const deps = makeDeps({
+      runOAuth: vi.fn<Runner>().mockResolvedValueOnce(step1(STRANGER)),
+      persistence: storing(STORED),
+    });
+    expect(await connectGoogle({ intent: 'library', email: MEMBER }, deps)).toEqual({
+      status: 'own-client',
+    });
+    expect(revokedTokens(deps.fetchFn)).toEqual([]);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['stored with the built-in client id', STORED],
+    ['stored before client ids were recorded', { ...STORED, clientId: undefined }],
+  ])('a parse error after step 2 with a token %s: rethrown, nothing revoked or cleared', async (_l, stored) => {
+    const deps = makeDeps({
+      runOAuth: member(),
+      fetchFn: garbledVault(),
+      persistence: storing(stored),
+    });
+    await expect(connectGoogle({ intent: 'library', email: MEMBER }, deps)).rejects.toThrow();
+    expect(revokedTokens(deps.fetchFn)).toEqual([]);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+    expect(deps.persistence.save).not.toHaveBeenCalled();
+  });
+
+  test('a keychain failure with a token of this client stored: rethrown, the grant kept', async () => {
+    const deps = makeDeps({ runOAuth: member(), persistence: storing(STORED) });
+    deps.persistence.save.mockRejectedValueOnce(new Error('keychain denied'));
+    await expect(connectGoogle({ intent: 'library', email: MEMBER }, deps)).rejects.toThrow(
+      'keychain denied',
+    );
+    expect(revokedTokens(deps.fetchFn)).toEqual([]);
+  });
+
+  test("a parse error with another client's token stored still revokes the new grant", async () => {
+    const deps = makeDeps({
+      runOAuth: member(),
+      fetchFn: garbledVault(),
+      persistence: storing({ ...STORED, clientId: CUSTOM_ID }),
+    });
+    await expect(connectGoogle({ intent: 'library', email: MEMBER }, deps)).rejects.toThrow();
+    expect(revokedTokens(deps.fetchFn)).toEqual(['RT2']);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['step 2 signs in a non-member', () => ({ runOAuth: member(step2(STRANGER)) }), 'own-client'],
+    [
+      'the Vault is unreachable',
+      () => ({ runOAuth: member(), fetchFn: makeFetch({ vaultStatus: 404 }) }),
+      'own-client',
+    ],
+    [
+      'neither Drive scope is granted',
+      () => ({ runOAuth: member(step2(MEMBER, `openid ${USERINFO}`)) }),
+      'needs-drive-access',
+    ],
+  ])('%s with a token of this client stored: revoked, and the dead stored token cleared', async (_l, over, status) => {
+    const deps = makeDeps({ ...over(), persistence: storing(STORED) });
+    expect(await connectGoogle({ intent: 'library', email: MEMBER }, deps)).toMatchObject({
+      status,
+    });
+    expect(revokedTokens(deps.fetchFn)).toEqual(['RT2']);
+    expect(deps.persistence.clear).toHaveBeenCalledTimes(1);
+    expect(deps.persistence.save).not.toHaveBeenCalled();
+  });
+
+  test("a gate outcome with another client's token stored leaves that token alone", async () => {
+    const deps = makeDeps({
+      runOAuth: member(),
+      fetchFn: makeFetch({ vaultStatus: 404 }),
+      persistence: storing({ ...STORED, clientId: CUSTOM_ID }),
+    });
+    expect(await connectGoogle({ intent: 'library', email: MEMBER }, deps)).toEqual({
+      status: 'own-client',
+    });
+    expect(revokedTokens(deps.fetchFn)).toEqual(['RT2']);
+    expect(deps.persistence.clear).not.toHaveBeenCalled();
+  });
+});
+
+describe('connectGoogle: the built-in id as a custom client', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  test('runs its flow but never unregisters the scheme the app registers at startup', async () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', CLIENT_ID);
+    const deps = makeDeps({
+      client: { source: 'custom', clientId: CLIENT_ID },
+      runOAuth: vi.fn<Runner>().mockResolvedValue(step2(MEMBER)),
+    });
+    await connectGoogle({ intent: 'sync' }, deps);
+    expect(deps.runOAuth).toHaveBeenCalledTimes(1);
+    expect(deps.unregisterScheme).not.toHaveBeenCalled();
+  });
+});
+
+describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
+  const TOKEN_KEY = 'gdrive_token_set';
+  const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+  let stored: Record<string, unknown> | null;
+  let secret: string | null;
+
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', CLIENT_ID);
+    vi.stubEnv('NEXT_PUBLIC_VAULT_ALLOWLIST', JSON.stringify(allowlist));
+    vi.stubEnv('NEXT_PUBLIC_DEFAULT_VAULT_FOLDER_ID', VAULT_ID);
+    stored = null;
+    secret = null;
+    h.settings = { googleDrive: { enabled: true } };
+    h.getSecureItem.mockReset().mockImplementation(async ({ key }: { key: string }) => {
+      const value = key === TOKEN_KEY ? stored && JSON.stringify(stored) : secret;
+      return value ? { value } : { error: 'none' };
+    });
+    h.setSecureItem
+      .mockReset()
+      .mockImplementation(async ({ key, value }: { key: string; value: string }) => {
+        if (key === TOKEN_KEY) stored = JSON.parse(value);
+        return { success: true };
+      });
+    h.clearSecureItem.mockReset().mockImplementation(async ({ key }: { key: string }) => {
+      if (key === TOKEN_KEY) stored = null;
+      return { success: true };
+    });
+    h.tauriFetch.mockReset().mockImplementation(makeFetch());
+    desktop.runOAuth.mockReset();
+    desktop.runLoopback.mockReset().mockResolvedValue(step2(STRANGER));
+    vi.mocked(register).mockResolvedValue(null);
+    vi.mocked(unregister).mockResolvedValue(null);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.clearAllMocks();
+  });
+
+  /** Holds Google's token endpoint open, so a refresh stays in flight until the returned call. */
+  const holdRefresh = () => {
+    let finish!: () => void;
+    const drive = makeFetch();
+    h.tauriFetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === TOKEN_URL
+        ? new Promise<Response>((resolve) => {
+            finish = () => resolve(json({ access_token: 'AT-OLD', expires_in: 3600 }));
+          })
+        : drive(url, init),
+    );
+    return () => finish();
+  };
+  const refreshStarted = () =>
+    vi.waitFor(() => expect(h.tauriFetch.mock.calls.some(([url]) => url === TOKEN_URL)).toBe(true));
+
+  test('a custom setting holding the built-in id goes through the gate: drive.file only for a non-member', async () => {
+    h.settings = { googleDrive: { enabled: true, customClientId: ` ${CLIENT_ID} ` } };
+    secret = 'GOCSPX-stale';
+    desktop.runOAuth.mockResolvedValue({
+      accessToken: 'AT',
+      refreshToken: 'RT',
+      expiresAt: NOW + 1,
+      scope: FILE,
+    });
+
+    expect(await runGoogleConnect({ intent: 'library', email: STRANGER })).toEqual({
+      status: 'own-client',
+    });
+    expect(desktop.runOAuth).not.toHaveBeenCalled();
+    expect(desktop.runLoopback).not.toHaveBeenCalled();
+
+    expect(await runGoogleConnect({ intent: 'sync', email: STRANGER })).toMatchObject({
+      status: 'connected',
+    });
+    expect(desktop.runOAuth).toHaveBeenCalledTimes(1);
+    expect(runnerConfig(desktop.runOAuth, 0).scope).toBe(FILE);
+    expect(runnerConfig(desktop.runOAuth, 0).clientId).toBe(CLIENT_ID);
+    expect(stored).toEqual({ refreshToken: 'RT', clientId: CLIENT_ID, scope: FILE });
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  test('a reconnect without a Vault result keeps the library folder the user chose', async () => {
+    const mine = { folderId: 'MINE', folderName: 'My Books' };
+    h.settings = { googleDrive: { enabled: true, customClientId: CUSTOM_ID, library: mine } };
+    h.tauriFetch.mockImplementation(makeFetch({ vaultStatus: 404 }));
+    desktop.runOAuth.mockResolvedValue({
+      ...step2(STRANGER),
+      idToken: idToken(STRANGER, {}, CUSTOM_ID),
+    });
+
+    expect(await runGoogleConnect({ intent: 'library' })).toMatchObject({ status: 'connected' });
+    expect(h.settings.googleDrive['library']).toEqual(mine);
+    expect(h.settings.googleDrive['accountLabel']).toBe(STRANGER);
+  });
+
+  test('a member reconnect replaces the library folder with the Vault result', async () => {
+    h.settings = {
+      googleDrive: { enabled: true, library: { folderId: 'OLD', folderName: 'Old' } },
+    };
+    desktop.runOAuth.mockResolvedValueOnce(step1(MEMBER)).mockResolvedValueOnce(step2(MEMBER));
+    expect(await runGoogleConnect({ intent: 'library', email: MEMBER })).toMatchObject({
+      status: 'connected',
+    });
+    expect(h.settings.googleDrive['library']).toEqual({ folderId: 'AB', folderName: 'Audiobooks' });
+  });
+
+  test('a gate outcome that revoked the stored grant forgets the connection on this device', async () => {
+    stored = { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE };
+    h.settings = {
+      googleDrive: {
+        enabled: true,
+        accountLabel: MEMBER,
+        library: { folderId: 'AB', folderName: 'Audiobooks' },
+      },
+    };
+    h.tauriFetch.mockImplementation(makeFetch({ vaultStatus: 404 }));
+    desktop.runOAuth.mockResolvedValueOnce(step1(MEMBER)).mockResolvedValueOnce(step2(MEMBER));
+    const before = getGoogleAuth();
+
+    expect(await runGoogleConnect({ intent: 'library', email: MEMBER })).toEqual({
+      status: 'own-client',
+    });
+    expect(revokedTokens(h.tauriFetch)).toEqual(['RT2']);
+    expect(stored).toBeNull();
+    expect(getGoogleAuth()).not.toBe(before);
+    expect(h.settings.googleDrive['accountLabel']).toBeUndefined();
+    expect(h.settings.googleDrive['library']).toBeUndefined();
+  });
+
+  test('a refresh in flight on the old token source cannot write over a new connection', async () => {
+    stored = { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE };
+    const finishRefresh = holdRefresh();
+    const pending = getGoogleAuth().getAccessToken();
+    await refreshStarted();
+    desktop.runOAuth.mockResolvedValueOnce(step1(MEMBER)).mockResolvedValueOnce(step2(MEMBER));
+
+    await runGoogleConnect({ intent: 'library', email: MEMBER });
+    finishRefresh();
+    await pending;
+
+    expect(stored).toMatchObject({ refreshToken: 'RT2' });
+  });
+
+  test('a refresh in flight on the old token source cannot bring back a disconnected token', async () => {
+    stored = { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE };
+    const finishRefresh = holdRefresh();
+    const pending = getGoogleAuth().getAccessToken();
+    await refreshStarted();
+
+    await disconnectGoogle();
+    finishRefresh();
+    await pending;
+
+    expect(stored).toBeNull();
   });
 });

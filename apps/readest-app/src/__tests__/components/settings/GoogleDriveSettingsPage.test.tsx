@@ -116,6 +116,33 @@ describe('Google Drive settings page', () => {
     expect(onOpenClientId).toHaveBeenCalledTimes(1);
   });
 
+  it('labels the client from the connection, not from a stale saved id', async () => {
+    getGoogleConnectionState.mockResolvedValue({
+      connected: true,
+      clientSource: 'built-in',
+      driveFile: true,
+      driveReadonly: true,
+    });
+    setGoogleDrive({ accountLabel: 'reader@gmail.com', customClientId: '123-abc' });
+    render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+
+    expect(await screen.findByText('Built-in client')).toBeTruthy();
+    expect(screen.queryByText('Your own client')).toBeNull();
+  });
+
+  it('labels a custom connection as your own client after the saved id was cleared', async () => {
+    getGoogleConnectionState.mockResolvedValue({
+      connected: true,
+      clientSource: 'custom',
+      driveFile: true,
+      driveReadonly: true,
+    });
+    setGoogleDrive({ accountLabel: 'reader@gmail.com' });
+    render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+
+    expect(await screen.findByText('Your own client')).toBeTruthy();
+  });
+
   it('shows Not connected and a Connect button without an account', () => {
     setGoogleDrive({});
     render(<GoogleDriveForm onOpenClientId={vi.fn()} />);

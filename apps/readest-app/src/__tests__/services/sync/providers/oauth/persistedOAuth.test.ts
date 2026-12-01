@@ -241,3 +241,34 @@ describe('PersistedOAuth: issuing client, carried fields, minimum validity', () 
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PersistedOAuth: superseded', () => {
+  test('a refresh that finishes after supersede() returns the token but never saves it', async () => {
+    let resolveFetch!: (res: Response) => void;
+    const fetchFn = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const persistence = makePersistence();
+    const auth = new PersistedOAuth({
+      clientId: 'cid',
+      tokenEndpoint: TOKEN_ENDPOINT,
+      fetchFn: fetchFn as unknown as FetchFn,
+      persistence,
+      providerLabel: 'Test',
+      resolveAccountLabel: stubResolveAccountLabel,
+      initialTokens: { accessToken: 'AT', refreshToken: 'RT', expiresAt: 0 },
+      now: () => 1000,
+    });
+
+    const pending = auth.getAccessToken();
+    // A disconnect or a new connection replaced this token source mid-refresh.
+    auth.supersede();
+    resolveFetch(json({ access_token: 'AT2', expires_in: 3600 }));
+
+    expect(await pending).toBe('AT2');
+    expect(persistence.save).not.toHaveBeenCalled();
+  });
+});
