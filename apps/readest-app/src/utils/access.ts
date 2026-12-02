@@ -98,8 +98,11 @@ export const isTTSCacheInPlan = (plan: UserPlan, customizationPurchased: boolean
  * {@link TTS_CACHE_PLANS} plan. Flipping it off ungates every plan. The
  * automatic playback cache (audio kept as the user listens) is unaffected —
  * only the explicit download UI is gated.
+ *
+ * OFF in AudioRead: it has no plans to buy, so the paywall would only hide a
+ * working feature behind a badge nobody can clear.
  */
-export const TTS_CACHE_REQUIRES_PREMIUM = true;
+export const TTS_CACHE_REQUIRES_PREMIUM = false;
 
 export const isTTSCacheAllowed = (plan: UserPlan, customizationPurchased: boolean): boolean =>
   !TTS_CACHE_REQUIRES_PREMIUM || isTTSCacheInPlan(plan, customizationPurchased);

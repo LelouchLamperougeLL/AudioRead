@@ -865,30 +865,28 @@ describe('TTSPlayerSheet', () => {
     expect(routerPush).not.toHaveBeenCalled();
   });
 
-  test('offline audio row: a free user sees a Premium badge and is not routed anywhere (AudioRead)', () => {
+  // AudioRead has no plans to buy: offline audio is open to everyone.
+  test('offline audio row: a free user has no badge and opens the chapters view (AudioRead)', () => {
     mockQuota.userProfilePlan = 'free';
     const props = makeProps({ downloads: makeDownloads() });
     render(<TTSPlayerSheet {...props} />);
-    expect(screen.getByText('Premium')).toBeTruthy();
-    expect(screen.getByText('Download chapters for offline playback')).toBeTruthy();
+    expect(screen.queryByText('Premium')).toBeNull();
+    expect(screen.getByText('1 of 1 downloaded')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Offline Audio'));
-    // AudioRead has no account or plans page to send the reader to.
+    expect(screen.getByText('chapters-view')).toBeTruthy();
     expect(routerPush).not.toHaveBeenCalled();
-    expect(props.onClose).toHaveBeenCalled();
-    // The premium chapters view must not open for a free user.
-    expect(screen.queryByText('chapters-view')).toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 
-  test('offline audio row: a signed-out user is not routed to sign-in (AudioRead)', () => {
+  test('offline audio row: a signed-out user has no badge and opens the chapters view (AudioRead)', () => {
     mockAuth.user = null;
     mockQuota.userProfilePlan = undefined;
     const props = makeProps({ downloads: makeDownloads() });
     render(<TTSPlayerSheet {...props} />);
-    expect(screen.getByText('Premium')).toBeTruthy();
+    expect(screen.queryByText('Premium')).toBeNull();
     fireEvent.click(screen.getByLabelText('Offline Audio'));
-    // AudioRead has no account or plans page to send the reader to.
+    expect(screen.getByText('chapters-view')).toBeTruthy();
     expect(routerPush).not.toHaveBeenCalled();
-    expect(screen.queryByText('chapters-view')).toBeNull();
   });
 
   // Books with recorded narration (EPUB 3 Media Overlays) surface the narrator
