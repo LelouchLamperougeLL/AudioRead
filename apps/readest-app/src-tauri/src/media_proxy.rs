@@ -36,20 +36,22 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Empty, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::header::{
-    ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, LAST_MODIFIED,
-    RANGE,
+    HeaderValue, ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_MAX_AGE,
+    AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, LAST_MODIFIED, ORIGIN, RANGE,
+    VARY,
 };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Runtime, Url};
+use tauri::{AppHandle, Manager, Runtime, Url, Webview};
 use tokio::net::TcpListener;
 use tokio::sync::OnceCell;
 
@@ -96,10 +98,18 @@ struct FileWindow {
 
 type Files = Arc<RwLock<HashMap<String, FileWindow>>>;
 
+/// The origins (`scheme://host[:port]`) of the app pages the proxy's base was
+/// handed to: the only pages whose reads it approves for CORS. A media element
+/// that plays through Web Audio (the voice effects) must be loaded in CORS
+/// mode, because the engine lets a script process only samples it could have
+/// read; a response without `Access-Control-Allow-Origin` plays as silence.
+type Pages = Arc<RwLock<HashSet<String>>>;
+
 struct Proxy {
     base: String,
     origins: Origins,
     files: Files,
+    pages: Pages,
 }
 
 async fn proxy() -> Result<&'static Proxy, String> {
@@ -107,14 +117,42 @@ async fn proxy() -> Result<&'static Proxy, String> {
         .get_or_try_init(|| async {
             let origins: Origins = Arc::new(RwLock::new(HashMap::new()));
             let files: Files = Arc::new(RwLock::new(HashMap::new()));
-            let base = start(Clients::new()?, origins.clone(), files.clone()).await?;
+            let pages: Pages = Arc::new(RwLock::new(HashSet::new()));
+            let base = start(
+                Clients::new()?,
+                origins.clone(),
+                files.clone(),
+                pages.clone(),
+            )
+            .await?;
             Ok::<_, String>(Proxy {
                 base,
                 origins,
                 files,
+                pages,
             })
         })
         .await
+}
+
+/// `scheme://host[:port]`, the form a browser sends a page's `Origin` in.
+fn page_origin(url: &Url) -> Option<String> {
+    let host = url.host_str()?;
+    Some(match url.port() {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    })
+}
+
+/// Admits the calling page's origin to CORS reads. Only a page that was handed
+/// the base can name a proxy URL, so it is the page that gets to read one.
+fn admit_page<R: Runtime>(pages: &RwLock<HashSet<String>>, webview: &Webview<R>) {
+    let Some(origin) = webview.url().ok().as_ref().and_then(page_origin) else {
+        return;
+    };
+    if let Ok(mut pages) = pages.write() {
+        pages.insert(origin);
+    }
 }
 
 static PROXY: OnceCell<Proxy> = OnceCell::const_new();
@@ -128,12 +166,14 @@ static PROXY: OnceCell<Proxy> = OnceCell::const_new();
 /// is reachable without restarting the proxy, a refreshed token replaces the
 /// one it supersedes, and a changed certificate choice takes effect.
 #[tauri::command]
-pub async fn get_media_proxy_base(
+pub async fn get_media_proxy_base<R: Runtime>(
+    webview: Webview<R>,
     origins: Vec<String>,
     auth: Option<HashMap<String, String>>,
     self_signed: Option<Vec<String>>,
 ) -> Result<String, String> {
     let proxy = proxy().await?;
+    admit_page(&proxy.pages, &webview);
     if let Ok(mut allow) = proxy.origins.write() {
         register(
             &mut allow,
@@ -152,6 +192,7 @@ pub async fn get_media_proxy_base(
 #[tauri::command]
 pub async fn get_media_file_url<R: Runtime>(
     app: AppHandle<R>,
+    webview: Webview<R>,
     path: String,
     start: u64,
     end: u64,
@@ -168,6 +209,7 @@ pub async fn get_media_file_url<R: Runtime>(
         return Err("media proxy: window outside the file".into());
     }
     let proxy = proxy().await?;
+    admit_page(&proxy.pages, &webview);
     let window = FileWindow {
         path,
         start,
@@ -257,7 +299,12 @@ impl Clients {
 
 /// Binds a fresh listener on 127.0.0.1 and serves it on the current tokio
 /// runtime. Returns the base URL including the secret path segment.
-async fn start(clients: Clients, origins: Origins, files: Files) -> Result<String, String> {
+async fn start(
+    clients: Clients,
+    origins: Origins,
+    files: Files,
+    pages: Pages,
+) -> Result<String, String> {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .map_err(|e| format!("media proxy: bind: {e}"))?;
@@ -282,14 +329,18 @@ async fn start(clients: Clients, origins: Origins, files: Files) -> Result<Strin
             let clients = clients.clone();
             let origins = origins.clone();
             let files = files.clone();
+            let pages = pages.clone();
             tokio::spawn(async move {
                 let service = service_fn(move |req| {
                     let secret = secret.clone();
                     let clients = clients.clone();
                     let origins = origins.clone();
                     let files = files.clone();
+                    let pages = pages.clone();
                     async move {
-                        Ok::<_, Infallible>(handle(req, &secret, &clients, &origins, &files).await)
+                        Ok::<_, Infallible>(
+                            handle(req, &secret, &clients, &origins, &files, &pages).await,
+                        )
                     }
                 });
                 if let Err(e) = http1::Builder::new()
@@ -314,7 +365,12 @@ async fn handle(
     clients: &Clients,
     origins: &Origins,
     files: &Files,
+    pages: &Pages,
 ) -> Response<ProxyBody> {
+    let cors = cors_origin(&req, pages);
+    if req.method() == Method::OPTIONS {
+        return preflight(&req, secret, cors);
+    }
     let file_id = req
         .uri()
         .path()
@@ -324,10 +380,64 @@ async fn handle(
         Some(id) => serve_file(&req, &id, files),
         None => forward(req, secret, clients, origins).await,
     };
-    match result {
+    let mut response = match result {
         Ok(response) => response,
         Err(status) => empty(status),
+    };
+    // Errors too, so a failed read shows as its status (401, 502), not as a
+    // CORS failure that hides it.
+    if let Some(origin) = cors {
+        allow_cors(&mut response, origin);
     }
+    response
+}
+
+/// The request's `Origin` when it is an admitted app page (see `Pages`).
+fn cors_origin(req: &Request<Incoming>, pages: &RwLock<HashSet<String>>) -> Option<HeaderValue> {
+    let origin = req.headers().get(ORIGIN)?;
+    let admitted = pages.read().ok()?.contains(origin.to_str().ok()?);
+    admitted.then(|| origin.clone())
+}
+
+/// Approves the read for `origin`, and exposes the headers a ranged media
+/// read relies on beyond the CORS-safelisted ones.
+fn allow_cors(response: &mut Response<ProxyBody>, origin: HeaderValue) {
+    let headers = response.headers_mut();
+    headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    headers.append(VARY, HeaderValue::from_static("origin"));
+    headers.insert(
+        ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("content-range, accept-ranges, content-length"),
+    );
+}
+
+/// Answers a CORS preflight from an admitted page. A media element's single
+/// `Range` read needs none, but an engine that sends one anyway must not meet
+/// the 405 every other method gets.
+fn preflight(
+    req: &Request<Incoming>,
+    secret: &str,
+    cors: Option<HeaderValue>,
+) -> Response<ProxyBody> {
+    let Some(origin) = cors else {
+        return empty(StatusCode::FORBIDDEN);
+    };
+    if !req.uri().path().starts_with(&format!("/{secret}/")) {
+        return empty(StatusCode::NOT_FOUND);
+    }
+    let mut response = empty(StatusCode::NO_CONTENT);
+    allow_cors(&mut response, origin);
+    let headers = response.headers_mut();
+    headers.insert(
+        ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET"),
+    );
+    headers.insert(
+        ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("range"),
+    );
+    headers.insert(ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+    response
 }
 
 /// The single byte range of a `Range: bytes=...` header within a body of
@@ -664,6 +774,13 @@ mod tests {
         Url::parse(url).unwrap().origin().ascii_serialization()
     }
 
+    /// The origin of the app page every test proxy has handed its base to.
+    const APP_PAGE: &str = "http://tauri.localhost";
+
+    fn app_pages() -> Pages {
+        Arc::new(RwLock::new(HashSet::from([APP_PAGE.to_string()])))
+    }
+
     /// A proxy on its own port (the process-wide cell would outlive this
     /// test's runtime), allowing exactly the given origins, with a client that
     /// ignores the shell's proxy env.
@@ -678,9 +795,14 @@ mod tests {
             verified: test_client(),
             self_signed: test_client(),
         };
-        start(clients, origins, Arc::new(RwLock::new(HashMap::new())))
-            .await
-            .unwrap()
+        start(
+            clients,
+            origins,
+            Arc::new(RwLock::new(HashMap::new())),
+            app_pages(),
+        )
+        .await
+        .unwrap()
     }
 
     /// A 1000-byte "book" on disk and a proxy serving the window [100, 600)
@@ -707,9 +829,14 @@ mod tests {
             verified: test_client(),
             self_signed: test_client(),
         };
-        let base = start(clients, Arc::new(RwLock::new(HashMap::new())), files)
-            .await
-            .unwrap();
+        let base = start(
+            clients,
+            Arc::new(RwLock::new(HashMap::new())),
+            files,
+            app_pages(),
+        )
+        .await
+        .unwrap();
         (format!("{base}/file/{id}"), base, bytes)
     }
 
@@ -981,6 +1108,158 @@ mod tests {
         let res = test_client().get(&url).send().await.unwrap();
 
         assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+    }
+
+    // Web Audio processes a media element's samples only when the response
+    // approved the read for the page: without these headers a stream played
+    // through the voice effects is silent.
+    #[tokio::test]
+    async fn approves_an_app_page_to_read_a_proxied_stream() {
+        let track_url = spawn_upstream().await;
+        let base = spawn_proxy(&[origin_of(&track_url)]).await;
+
+        let res = test_client()
+            .get(proxied(&base, &track_url))
+            .header(ORIGIN, APP_PAGE)
+            .header(RANGE, "bytes=100-199")
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), 206);
+        assert_eq!(res.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], APP_PAGE);
+        assert_eq!(res.headers()[VARY], "origin");
+        let exposed = res.headers()[ACCESS_CONTROL_EXPOSE_HEADERS]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(exposed.contains("content-range"), "{exposed}");
+        assert_eq!(res.bytes().await.unwrap().as_ref(), &track()[100..200]);
+    }
+
+    #[tokio::test]
+    async fn approves_an_app_page_to_read_a_file_window() {
+        let (url, _, _) = spawn_file_proxy("cors").await;
+
+        let res = test_client()
+            .get(&url)
+            .header(ORIGIN, APP_PAGE)
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], APP_PAGE);
+    }
+
+    #[tokio::test]
+    async fn approves_an_app_page_to_read_an_error() {
+        let track_url = spawn_upstream().await;
+        let base = spawn_proxy(&[origin_of(&track_url)]).await;
+        let wrong_token = track_url.replace(TOKEN, "stale");
+
+        let res = test_client()
+            .get(proxied(&base, &wrong_token))
+            .header(ORIGIN, APP_PAGE)
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), 401);
+        assert_eq!(res.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], APP_PAGE);
+    }
+
+    // The secret already authenticates the caller; this keeps a page the base
+    // never reached from reading the Drive stream it authorizes, even with it.
+    #[tokio::test]
+    async fn approves_no_other_origin() {
+        let track_url = spawn_upstream().await;
+        let base = spawn_proxy(&[origin_of(&track_url)]).await;
+
+        for origin in ["http://evil.example", "http://tauri.localhost:8080", "null"] {
+            let res = test_client()
+                .get(proxied(&base, &track_url))
+                .header(ORIGIN, origin)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), 200, "{origin}");
+            assert!(
+                res.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN).is_none(),
+                "{origin}"
+            );
+        }
+        let res = test_client()
+            .get(proxied(&base, &track_url))
+            .send()
+            .await
+            .unwrap();
+        assert!(res.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+    }
+
+    #[tokio::test]
+    async fn answers_a_preflight_from_an_app_page() {
+        let track_url = spawn_upstream().await;
+        let base = spawn_proxy(&[origin_of(&track_url)]).await;
+
+        let res = test_client()
+            .request(Method::OPTIONS, proxied(&base, &track_url))
+            .header(ORIGIN, APP_PAGE)
+            .header("access-control-request-method", "GET")
+            .header("access-control-request-headers", "range")
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), 204);
+        assert_eq!(res.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], APP_PAGE);
+        assert_eq!(res.headers()[ACCESS_CONTROL_ALLOW_METHODS], "GET");
+        assert_eq!(res.headers()[ACCESS_CONTROL_ALLOW_HEADERS], "range");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_preflight_from_elsewhere() {
+        let track_url = spawn_upstream().await;
+        let base = spawn_proxy(&[origin_of(&track_url)]).await;
+        let off_secret = format!("{}/media", base.rsplit_once('/').unwrap().0);
+
+        let foreign = test_client()
+            .request(Method::OPTIONS, proxied(&base, &track_url))
+            .header(ORIGIN, "http://evil.example")
+            .send()
+            .await
+            .unwrap();
+        let unauthenticated = test_client()
+            .request(Method::OPTIONS, off_secret)
+            .header(ORIGIN, APP_PAGE)
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(foreign.status(), 403);
+        assert!(foreign.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+        assert_eq!(unauthenticated.status(), 404);
+    }
+
+    #[test]
+    fn page_origin_is_what_a_browser_sends() {
+        let origin = |url: &str| page_origin(&Url::parse(url).unwrap());
+        assert_eq!(
+            origin("http://tauri.localhost/reader?ids=1").as_deref(),
+            Some("http://tauri.localhost")
+        );
+        assert_eq!(
+            origin("https://tauri.localhost/").as_deref(),
+            Some("https://tauri.localhost")
+        );
+        assert_eq!(
+            origin("http://localhost:3000/player").as_deref(),
+            Some("http://localhost:3000")
+        );
+        assert_eq!(
+            origin("http://localhost:80/").as_deref(),
+            Some("http://localhost")
+        );
     }
 
     /// The window is reachable from the WebView's origin, so a type the page

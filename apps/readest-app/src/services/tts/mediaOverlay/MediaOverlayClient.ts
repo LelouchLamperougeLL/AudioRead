@@ -19,7 +19,11 @@
 
 import type { BookDoc } from '@/libs/document';
 import type { AppService } from '@/types/system';
-import { BlobAudioClock, HtmlAudioClock } from '@/services/audiobook/AudiobookClock';
+import {
+  BlobAudioClock,
+  HtmlAudioClock,
+  mediaCrossOrigin,
+} from '@/services/audiobook/AudiobookClock';
 import { stubTranslation as _ } from '@/utils/misc';
 import { parseSSMLMarks } from '@/utils/ssml';
 import type { TTSCapabilities, TTSClient, TTSMessageEvent } from '../TTSClient';
@@ -414,6 +418,9 @@ export class MediaOverlayClient implements TTSClient {
       this.#objectUrl = url;
     }
     const audio = new Audio();
+    // Before the source: the app-served URLs load with CORS so the voice
+    // effects can process them (see mediaCrossOrigin).
+    audio.crossOrigin = mediaCrossOrigin(url);
     audio.src = url;
     // Speed changes must not raise the narrator's pitch.
     audio.preservesPitch = true;

@@ -19,16 +19,30 @@ export interface AudiobookClock {
 }
 
 /**
+ * A URL the app itself serves cross-origin and approves the page's reads of:
+ * the loopback media proxy (`http://127.0.0.1:<port>/<secret>/media?u=…` and
+ * `/<secret>/file/<id>`, see media_proxy.rs) and the asset protocol as Windows
+ * and Android address it. The voice effects play an element through Web Audio,
+ * which outputs silence for a cross-origin response read without CORS, so
+ * these always load in CORS mode.
+ */
+export const isAppServedMediaUrl = (url: string): boolean =>
+  /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/(?:media\?|file\/)/.test(url) ||
+  /^https?:\/\/asset\.localhost\//i.test(url);
+
+/**
  * The `crossOrigin` a media element needs to load a URL. The web app is
  * cross-origin isolated (COEP: require-corp, see middleware.ts), which blocks
  * media from another origin unless the element requests it with CORS. The
- * desktop and mobile apps are not isolated and keep the default request mode.
+ * desktop and mobile apps are not isolated and keep the default request mode,
+ * except for the URLs they serve themselves (see isAppServedMediaUrl).
  *
  * The platform check is an inline of isWebAppPlatform(): importing
  * @/services/environment here pulls the app-service graph into the TTS
  * controller's unit tests (MediaOverlayClient precedent).
  */
 export const mediaCrossOrigin = (url: string): 'anonymous' | null => {
+  if (isAppServedMediaUrl(url)) return 'anonymous';
   if (process.env['NEXT_PUBLIC_APP_PLATFORM'] !== 'web') return null;
   const { protocol, origin } = new URL(url, globalThis.location.href);
   return /^https?:$/.test(protocol) && origin !== globalThis.location.origin ? 'anonymous' : null;
@@ -38,7 +52,10 @@ export class HtmlAudioClock implements AudiobookClock {
   #audio: HTMLAudioElement;
   #cors: boolean;
 
-  /** `cors: false` keeps every track in the default request mode (OPDS catalogs). */
+  /**
+   * `cors: false` keeps an outside server's tracks in the default request mode
+   * (OPDS catalogs); the app's own URLs still load with CORS.
+   */
   constructor({ cors = true }: { cors?: boolean } = {}) {
     this.#cors = cors;
     this.#audio = new Audio();
@@ -69,7 +86,7 @@ export class HtmlAudioClock implements AudiobookClock {
 
   async load(url: string, startAt: number): Promise<void> {
     const rate = this.#audio.playbackRate;
-    this.#audio.crossOrigin = this.#cors ? mediaCrossOrigin(url) : null;
+    this.#audio.crossOrigin = this.#cors || isAppServedMediaUrl(url) ? mediaCrossOrigin(url) : null;
     this.#audio.src = url;
     this.#audio.load();
     this.#audio.playbackRate = rate; // src reset clears rate on some engines
