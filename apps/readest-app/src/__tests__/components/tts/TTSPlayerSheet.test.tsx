@@ -932,6 +932,40 @@ describe('TTSPlayerSheet', () => {
     expect(viewSettings['ttsUseNarration']).toBe(false);
   });
 
+  // A Drive copy's audiobook: one narration voice per narrator edition.
+  const driveNarrationGroups = [
+    {
+      id: 'media-overlay',
+      name: 'Narration',
+      voices: [
+        { id: 'media-overlay:ed-one', name: 'Narrator One', lang: 'en' },
+        { id: 'media-overlay:ed-two', name: 'Narrator Two', lang: 'en' },
+      ],
+    },
+    ...voiceGroups,
+  ];
+
+  test('offline audio row is hidden while a Drive narrator is playing', async () => {
+    const props = makeProps({
+      downloads: makeDownloads(),
+      onGetVoices: vi.fn().mockResolvedValue(driveNarrationGroups),
+      onGetVoiceId: vi.fn().mockReturnValue('media-overlay:ed-one'),
+    });
+    render(<TTSPlayerSheet {...props} />);
+    expect(await waitFor(() => screen.getByText('Narrator One'))).toBeTruthy();
+    expect(screen.queryByLabelText('Offline Audio')).toBeNull();
+  });
+
+  test('choosing a Drive narrator records the per-book narration preference', async () => {
+    const props = makeProps({ onGetVoices: vi.fn().mockResolvedValue(driveNarrationGroups) });
+    render(<TTSPlayerSheet {...props} />);
+    fireEvent.click(screen.getByLabelText('Voice'));
+    fireEvent.click(await waitFor(() => screen.getByText('Narrator Two')));
+
+    expect(viewSettings['ttsVoice']).toBe('media-overlay:ed-two');
+    expect(viewSettings['ttsUseNarration']).toBe(true);
+  });
+
   test('a book without narration never writes the narration preference', async () => {
     const props = makeProps();
     render(<TTSPlayerSheet {...props} />);

@@ -1,6 +1,6 @@
 import { FoliateView, ViewTTS } from '@/types/view';
 import { AppService } from '@/types/system';
-import type { PageInfo, PairedAudiobook } from '@/types/book';
+import type { PageInfo, PairedAudiobook, PairedAudiobookDriveSource } from '@/types/book';
 import { SectionItem } from '@/libs/document';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { transformTTSSectionDocument } from './transformDoc';
@@ -53,9 +53,19 @@ import {
   MediaOverlayClient,
   MediaOverlaySection,
   MediaOverlayTTS,
-  MEDIA_OVERLAY_VOICE_ID,
   paragraphRangeOf,
 } from './mediaOverlay';
+import {
+  driveEditionOfVoiceId,
+  driveNarrationVoiceId,
+  isDriveSyncFailed,
+  isNarrationVoiceId,
+  markDriveSyncFailed,
+  rangeForSentence,
+  sentenceIdAtMark,
+  withDriveEdition,
+} from './driveNarration';
+import { displayName as driveDisplayName } from '@/services/driveLibrary/metadata';
 import {
   adjacentAudioChapter,
   findPairedAudiobookSection,
@@ -295,6 +305,9 @@ export class TTSController extends EventTarget {
   #mediaOverlaySection: MediaOverlaySection | null = null;
   #useNarration = true;
   #pairedAudiobook: PairedAudiobook | null = null;
+  // Keeps the media proxy's Drive token fresh while a Drive narration source
+  // is attached; its stop, or null.
+  #stopDriveRegrant: (() => void) | null = null;
 
   ttsLang: string = '';
   ttsRate: number = 1.0;
@@ -644,6 +657,7 @@ export class TTSController extends EventTarget {
     // per-book `ttsUseNarration` opt-out (set when the reader picks a synthetic
     // voice for this book) is what overrides it. Deliberately last, so it wins
     // over the globally remembered preferred client.
+    if (this.useNarration) await this.#loadDriveSync();
     if (this.narrationAvailable) {
       this.#attachNarrationSource(this.view.book);
       if (this.useNarration && (await this.ttsMediaOverlayClient.init())) {
@@ -682,6 +696,12 @@ export class TTSController extends EventTarget {
   }
 
   #pairedAudiobookAvailable(book: FoliateView['book'] | null | undefined): boolean {
+    const source = this.#pairedAudiobook?.source;
+    if (source?.kind === 'gdrive') {
+      // Its sections are known once the sync data loads (#loadDriveSync), on
+      // the first narration request. Unsynced editions are not narrated yet.
+      return !!(this.appService && book && this.#driveEditionSynced(source));
+    }
     return !!(
       this.appService &&
       book &&
@@ -694,10 +714,79 @@ export class TTSController extends EventTarget {
     return this.#pairedAudiobookAvailable(book);
   }
 
+  #driveEditionSynced(source: PairedAudiobookDriveSource): boolean {
+    const narrator = source.narrators.find((n) => n.editionKey === source.editionKey);
+    return !!narrator?.synced && !isDriveSyncFailed(source.folderId, source.editionKey);
+  }
+
+  // A Drive narration's sync data, loaded on the first narration request and
+  // kept for the app session. A failure leaves the edition unsynced.
+  async #loadDriveSync(): Promise<void> {
+    const source = this.#pairedAudiobook?.source;
+    if (source?.kind !== 'gdrive' || !this.#driveEditionSynced(source)) return;
+    let loaded = false;
+    try {
+      const { loadDriveSync } = await import('@/services/driveLibrary/narration');
+      loaded = await loadDriveSync(source.folderId, source.editionKey);
+    } catch (err) {
+      console.warn('[TTS] Drive narration unavailable', err);
+    }
+    if (!loaded) markDriveSyncFailed(source.folderId, source.editionKey);
+  }
+
+  #startDriveRegrant(): void {
+    if (this.#stopDriveRegrant) return;
+    // Claimed synchronously so a second attach doesn't start another.
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    this.#stopDriveRegrant = () => {
+      cancelled = true;
+      stop?.();
+    };
+    void import('@/services/driveLibrary/narration')
+      .then(({ startNarrationRegrantTimer }) => {
+        if (!cancelled) stop = startNarrationRegrantTimer();
+      })
+      .catch((err) => console.warn('[TTS] Drive regrant timer unavailable', err));
+  }
+
+  #stopDriveRegrantTimer(): void {
+    this.#stopDriveRegrant?.();
+    this.#stopDriveRegrant = null;
+  }
+
+  #attachDriveSource(source: PairedAudiobookDriveSource, narrator: string | undefined): void {
+    this.ttsMediaOverlayClient.attachSource({
+      ...(narrator ? { narrator } : {}),
+      textHighlight: this.#driveEditionSynced(source),
+      voices: source.narrators
+        .filter((n) => n.synced && !isDriveSyncFailed(source.folderId, n.editionKey))
+        .map((n) => ({
+          id: driveNarrationVoiceId(n.editionKey),
+          name: driveDisplayName(n.narrator),
+        })),
+      voiceId: driveNarrationVoiceId(source.editionKey),
+      resolveUrl: async (href) => {
+        this.#startDriveRegrant();
+        const { driveNarrationUrl } = await import('@/services/driveLibrary/narration');
+        return await driveNarrationUrl(source.folderId, source.editionKey, href);
+      },
+      loadBlob: async () => {
+        throw new Error('Drive audio streams only');
+      },
+    });
+    this.#startDriveRegrant();
+  }
+
   #attachNarrationSource(book: FoliateView['book']): void {
+    if (this.#pairedAudiobook?.source?.kind !== 'gdrive') this.#stopDriveRegrantTimer();
     if (this.#usesPairedAudiobook(book) && this.#pairedAudiobook && this.appService) {
       const narrator = this.#pairedAudiobook.narrator;
       const source = this.#pairedAudiobook.source;
+      if (source?.kind === 'gdrive') {
+        this.#attachDriveSource(source, narrator);
+        return;
+      }
       if (source?.kind === 'audiobookshelf') {
         // Streamed from the server: the tracks resolve to URLs carrying the
         // live token, and there is no blob to fall back to. Loaded on demand
@@ -1030,10 +1119,13 @@ export class TTSController extends EventTarget {
   // differently, so the instance itself has to be replaced. The reading
   // position is carried across when the range still anchors in the new source's
   // document.
-  async #rebuildTextSource(): Promise<void> {
+  // A `seed` picks the position in the rebuilt section instead (null: its start).
+  async #rebuildTextSource(
+    seed?: (section: MediaOverlaySection | null) => Range | null,
+  ): Promise<void> {
     const sectionIndex = this.#ttsSectionIndex;
     if (sectionIndex < 0) return;
-    const lastRange = this.#getTts()?.getLastRange();
+    const previousRange = this.#getTts()?.getLastRange();
     this.#tts = null;
     if (this.#attached) this.view.tts = null;
     this.#ttsSectionIndex = -1;
@@ -1041,6 +1133,7 @@ export class TTSController extends EventTarget {
     this.#timelineSectionIndex = -1;
     this.#currentSentenceIndex = -1;
     if (!(await this.#initTTSForSection(sectionIndex))) return;
+    const lastRange = seed ? seed(this.#mediaOverlaySection) : previousRange;
     if (!lastRange) return;
     try {
       this.#getTts()?.from(lastRange);
@@ -2523,13 +2616,50 @@ export class TTSController extends EventTarget {
     return voicesGroups;
   }
 
+  // Moves a Drive narration to the edition `voiceId` names, loading its sync
+  // data and re-attaching its source. Returns where the rebuilt section should
+  // resume (the sentence playing now, else the section start), or null when
+  // the voice is not another Drive narrator.
+  async #switchDriveEdition(
+    voiceId: string,
+  ): Promise<((section: MediaOverlaySection | null) => Range | null) | null> {
+    const editionKey = driveEditionOfVoiceId(voiceId);
+    const current = this.#pairedAudiobook;
+    if (!editionKey || current?.source?.kind !== 'gdrive') return null;
+    if (current.source.editionKey === editionKey) return null;
+    const next = withDriveEdition(current, editionKey);
+    if (!next) return null;
+    const sentenceId = this.narrationActive
+      ? sentenceIdAtMark(this.#mediaOverlaySection, this.#lastSetMark?.name)
+      : null;
+    this.#pairedAudiobook = next;
+    await this.#loadDriveSync();
+    if (!this.narrationAvailable) {
+      // Its sync data did not load: stay with the narrator that works.
+      this.#pairedAudiobook = current;
+      return null;
+    }
+    if (this.#attached) this.#attachNarrationSource(this.view.book);
+    const lastRange = this.#getTts()?.getLastRange() ?? null;
+    return (section) => (sentenceId ? rangeForSentence(section, sentenceId) : lastRange);
+  }
+
   async setVoice(voiceId: string, lang: string) {
     this.state = 'setvoice-paused';
     this.#withdrawPreloads();
 
+    // Another Drive narrator: the same pairing narrated by its edition.
+    const seed = await this.#switchDriveEdition(voiceId);
+    // A session started on a synthetic voice has not loaded the sync data yet.
+    if (isNarrationVoiceId(voiceId)) await this.#loadDriveSync();
+
     // Switching into or out of narration changes the mark source, not just the
     // engine: the current section's TTS instance has to be rebuilt.
-    const wantsNarration = voiceId === MEDIA_OVERLAY_VOICE_ID && this.narrationAvailable;
+    const wantsNarration = isNarrationVoiceId(voiceId) && this.narrationAvailable;
+    if (wantsNarration && seed && this.narrationActive) {
+      this.ttsMediaOverlayClient.invalidatePlayback();
+      await this.#rebuildTextSource(seed);
+    }
     if (wantsNarration !== this.narrationActive) {
       // Edge/native share the iOS playout AVPlayer with Media Overlay. Leaving
       // narration (or returning after Edge aborted it) must drop the cached
@@ -2538,7 +2668,7 @@ export class TTSController extends EventTarget {
       this.#useNarration = wantsNarration;
       if (wantsNarration) await this.ttsMediaOverlayClient.init();
       this.ttsClient = wantsNarration ? this.ttsMediaOverlayClient : this.ttsWebClient;
-      await this.#rebuildTextSource();
+      await this.#rebuildTextSource(seed ?? undefined);
     }
     if (wantsNarration) {
       await this.ttsMediaOverlayClient.setRate(this.ttsRate);
@@ -2948,6 +3078,7 @@ export class TTSController extends EventTarget {
 
   async shutdown() {
     stopAudioKeepAlive();
+    this.#stopDriveRegrantTimer();
     await this.stop();
     // A controller replaced by a newer session leaves that session's text
     // and highlights on the shared view alone.

@@ -23,6 +23,9 @@ export interface NarrationPar {
   audioHref: string;
   clipBegin: number;
   clipEnd: number;
+  // The stalign sentence a Drive narration par plays, so switching narrator can
+  // resume at the same sentence. Unset for SMIL and chapter-level pars.
+  sentenceId?: string;
 }
 
 export type NarrationTextTiming = 'exact' | 'approximate';

@@ -24,7 +24,7 @@ import { RiForward30Line, RiReplay15Line, RiVoiceAiFill } from 'react-icons/ri';
 import { TbArrowBarToRight } from 'react-icons/tb';
 import { useAppRouter } from '@/hooks/useAppRouter';
 import { TTSVoice, TTSVoicesGroup } from '@/services/tts';
-import { MEDIA_OVERLAY_VOICE_ID } from '@/services/tts/mediaOverlay';
+import { isNarrationVoiceId } from '@/services/tts/driveNarration';
 import type { TTSLoopState } from '@/services/tts/TTSController';
 import { saveViewSettings } from '@/helpers/settings';
 import { useEnv } from '@/context/EnvContext';
@@ -288,9 +288,9 @@ const TTSPlayerSheet = ({
   // Books with recorded narration expose it as a voice; while it is playing
   // there is nothing to pre-download, since the audio ships with the book.
   const hasNarrationVoice = voiceGroups.some((group) =>
-    group.voices.some((voice) => voice.id === MEDIA_OVERLAY_VOICE_ID),
+    group.voices.some((voice) => isNarrationVoiceId(voice.id)),
   );
-  const isNarrating = selectedVoice === MEDIA_OVERLAY_VOICE_ID;
+  const isNarrating = isNarrationVoiceId(selectedVoice);
 
   // Fresh open: land on the main view with current rate/voice.
   useEffect(() => {
@@ -383,7 +383,7 @@ const TTSPlayerSheet = ({
     // synthetic voice; ttsVoice alone can't say, since it inherits the global
     // default. Only written for books that offer narration at all.
     if (hasNarrationVoice) {
-      vs.ttsUseNarration = voice === MEDIA_OVERLAY_VOICE_ID;
+      vs.ttsUseNarration = isNarrationVoiceId(voice);
     }
     setViewSettings(bookKey, vs);
     setView('main');

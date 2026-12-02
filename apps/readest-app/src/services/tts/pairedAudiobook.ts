@@ -1,6 +1,13 @@
 import type { BookDoc, TOCItem } from '@/libs/document';
 import { collectAudiobookTextChapters } from '@/services/audiobook/mapping';
-import type { AudiobookChapter, AudiobookFile, PairedAudiobook } from '@/types/book';
+import { alignSection } from '@/services/stalign/align';
+import type {
+  AudiobookChapter,
+  AudiobookFile,
+  PairedAudiobook,
+  PairedAudiobookDriveSource,
+} from '@/types/book';
+import { buildDriveSection, driveSyncHref, getDriveSync } from './driveNarration';
 import { MediaOverlaySection, type NarrationPar } from './mediaOverlay/MediaOverlaySection';
 
 interface PairedChapterEntry {
@@ -256,12 +263,29 @@ export const adjacentAudioChapter = (
   return chapters[current - 1] ?? null;
 };
 
+// A Drive narration's sentence runs for one spine section, once its sync data
+// has loaded; none before.
+const driveSectionRuns = (book: BookDoc, source: PairedAudiobookDriveSource, index: number) => {
+  const data = getDriveSync(source.folderId, source.editionKey);
+  const sectionId = book.sections[index]?.id;
+  const href = data && sectionId ? driveSyncHref(data.hrefs, sectionId) : null;
+  if (!data || !href) return null;
+  return { data, href, runs: data.timeline.runs(href) };
+};
+
 export const findPairedAudiobookSection = (
   book: BookDoc,
   association: PairedAudiobook,
   from: number,
   direction: 1 | -1,
 ): number => {
+  const source = association.source;
+  if (source?.kind === 'gdrive') {
+    for (let index = from; index >= 0 && index < book.sections.length; index += direction) {
+      if (driveSectionRuns(book, source, index)?.runs.length) return index;
+    }
+    return -1;
+  }
   const narrated = new Set(
     pairedChapterEntries(book, association).map((entry) => entry.sectionIndex),
   );
@@ -278,6 +302,13 @@ export const loadPairedAudiobookSection = (
   doc: Document,
   lang: string,
 ): MediaOverlaySection | null => {
+  const source = association.source;
+  if (source?.kind === 'gdrive') {
+    const found = driveSectionRuns(book, source, sectionIndex);
+    if (!found?.runs.length) return null;
+    const marked = found.data.sections.get(found.href);
+    return buildDriveSection(found.runs, marked ? alignSection(marked, doc) : null, doc, lang);
+  }
   const allToc = collectAudiobookTextChapters(book.toc ?? []);
   const tocInSection = allToc.filter(
     (chapter) => sectionIndexForHref(book, chapter.href) === sectionIndex,

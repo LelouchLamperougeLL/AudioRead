@@ -34,6 +34,7 @@ import { pageBreakFraction } from '@/utils/ttsPageFollow';
 import { getTextSubRange, rangeTextExcludingInert } from '@/services/tts/wordHighlight';
 import { releaseUnblockAudio, ttsMediaBridge, unblockAudio } from '@/services/tts/ttsMediaBridge';
 import { ttsDownloadManager } from '@/services/tts/ttsDownloadManager';
+import { isNarrationVoiceId } from '@/services/tts/driveNarration';
 import {
   asTTSController,
   getBookHashFromKey,
@@ -1079,6 +1080,22 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         // book key here or the per-book audio cache never gets a hash to open.
         ttsController.bookKey = bookKey;
         ttsController.pairedAudiobook = bookData.config?.audiobook;
+        // A Drive copy without a saved pairing is narrated by its folder's
+        // audiobook, built from the scan cache and never saved; an explicitly
+        // saved pairing wins.
+        if (appService && !bookData.config?.audiobook && bookData.book?.driveBook) {
+          try {
+            const { pairedAudiobookForReader } = await import('@/services/driveLibrary/narration');
+            ttsController.pairedAudiobook = await pairedAudiobookForReader(
+              appService,
+              bookData.book,
+              undefined,
+              viewSettings.ttsVoice,
+            );
+          } catch (err) {
+            console.warn('[TTS] Drive narration lookup failed', err);
+          }
+        }
         ttsControllerRef.current = ttsController;
         setTtsController(ttsController);
         ttsSessionManager.claim(bookKey, ttsController, {
@@ -1433,6 +1450,16 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
           await ttsController.start();
         } else {
           await ttsController.setVoice(voice, lang);
+        }
+        // The player sheet records the per-book narration choice only for the
+        // book's own narration voice; a Drive narrator's voice id names its
+        // edition, so record it here. ttsVoice keeps the edition for next time.
+        if (ttsController.pairedAudiobook?.source?.kind === 'gdrive') {
+          const viewSettings = getViewSettings(bookKey);
+          if (viewSettings) {
+            viewSettings.ttsUseNarration = isNarrationVoiceId(voice);
+            setViewSettings(bookKey, viewSettings);
+          }
         }
         syncClientCapabilities();
         // Audio is cached per voice: a running download of this book starts

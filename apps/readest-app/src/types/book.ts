@@ -828,6 +828,21 @@ export interface PairedAudiobookBookOrbitSource {
   }[];
 }
 
+/**
+ * A Google Drive library audiobook narrating a Drive copy of its EPUB. Built at
+ * runtime from the scan cache (never saved into BookConfig.audiobook); the
+ * audio streams through the loopback media proxy, and stalign Sync data, when
+ * the folder has it, times each sentence.
+ */
+export interface PairedAudiobookDriveSource {
+  kind: 'gdrive';
+  folderId: string; // DriveBook.folderId
+  epubKey: string; // the EPUB edition the copy came from
+  editionKey: string; // DriveAudioEdition.key now narrating
+  // Every edition that can narrate this EPUB, in display order.
+  narrators: { editionKey: string; narrator: string; synced: boolean }[];
+}
+
 export interface PairedAudiobook {
   version: 1;
   title?: string;
@@ -836,7 +851,7 @@ export interface PairedAudiobook {
   chapters: AudiobookChapter[];
   mappings: AudiobookChapterMapping[];
   createdAt: number;
-  source?: PairedAudiobookAbsSource | PairedAudiobookBookOrbitSource;
+  source?: PairedAudiobookAbsSource | PairedAudiobookBookOrbitSource | PairedAudiobookDriveSource;
 }
 
 export interface BookDataRecord {

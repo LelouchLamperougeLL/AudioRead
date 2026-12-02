@@ -79,6 +79,20 @@ const regrant = async (): Promise<void> => {
   }
 };
 
+/**
+ * Grants the media proxy the current Drive token and returns its base, for the
+ * reader's Drive narration (driveLibrary/narration.ts). Rejects when signed out.
+ */
+export const grantDriveMediaProxy = async (): Promise<string | null> => {
+  const token = await getGoogleAuth().getAccessToken(MIN_TOKEN_VALIDITY_MS);
+  const base = await grant(token);
+  if (base) grantedToken = token;
+  return base;
+};
+
+/** The check the regrant timer runs, for a timer of the reader's Drive narration. */
+export const regrantDriveMediaProxy = (): Promise<void> => regrant();
+
 /** One timer per process: a new session replaces the last one's. Returns its stop. */
 const startRegrantTimer = (): (() => void) => {
   if (regrantTimer) clearInterval(regrantTimer);

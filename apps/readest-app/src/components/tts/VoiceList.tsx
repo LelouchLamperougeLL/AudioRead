@@ -5,7 +5,7 @@ import { PiSpinner } from 'react-icons/pi';
 import { BoxedList, SettingLabel } from '@/components/settings/primitives';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { VoicePreviewStatus } from '@/hooks/useVoicePreview';
-import { MEDIA_OVERLAY_VOICE_ID } from '@/services/tts/mediaOverlay';
+import { isNarrationVoiceId } from '@/services/tts/driveNarration';
 import type { TTSVoice, TTSVoicesGroup } from '@/services/tts/types';
 import { TTSUtils } from '@/services/tts/TTSUtils';
 import { canPreviewEngine } from '@/services/tts/voicePreview';
@@ -51,7 +51,8 @@ const favoriteKeyOf = (group: TTSVoicesGroup, voice: TTSVoice) =>
 
 // The book's own recording. It leads the list (TTSController.getVoices) and
 // has no heart: its id is the same in every narrated book.
-const isNarration = (voice: TTSVoice) => voice.id === MEDIA_OVERLAY_VOICE_ID;
+// The book's own narration, or one voice per Drive narrator.
+const isNarration = (voice: TTSVoice) => isNarrationVoiceId(voice.id);
 
 // Voices by engine, one boxed list each, filterable by gender, with the
 // favorited ones repeated in a Favorites list above the engines. A row's round
