@@ -19,7 +19,11 @@
 
 import type { BookDoc } from '@/libs/document';
 import type { AppService } from '@/types/system';
-import { BlobAudioClock, HtmlAudioClock } from '@/services/audiobook/AudiobookClock';
+import {
+  BlobAudioClock,
+  HtmlAudioClock,
+  mediaCrossOrigin,
+} from '@/services/audiobook/AudiobookClock';
 import { stubTranslation as _ } from '@/utils/misc';
 import { parseSSMLMarks } from '@/utils/ssml';
 import type { TTSCapabilities, TTSClient, TTSMessageEvent } from '../TTSClient';
@@ -94,6 +98,11 @@ interface ClipRun {
 export interface NarrationAudioSource extends NativeNarrationSource {
   narrator?: string;
   textHighlight?: boolean;
+  // A source with several narrators (a Drive book's audio editions) lists one
+  // voice each, and names the one it plays; otherwise the narration is the one
+  // MEDIA_OVERLAY_VOICE_ID voice.
+  voices?: { id: string; name: string }[];
+  voiceId?: string;
   resolveUrl?: (href: string) => Promise<string | null>;
   // A recording split across several streamable files, timed on one global
   // clock. Takes precedence over the single-file resolvers when it returns
@@ -414,6 +423,9 @@ export class MediaOverlayClient implements TTSClient {
       this.#objectUrl = url;
     }
     const audio = new Audio();
+    // Before the source: the app-served URLs load with CORS so the voice
+    // effects can process them (see mediaCrossOrigin).
+    audio.crossOrigin = mediaCrossOrigin(url);
     audio.src = url;
     // Speed changes must not raise the narrator's pitch.
     audio.preservesPitch = true;
@@ -810,6 +822,9 @@ export class MediaOverlayClient implements TTSClient {
 
   #voices(): TTSVoice[] {
     if (!this.#source) return [];
+    if (this.#source.voices?.length) {
+      return this.#source.voices.map((voice) => ({ ...voice, lang: this.#lang }));
+    }
     return [{ id: MEDIA_OVERLAY_VOICE_ID, name: this.#narratorName(), lang: this.#lang }];
   }
 
@@ -864,7 +879,7 @@ export class MediaOverlayClient implements TTSClient {
   }
 
   getVoiceId(): string {
-    return MEDIA_OVERLAY_VOICE_ID;
+    return this.#source?.voiceId ?? MEDIA_OVERLAY_VOICE_ID;
   }
 
   getSpeakingLang(): string {

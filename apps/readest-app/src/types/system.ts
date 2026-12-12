@@ -87,6 +87,11 @@ export interface SaveLibraryBooksOptions {
    */
   replace?: boolean;
   /**
+   * Book hashes to drop deliberately. The rest of the save keeps the merge
+   * floor, so a stale in-memory library still can't drop other books.
+   */
+  remove?: string[];
+  /**
    * Reject when Android storage permission is denied instead of only logging.
    * Use when subsequent state changes depend on this write having completed.
    */

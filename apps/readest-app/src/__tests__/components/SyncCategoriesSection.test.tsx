@@ -247,28 +247,51 @@ describe('SyncCategoriesSection', () => {
       settings: {
         ...base,
         readestCloud: { enabled: false },
-        googleDrive: { enabled: true },
+        webdav: { enabled: true },
       },
     } as never);
     renderSection('free');
 
     expect(
-      screen.getByText('Paused on Google Drive — upgrade or enable AudioRead Cloud to resume'),
+      screen.getByText('Paused on WebDAV — upgrade or enable AudioRead Cloud to resume'),
     ).toBeTruthy();
     expect(row('Books').closest('li')!.textContent).toContain('Local only');
   });
 
-  test('AudioRead: a stale readestCloud flag does not keep syncing while Google Drive is paused', () => {
+  test('AudioRead: a stale readestCloud flag does not keep syncing while WebDAV is paused', () => {
     useSettingsStore.setState({
-      settings: { ...base, readestCloud: { enabled: true }, googleDrive: { enabled: true } },
+      settings: { ...base, readestCloud: { enabled: true }, webdav: { enabled: true } },
     } as never);
     renderSection('free');
 
     expect(
-      screen.getByText('Paused on Google Drive — upgrade or enable AudioRead Cloud to resume'),
+      screen.getByText('Paused on WebDAV — upgrade or enable AudioRead Cloud to resume'),
     ).toBeTruthy();
     const booksLi = row('Books').closest('li')!.textContent;
     expect(booksLi).toContain('Local only');
-    expect(booksLi).not.toContain('Google Drive');
+    expect(booksLi).not.toContain('WebDAV');
+  });
+
+  test('AudioRead: on a free plan WebDAV pauses but Google Drive keeps syncing', () => {
+    useSettingsStore.setState({
+      settings: {
+        ...base,
+        readestCloud: { enabled: false },
+        webdav: { enabled: true },
+        googleDrive: { enabled: true },
+        syncCategories: { book_data: true },
+      },
+    } as never);
+    renderSection('free');
+
+    expect(
+      screen.getByText('Paused on WebDAV — upgrade or enable AudioRead Cloud to resume'),
+    ).toBeTruthy();
+    for (const label of ['Books', 'Book Data']) {
+      const li = row(label).closest('li')!.textContent;
+      expect(li).toContain('Google Drive');
+      expect(li).not.toContain('WebDAV');
+      expect(li).not.toContain('Local only');
+    }
   });
 });

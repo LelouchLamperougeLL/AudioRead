@@ -136,3 +136,40 @@ describe('tokenEndpoint', () => {
     expect(seenUrl).toBe('https://login.microsoftonline.com/common/oauth2/v2.0/token');
   });
 });
+
+describe('tokenEndpoint: granted scope, id_token and client secret', () => {
+  const ENDPOINT = 'https://oauth2.googleapis.com/token';
+
+  test('requestTokens parses the granted scope and the id_token', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({
+        access_token: 'AT',
+        refresh_token: 'RT',
+        expires_in: 3600,
+        scope: 'openid https://www.googleapis.com/auth/userinfo.email',
+        id_token: 'h.p.s',
+      }),
+    );
+    const tokens = await exchangeCode(
+      { code: 'C', verifier: 'V', clientId: 'cid', redirectUri: 'R', tokenEndpoint: ENDPOINT },
+      fetchFn,
+    );
+    expect(tokens.scope).toBe('openid https://www.googleapis.com/auth/userinfo.email');
+    expect(tokens.idToken).toBe('h.p.s');
+  });
+
+  test('exchangeCode and refreshAccessToken send client_secret only when one is given', async () => {
+    const forms: URLSearchParams[] = [];
+    const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
+      forms.push(new URLSearchParams(init.body as string));
+      return jsonResponse({ access_token: 'AT', expires_in: 3600 });
+    });
+    const exchange = { code: 'C', verifier: 'V', clientId: 'cid', redirectUri: 'R' };
+    await exchangeCode({ ...exchange, clientSecret: 'SECRET', tokenEndpoint: ENDPOINT }, fetchFn);
+    await exchangeCode({ ...exchange, tokenEndpoint: ENDPOINT }, fetchFn);
+    const refresh = { refreshToken: 'RT', clientId: 'cid', tokenEndpoint: ENDPOINT };
+    await refreshAccessToken({ ...refresh, clientSecret: 'SECRET' }, fetchFn);
+    await refreshAccessToken(refresh, fetchFn);
+    expect(forms.map((f) => f.get('client_secret'))).toEqual(['SECRET', null, 'SECRET', null]);
+  });
+});

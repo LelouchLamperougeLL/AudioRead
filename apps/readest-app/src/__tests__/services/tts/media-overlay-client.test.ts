@@ -30,7 +30,17 @@ vi.mock('@/services/audiobook/mediaProxy', () => ({ getMediaFileUrl: mediaFileUr
 class FakeAudio {
   static instances: FakeAudio[] = [];
 
-  src = '';
+  crossOrigin: string | null = null;
+  // The CORS mode in force when `src` was set, which is when a real element fetches.
+  srcCrossOrigin: string | null | undefined;
+  #src = '';
+  get src(): string {
+    return this.#src;
+  }
+  set src(value: string) {
+    this.#src = value;
+    this.srcCrossOrigin = this.crossOrigin;
+  }
   playbackRate = 1;
   preservesPitch = true;
   paused = true;
@@ -229,6 +239,34 @@ describe('MediaOverlayClient capabilities', () => {
     expect(audio().src).toBe('http://asset.localhost/books/ch1.mp3');
     expect(loadBlob).not.toHaveBeenCalled();
     expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  // The voice effects play the element through Web Audio, which outputs
+  // silence for a cross-origin response read without CORS.
+  test('loads an app-served narration URL in CORS mode, before its source', async () => {
+    [section] = await makeSection(WORD_SMIL);
+    client = new MediaOverlayClient({ dispatchSpeakMark: vi.fn() } as unknown as TTSController);
+    await client.init();
+    client.attachSource({
+      loadBlob: async () => new Blob([new Uint8Array(8)]),
+      resolveUrl: async () => 'http://asset.localhost/books/ch1.mp3',
+    });
+    client.setSection(section);
+
+    const iter = client.speak(section.ssmlForBlock(0)!, new AbortController().signal);
+    await iter.next();
+
+    expect(audio().srcCrossOrigin).toBe('anonymous');
+  });
+
+  test('leaves a narration blob in the default request mode', async () => {
+    await setup();
+
+    const iter = client.speak(section.ssmlForBlock(0)!, new AbortController().signal);
+    await iter.next();
+
+    expect(audio().src).toBe('blob:audio');
+    expect(audio().crossOrigin).toBeNull();
   });
 
   // A book's single shared track can be most of the book (900 MB, #6989):

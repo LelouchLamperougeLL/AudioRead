@@ -64,6 +64,11 @@ describe('getBookDataDestinations', () => {
     expect(await ids()).toEqual([]);
   });
 
+  test('keeps Google Drive while the other backends are paused', async () => {
+    gateMock.mockReturnValue({ readest: false, backends: ['webdav', 'gdrive'], paused: true });
+    expect(await ids()).toEqual(['gdrive']);
+  });
+
   test('AudioRead: never adds Readest Cloud, even for an uploaded book', async () => {
     gateMock.mockReturnValue({ readest: true, backends: ['webdav'], paused: false });
     setSettings({ readestCloud: { enabled: true } } as Partial<SystemSettings>);

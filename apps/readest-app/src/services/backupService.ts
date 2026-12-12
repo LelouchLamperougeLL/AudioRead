@@ -82,6 +82,9 @@ export const BACKUP_SETTINGS_BLACKLIST = [
   'notion.lastSyncedAt',
   'googleDrive.deviceId',
   'googleDrive.lastSyncedAt',
+  // The Google client and Drive library folder are chosen per device.
+  'googleDrive.customClientId',
+  'googleDrive.library',
   'webdav.deviceId',
   'webdav.lastSyncedAt',
   'webdav.providerSelectedAt',

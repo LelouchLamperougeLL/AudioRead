@@ -152,13 +152,19 @@ export interface CloudSyncGate {
   /** Third-party backends the user switched on, in the fixed webdav/gdrive/s3/onedrive/icloud order. */
   backends: FileSyncBackendKind[];
   /**
-   * True when third-party backends are switched on but the plan does not allow
-   * cloud sync. Paused means paused: a paused backend does not sync. Readest
-   * Cloud is unaffected — if it is on it keeps running, because the user asked
-   * for it, not as a silent fallback (#4959).
+   * True when a plan-gated backend is switched on but the plan does not allow
+   * cloud sync. Paused means paused: a paused backend does not sync. Google
+   * Drive is never paused. Readest Cloud is unaffected — if it is on it keeps
+   * running, because the user asked for it, not as a silent fallback (#4959).
    */
   paused: boolean;
 }
+
+/**
+ * AudioRead: Google Drive syncs on every plan (the fork has no accounts or
+ * payments, and Drive is its zero-setup sync); the other backends keep the gate.
+ */
+const isPlanGated = (kind: FileSyncBackendKind): boolean => kind !== 'gdrive';
 
 export const resolveCloudSyncGate = (
   settings: SystemSettings | null | undefined,
@@ -169,18 +175,19 @@ export const resolveCloudSyncGate = (
   return {
     readest: isReadestCloudEnabled(settings),
     backends,
-    paused: backends.length > 0 && !isCloudSyncAllowed(plan, customizationPurchased),
+    paused: backends.some(isPlanGated) && !isCloudSyncAllowed(plan, customizationPurchased),
   };
 };
 
-/** The backends that may actually run right now (empty when paused). */
+/** The gate's backends that may run: all of them, or only the ungated ones while paused. */
+export const activeFileSyncBackends = (gate: CloudSyncGate): FileSyncBackendKind[] =>
+  gate.paused ? gate.backends.filter((kind) => !isPlanGated(kind)) : gate.backends;
+
+/** The backends that may actually run right now. */
 export const getActiveFileSyncBackends = (
   settings: SystemSettings | null | undefined,
   plan?: UserPlan,
-): FileSyncBackendKind[] => {
-  const gate = resolveCloudSyncGate(settings, plan);
-  return gate.paused ? [] : gate.backends;
-};
+): FileSyncBackendKind[] => activeFileSyncBackends(resolveCloudSyncGate(settings, plan));
 
 /**
  * One-time upgrade migration helper (appService migrate20260706): users

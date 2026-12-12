@@ -48,6 +48,7 @@ import { useBookshelfDate } from '@/hooks/useBookshelfDate';
 import { useEnsureSettingsLoaded } from '@/hooks/useEnsureSettingsLoaded';
 import { useEnv } from '@/context/EnvContext';
 import { eventDispatcher } from '@/utils/event';
+import { isDriveCopy } from '@/utils/drive';
 import { getDirFromUILanguage } from '@/utils/rtl';
 import {
   getGlobalBookshelfSort,
@@ -387,7 +388,7 @@ export function BookshelvesEditor({
   const useGlobalSort = selected.useGlobalSort !== false;
   const selectedSort = resolveBookshelfSort(selected, globalSort);
   const books = useMemo(
-    () => library.filter((b) => !b.deletedAt && !isAbsBookOrphaned(b)),
+    () => library.filter((b) => !b.deletedAt && !isDriveCopy(b) && !isAbsBookOrphaned(b)),
     [library, servers, settings],
   );
   const fields = useMemo(() => discoverBookshelfFields(books), [books]);

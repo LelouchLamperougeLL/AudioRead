@@ -8,6 +8,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useQuotaStats } from '@/hooks/useQuotaStats';
 import { useTranslation } from '@/hooks/useTranslation';
 import { debounce } from '@/utils/debounce';
+import { isDriveRecord } from '@/utils/drive';
 import { eventDispatcher } from '@/utils/event';
 import type { BookNote } from '@/types/book';
 import { recordFlow } from '@/services/sync/dataFlow/log';
@@ -320,7 +321,8 @@ export const useFileSync = (bookKey: string) => {
     if (useReaderStore.getState().getViewState(bookKey)?.previewMode) return;
     const config = getConfig(bookKey);
     const book = getBookData(bookKey)?.book;
-    if (!config || !book) return;
+    // Drive library records (stub and downloaded copies) never sync to a provider.
+    if (!config || !book || isDriveRecord(book)) return;
 
     const pushedKinds: FileSyncBackendKind[] = [];
     for (const { kind, engine } of engines) {
@@ -371,7 +373,7 @@ export const useFileSync = (bookKey: string) => {
   const pushBookFileNow = useCallback(async () => {
     if (!isReady) return;
     const book = getBookData(bookKey)?.book;
-    if (!book) return;
+    if (!book || isDriveRecord(book)) return;
     const uploadedKinds: FileSyncBackendKind[] = [];
     for (const { kind, engine } of engines) {
       if (!allowsPush(kind)) continue;
@@ -422,7 +424,7 @@ export const useFileSync = (bookKey: string) => {
   const pushBookCoverNow = useCallback(async () => {
     if (!isReady) return;
     const book = getBookData(bookKey)?.book;
-    if (!book) return;
+    if (!book || isDriveRecord(book)) return;
     for (const { kind, engine } of engines) {
       if (!allowsPush(kind)) continue;
       if (coverSyncedRef.current.has(kind)) continue;
@@ -456,7 +458,7 @@ export const useFileSync = (bookKey: string) => {
     if (!isReady) return false;
     const config = getConfig(bookKey);
     const book = getBookData(bookKey)?.book;
-    if (!config || !book) return false;
+    if (!config || !book || isDriveRecord(book)) return false;
 
     let working = config;
     let applied = false;

@@ -26,6 +26,8 @@ import { addLibrarySearchHistory } from './utils/searchHistory';
 import type { LibrarySearchTarget } from '@/types/book';
 import { navigateToLibrary, navigateToReader } from '@/utils/nav';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
+import { isDriveBook, isDriveCopy } from '@/utils/drive';
+import { purgeDriveCopies } from './utils/driveCopies';
 import { listFormater, markBookDeleted } from '@/utils/book';
 import { getImportErrorMessage } from '@/services/errors';
 import { ingestFile } from '@/services/ingestService';
@@ -141,6 +143,14 @@ import DropIndicator from '@/components/DropIndicator';
 import SettingsDialog from '@/components/settings/SettingsDialog';
 import ModalPortal from '@/components/ModalPortal';
 import TransferQueuePanel from './components/TransferQueuePanel';
+import DriveEditionPicker from './components/DriveEditionPicker';
+import GoogleAccountDialog from '@/components/settings/integrations/GoogleAccountDialog';
+import {
+  canScanDriveLibrary,
+  runDriveLibrarySync,
+} from '@/components/settings/integrations/driveLibraryActions';
+import { mirrorDriveProgress, syncDriveLibrary } from '@/services/driveLibrary/library';
+import { getGoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
 const AUTO_IMPORT_MIN_SIZE_BYTES = 20 * 1024;
@@ -282,6 +292,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const [showImportNovel, setShowImportNovel] = useState(false);
   const [showImportPastedText, setShowImportPastedText] = useState(false);
   const [importMenuAnchor, setImportMenuAnchor] = useState<HTMLElement | null>(null);
+  const [showGoogleAccount, setShowGoogleAccount] = useState(false);
   const [loading, setLoading] = useState(false);
   // Seed from the library store: if we already have books in memory (the
   // common reader → library return path), treat the page as loaded
@@ -382,6 +393,30 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   useClipUrlIngress();
   useWebBrowserDownloads();
   useTransferQueue(libraryLoaded);
+
+  // The Drive library: mirror each Drive book's last-used edition onto its stub,
+  // then rescan (syncDriveLibrary throttles automatic scans itself). Only with a
+  // Google token that can read Drive; never fatal to the page.
+  useEffect(() => {
+    if (!appService || !libraryLoaded || !isTauriAppPlatform()) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const state = await getGoogleConnectionState();
+        if (cancelled || !state.connected || !state.driveReadonly) return;
+        await mirrorDriveProgress(appService).catch((e) =>
+          console.warn('[drive-library] progress mirror failed', e),
+        );
+        if (cancelled) return;
+        await syncDriveLibrary(appService);
+      } catch (e) {
+        console.warn('[drive-library] automatic scan failed', e);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [appService, libraryLoaded]);
 
   const { pullLibrary, pushLibrary } = useBooksSync();
   // Library-scoped auto-sync for the active third-party cloud provider (WebDAV /
@@ -668,6 +703,18 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     return false;
   };
 
+  // Import → Google Drive: scan when Google is connected with drive.readonly (a
+  // missing folder is sent to Settings), else ask for the Google account first
+  // (the prompt scans after it connects).
+  const handleImportFromGoogleDrive = async () => {
+    const state = await getGoogleConnectionState().catch(() => null);
+    if (canScanDriveLibrary(state)) {
+      await runDriveLibrarySync(appService, _);
+    } else {
+      setShowGoogleAccount(true);
+    }
+  };
+
   const handleShowFeeds = () => {
     setShowAddFeed(true);
   };
@@ -892,7 +939,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     ) {
       // Find the group to get its name
       const allGroups = createBookGroups(
-        libraryBooks.filter((b) => !b.deletedAt),
+        libraryBooks.filter((b) => !b.deletedAt && !isDriveCopy(b)),
         groupBy,
       );
       const targetGroup = findGroupById(allGroups, groupId);
@@ -1246,6 +1293,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         // the entire Books/<hash>/ folder (config/nav/cover) — issue #4615.
         if (deleteAction === 'local' || deleteAction === 'both' || deleteAction === 'purge') {
           await appService?.deleteBook(book, deleteAction === 'purge' ? 'purge' : 'local');
+          if (appService && isDriveBook(book)) await purgeDriveCopies(appService, book);
           if (deleteAction === 'both' || deleteAction === 'purge') {
             // The tombstone also bumps `updatedAt`, so it outranks the row's
             // own older page-turn progress in the whole-row sync merge — see
@@ -1331,7 +1379,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const handleMetadataValueClick = (type: 'tag' | 'subject', value: string) => {
     const groupBy = type === 'tag' ? LibraryGroupByType.Tag : LibraryGroupByType.Subject;
     const targetGroup = createBookGroups(
-      libraryBooks.filter((book) => !book.deletedAt),
+      libraryBooks.filter((book) => !book.deletedAt && !isDriveCopy(book)),
       groupBy,
     ).find((item): item is BooksGroup => 'books' in item && item.name === value);
     if (!targetGroup) return;
@@ -1985,6 +2033,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           onImportBookFromNovelUrl={
             isTauriAppPlatform() ? () => setShowImportNovel(true) : undefined
           }
+          onImportFromGoogleDrive={
+            isTauriAppPlatform() ? () => void handleImportFromGoogleDrive() : undefined
+          }
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
           onToggleSelectMode={() => handleSetSelectMode(!isSelectMode)}
@@ -2127,11 +2178,20 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           onImportBookFromNovelUrl={
             isTauriAppPlatform() ? () => setShowImportNovel(true) : undefined
           }
+          onImportFromGoogleDrive={
+            isTauriAppPlatform() ? () => void handleImportFromGoogleDrive() : undefined
+          }
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
         />
       )}
       <NowPlayingBar isSelectMode={isSelectMode} />
+      <DriveEditionPicker onConnect={() => setShowGoogleAccount(true)} />
+      <GoogleAccountDialog
+        isOpen={showGoogleAccount}
+        intent='library'
+        onClose={() => setShowGoogleAccount(false)}
+      />
       {showDetailsBook && (
         <BookDetailModal
           isOpen={!!showDetailsBook}

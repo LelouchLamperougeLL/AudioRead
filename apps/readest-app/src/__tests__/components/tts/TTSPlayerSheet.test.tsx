@@ -865,30 +865,28 @@ describe('TTSPlayerSheet', () => {
     expect(routerPush).not.toHaveBeenCalled();
   });
 
-  test('offline audio row: a free user sees a Premium badge and is not routed anywhere (AudioRead)', () => {
+  // AudioRead has no plans to buy: offline audio is open to everyone.
+  test('offline audio row: a free user has no badge and opens the chapters view (AudioRead)', () => {
     mockQuota.userProfilePlan = 'free';
     const props = makeProps({ downloads: makeDownloads() });
     render(<TTSPlayerSheet {...props} />);
-    expect(screen.getByText('Premium')).toBeTruthy();
-    expect(screen.getByText('Download chapters for offline playback')).toBeTruthy();
+    expect(screen.queryByText('Premium')).toBeNull();
+    expect(screen.getByText('1 of 1 downloaded')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Offline Audio'));
-    // AudioRead has no account or plans page to send the reader to.
+    expect(screen.getByText('chapters-view')).toBeTruthy();
     expect(routerPush).not.toHaveBeenCalled();
-    expect(props.onClose).toHaveBeenCalled();
-    // The premium chapters view must not open for a free user.
-    expect(screen.queryByText('chapters-view')).toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 
-  test('offline audio row: a signed-out user is not routed to sign-in (AudioRead)', () => {
+  test('offline audio row: a signed-out user has no badge and opens the chapters view (AudioRead)', () => {
     mockAuth.user = null;
     mockQuota.userProfilePlan = undefined;
     const props = makeProps({ downloads: makeDownloads() });
     render(<TTSPlayerSheet {...props} />);
-    expect(screen.getByText('Premium')).toBeTruthy();
+    expect(screen.queryByText('Premium')).toBeNull();
     fireEvent.click(screen.getByLabelText('Offline Audio'));
-    // AudioRead has no account or plans page to send the reader to.
+    expect(screen.getByText('chapters-view')).toBeTruthy();
     expect(routerPush).not.toHaveBeenCalled();
-    expect(screen.queryByText('chapters-view')).toBeNull();
   });
 
   // Books with recorded narration (EPUB 3 Media Overlays) surface the narrator
@@ -932,6 +930,40 @@ describe('TTSPlayerSheet', () => {
 
     expect(viewSettings['ttsVoice']).toBe('guy');
     expect(viewSettings['ttsUseNarration']).toBe(false);
+  });
+
+  // A Drive copy's audiobook: one narration voice per narrator edition.
+  const driveNarrationGroups = [
+    {
+      id: 'media-overlay',
+      name: 'Narration',
+      voices: [
+        { id: 'media-overlay:ed-one', name: 'Narrator One', lang: 'en' },
+        { id: 'media-overlay:ed-two', name: 'Narrator Two', lang: 'en' },
+      ],
+    },
+    ...voiceGroups,
+  ];
+
+  test('offline audio row is hidden while a Drive narrator is playing', async () => {
+    const props = makeProps({
+      downloads: makeDownloads(),
+      onGetVoices: vi.fn().mockResolvedValue(driveNarrationGroups),
+      onGetVoiceId: vi.fn().mockReturnValue('media-overlay:ed-one'),
+    });
+    render(<TTSPlayerSheet {...props} />);
+    expect(await waitFor(() => screen.getByText('Narrator One'))).toBeTruthy();
+    expect(screen.queryByLabelText('Offline Audio')).toBeNull();
+  });
+
+  test('choosing a Drive narrator records the per-book narration preference', async () => {
+    const props = makeProps({ onGetVoices: vi.fn().mockResolvedValue(driveNarrationGroups) });
+    render(<TTSPlayerSheet {...props} />);
+    fireEvent.click(screen.getByLabelText('Voice'));
+    fireEvent.click(await waitFor(() => screen.getByText('Narrator Two')));
+
+    expect(viewSettings['ttsVoice']).toBe('media-overlay:ed-two');
+    expect(viewSettings['ttsUseNarration']).toBe(true);
   });
 
   test('a book without narration never writes the narration preference', async () => {

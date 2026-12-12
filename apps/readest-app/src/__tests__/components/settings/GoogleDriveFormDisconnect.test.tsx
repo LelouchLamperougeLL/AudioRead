@@ -43,6 +43,8 @@ vi.mock('@/services/sync/providers/gdrive/googleDriveConnect', () => ({
 }));
 
 import GoogleDriveForm from '@/components/settings/integrations/GoogleDriveForm';
+import { runGoogleDriveDisconnect } from '@/services/sync/providers/gdrive/googleDriveConnect';
+import { eventDispatcher } from '@/utils/event';
 
 const bothEnabled = {
   version: 1,
@@ -81,5 +83,28 @@ describe('GoogleDriveForm disconnect (#5062 regression)', () => {
     expect(useSettingsStore.getState().settings.webdav.enabled).toBe(true);
     // WebDAV's config must also survive untouched (only its own Disconnect tears it down).
     expect(useSettingsStore.getState().settings.webdav.serverUrl).toBe('https://dav.example.com');
+  });
+});
+
+describe('GoogleDriveForm disconnect failure', () => {
+  test('a failing disconnect shows an error toast and keeps the account', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
+    vi.mocked(runGoogleDriveDisconnect).mockRejectedValueOnce(new Error('revoke failed'));
+    render(<GoogleDriveForm />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+
+    await waitFor(() => {
+      expect(dispatch).toHaveBeenCalledWith('toast', {
+        type: 'error',
+        message: 'Failed to disconnect',
+      });
+    });
+    expect(dispatch).not.toHaveBeenCalledWith(
+      'toast',
+      expect.objectContaining({ message: 'Disconnected' }),
+    );
+    expect(useSettingsStore.getState().settings.googleDrive.accountLabel).toBe('alice@example.com');
   });
 });

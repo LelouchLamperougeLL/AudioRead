@@ -1,0 +1,105 @@
+/**
+ * UI actions shared by the Drive library entry points (Import → Google Drive,
+ * the edition picker, the account prompt and the Google Drive settings page).
+ */
+import type { TranslationFunc } from '@/hooks/useTranslation';
+import { syncDriveLibrary, type DriveSyncOutcome } from '@/services/driveLibrary/library';
+import type { GoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
+import { useSettingsStore } from '@/store/settingsStore';
+import type { AppService } from '@/types/system';
+import { eventDispatcher } from '@/utils/event';
+
+/** Settings → Integrations → Google Drive → Google OAuth Client ID. */
+export const openGoogleClientIdPage = (): void => {
+  const { setRequestedPanel, setRequestedSubPage, setSettingsDialogOpen } =
+    useSettingsStore.getState();
+  setRequestedPanel('Integrations');
+  setRequestedSubPage('gdrive-client');
+  setSettingsDialogOpen(true);
+};
+
+/** Settings → Integrations → Google Drive. */
+export const openGoogleDriveSettings = (): void => {
+  const { setRequestedPanel, setRequestedSubPage, setSettingsDialogOpen } =
+    useSettingsStore.getState();
+  setRequestedPanel('Integrations');
+  setRequestedSubPage('gdrive');
+  setSettingsDialogOpen(true);
+};
+
+/**
+ * Import → Google Drive scans straight away when Google is connected with drive.readonly
+ * (a missing folder is routed to Settings by the scan); otherwise it asks for the account first.
+ */
+export const canScanDriveLibrary = (
+  state: Pick<GoogleConnectionState, 'connected' | 'driveReadonly'> | null,
+): boolean => !!state?.connected && state.driveReadonly;
+
+const toast = (type: 'info' | 'success' | 'warning' | 'error', message: string) =>
+  eventDispatcher.dispatch('toast', { type, message, timeout: 4000 });
+
+/** A user-facing line for a scan outcome; null when there is nothing to say. */
+export const describeDriveSyncOutcome = (
+  _: TranslationFunc,
+  outcome: DriveSyncOutcome,
+): { type: 'success' | 'warning' | 'error'; message: string } | null => {
+  switch (outcome.status) {
+    case 'ok':
+      return outcome.hadErrors
+        ? {
+            type: 'warning',
+            message: _('Google Drive library updated. Some folders could not be read.'),
+          }
+        : {
+            type: 'success',
+            message: _('Google Drive library updated: {{count}} books', { count: outcome.books }),
+          };
+    case 'not-connected':
+      return { type: 'warning', message: _('Connect Google Drive to use your Drive library') };
+    case 'needs-drive-access':
+      return {
+        type: 'warning',
+        message: _('Allow AudioRead to see your Google Drive files to use your Drive library'),
+      };
+    case 'not-member':
+      return {
+        type: 'warning',
+        message: _('This Google account no longer has access to the shared library'),
+      };
+    case 'no-folder':
+      return {
+        type: 'warning',
+        message: _('Choose a library folder in Settings → Google Drive'),
+      };
+    case 'cancelled':
+      return null;
+    case 'error':
+      return {
+        type: 'error',
+        message: _('Google Drive scan failed: {{error}}', { error: outcome.message }),
+      };
+  }
+};
+
+/**
+ * A user-started scan: says it started, then reports the outcome. Never throws
+ * (an unfinished service reports as a failed scan).
+ */
+export const runDriveLibrarySync = async (
+  appService: AppService | null | undefined,
+  _: TranslationFunc,
+): Promise<DriveSyncOutcome | null> => {
+  if (!appService) return null;
+  toast('info', _('Scanning Google Drive…'));
+  let outcome: DriveSyncOutcome;
+  try {
+    outcome = await syncDriveLibrary(appService, { force: true });
+  } catch (e) {
+    console.warn('[drive-library] scan failed', e);
+    outcome = { status: 'error', message: e instanceof Error ? e.message : String(e) };
+  }
+  const line = describeDriveSyncOutcome(_, outcome);
+  if (line) toast(line.type, line.message);
+  if (outcome.status === 'no-folder') openGoogleDriveSettings();
+  return outcome;
+};

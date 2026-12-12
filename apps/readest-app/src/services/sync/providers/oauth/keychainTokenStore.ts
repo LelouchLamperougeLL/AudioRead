@@ -1,7 +1,9 @@
 /**
  * OS-keychain refresh-token persistence over the keyed secure-KV bridge, shared
  * by every OAuth provider. Access tokens stay in memory and are reacquired from
- * the persisted refresh token after launch. Keyed by a caller-supplied storage
+ * the persisted refresh token after launch. Next to the refresh token it keeps
+ * the issuing client (id and optional secret) and the granted scopes when the
+ * provider supplies them; entries holding only the refresh token load as before. Keyed by a caller-supplied storage
  * key so each provider owns a distinct slot; `label` names the provider in
  * error/log messages. `load` is fail-soft (a keychain error reads as "not
  * connected"); `save` is fail-loud (the connect flow must know the token did not
@@ -38,7 +40,15 @@ export class KeychainTokenPersistence implements TokenPersistence {
       // both formats and deliberately expires any legacy access token.
       const stored = JSON.parse(res.value) as Partial<TokenSet>;
       if (!stored.refreshToken) return null;
-      return { accessToken: '', refreshToken: stored.refreshToken, expiresAt: 0 };
+      const { clientId, clientSecret, scope } = stored;
+      return {
+        accessToken: '',
+        refreshToken: stored.refreshToken,
+        expiresAt: 0,
+        ...(typeof clientId === 'string' ? { clientId } : {}),
+        ...(typeof clientSecret === 'string' ? { clientSecret } : {}),
+        ...(typeof scope === 'string' ? { scope } : {}),
+      };
     } catch (err) {
       console.warn(`[${this.label}] token load failed`, err);
       return null;
@@ -54,7 +64,13 @@ export class KeychainTokenPersistence implements TokenPersistence {
     }
     const res = await setSecureItem({
       key: this.key,
-      value: JSON.stringify({ refreshToken: tokens.refreshToken }),
+      // Undefined fields drop out, so a provider without them writes {refreshToken}.
+      value: JSON.stringify({
+        refreshToken: tokens.refreshToken,
+        clientId: tokens.clientId,
+        clientSecret: tokens.clientSecret,
+        scope: tokens.scope,
+      }),
     });
     if (!res.success) {
       throw new FileSyncError(

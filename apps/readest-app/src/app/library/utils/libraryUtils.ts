@@ -24,7 +24,8 @@ import type { TranslationFunc } from '@/hooks/useTranslation';
 import { stubTranslation as _ } from '@/utils/misc';
 import { SIZE_PER_LOC, SIZE_PER_TIME_UNIT } from '@/services/constants';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
-import { isAbsOfflineCapable, isAudiobook } from '@/utils/audiobook';
+import { isAbsOfflineCapable } from '@/utils/audiobook';
+import { isDriveCopy, isRemoteStub } from '@/utils/drive';
 
 // Only these pick which view is shown; sort, view and search update it in place.
 const NAVIGATION_PARAMS = ['group', 'shelf', 'groupBy'];
@@ -495,7 +496,8 @@ export const getTimeRemainingMinutes = (
   // seconds] against `duration`, with no pages and no reading pace involved.
   // Running it through the page estimate turned 7h of listening into 446h and
   // floated every audiobook to the top of a time-remaining sort (#6224).
-  if (isAudiobook(book)) {
+  // A Drive stub mirrors an audio position as [seconds, seconds] too.
+  if (isRemoteStub(book)) {
     const total = book.duration ?? 0;
     const secondsLeft = total - (book.progress?.[0] ?? 0);
     if (!(secondsLeft > 0)) return undefined;
@@ -747,7 +749,7 @@ export const createBookSorter =
 export const selectRecentShelfBooks = (books: Book[], count: number): Book[] => {
   const byRecency = createBookSorter(LibrarySortByType.Updated, '');
   return books
-    .filter(isCurrentlyReadingBook)
+    .filter((book) => !isDriveCopy(book) && isCurrentlyReadingBook(book))
     .sort((a, b) => -byRecency(a, b))
     .slice(0, count);
 };

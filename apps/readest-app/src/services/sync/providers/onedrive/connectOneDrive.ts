@@ -3,7 +3,7 @@
  * persist the token, and resolve the account label. Kept free of platform
  * specifics (the OAuth runner and the fully-built {@link OAuthClientConfig} are
  * injected) so it is unit-testable and shared by every platform's connect
- * button. Mirrors `gdrive/connectGoogleDrive.ts`.
+ * button. Mirrors `gdrive/googleConnection.ts`.
  */
 import { createOneDriveAuth } from './onedriveAuth';
 import type { FetchFn } from './OneDriveProvider';

@@ -184,7 +184,9 @@ export const splitLibraryOpenIds = (
   }
   const readerIds = ids.filter((id) => {
     const book = lookup(id);
-    return !book || !isAudiobook(book);
+    // The reader opens neither an audiobook nor a Drive stub (isRemoteStub in
+    // utils/drive, inlined here because that module imports this one).
+    return !book || !(isAudiobook(book) || book.format === 'GDRIVE');
   });
   return { audiobookHash: null, readerIds, droppedAudiobooks: readerIds.length < ids.length };
 };

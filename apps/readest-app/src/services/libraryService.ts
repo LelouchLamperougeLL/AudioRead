@@ -53,10 +53,11 @@ export async function saveLibraryBooks(
   // tombstones), but it must never silently drop a book that exists on disk.
   // This stops a stale or partially-loaded in-memory library (e.g. the
   // cold-start "Open with" race) from wiping library.json. Deliberate removals
-  // must go through `{ replace: true }`.
+  // must go through `{ remove }` (named hashes) or `{ replace: true }`.
   const existing = await safeLoadJSON<Book[]>(fs, getLibraryFilename(), 'Books', []);
   const merged = new Map<string, Book>();
   for (const book of existing) merged.set(book.hash, book);
   for (const book of incoming) merged.set(book.hash, book); // incoming wins per hash
+  for (const hash of options?.remove ?? []) merged.delete(hash);
   await safeSaveJSON(fs, getLibraryFilename(), 'Books', Array.from(merged.values()));
 }

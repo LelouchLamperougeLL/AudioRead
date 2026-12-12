@@ -8,6 +8,8 @@ import { hasFileSyncMirror, useMakeBookAvailable } from '@/hooks/useMakeBookAvai
 import { eventDispatcher } from '@/utils/event';
 import { navigateToReader, showReaderWindow } from '@/utils/nav';
 import { isAbsEbook, isAudiobook } from '@/utils/audiobook';
+import { isDriveBook } from '@/utils/drive';
+import { useDrivePickerStore } from '@/store/drivePickerStore';
 
 interface UseOpenBookOptions {
   setLoading: Dispatch<SetStateAction<boolean>>;
@@ -33,6 +35,12 @@ export const useOpenBook = ({ setLoading, handleBookDownload }: UseOpenBookOptio
 
   const openBook = useCallback(
     async (book: Book, cfi?: string, options?: { highlightSearchResult?: boolean }) => {
+      // A Drive library book has editions (EPUBs and audio) rather than one
+      // file: the edition picker chooses between the reader and the player.
+      if (isDriveBook(book)) {
+        useDrivePickerStore.getState().open(book);
+        return;
+      }
       // A streaming audiobook has no local file and no document loader path -
       // it opens in the full-screen player instead of the reader. Short-circuit
       // before any of the file-availability logic below, which assumes a real

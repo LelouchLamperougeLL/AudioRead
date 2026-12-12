@@ -25,7 +25,9 @@ export type BookFormat =
   // Streaming audiobook from an OPDS catalog; filePath is opdsaudio://<encoded entry> (#6224)
   | 'OPDSAUDIO'
   // Streaming audiobook from BookOrbit's audiobook API; filePath is bookorbit://<bookId> (#6224)
-  | 'BOOKORBIT';
+  | 'BOOKORBIT'
+  // A Google Drive library book (EPUB and/or audio editions); filePath is gdrive://<bookFolderId>
+  | 'GDRIVE';
 export type BookNoteType = 'bookmark' | 'annotation' | 'excerpt' | 'notebook' | 'ink';
 export type ReadingStatus = 'unread' | 'reading' | 'finished' | 'abandoned';
 export type HighlightStyle = 'highlight' | 'underline' | 'squiggly';
@@ -186,6 +188,8 @@ export interface Book {
   // metadata), so a page-turn that wins whole-row LWW on updatedAt cannot
   // clobber a metadata edit (mirrors readingStatusUpdatedAt / coverUpdatedAt).
   metadataUpdatedAt?: number | null;
+  /** A downloaded Google Drive EPUB edition: the hash of its GDRIVE book (hidden from the shelf). */
+  driveBook?: string;
 }
 
 export interface BookGroupType {
@@ -824,6 +828,21 @@ export interface PairedAudiobookBookOrbitSource {
   }[];
 }
 
+/**
+ * A Google Drive library audiobook narrating a Drive copy of its EPUB. Built at
+ * runtime from the scan cache (never saved into BookConfig.audiobook); the
+ * audio streams through the loopback media proxy, and stalign Sync data, when
+ * the folder has it, times each sentence.
+ */
+export interface PairedAudiobookDriveSource {
+  kind: 'gdrive';
+  folderId: string; // DriveBook.folderId
+  epubKey: string; // the EPUB edition the copy came from
+  editionKey: string; // DriveAudioEdition.key now narrating
+  // Every edition that can narrate this EPUB, in display order.
+  narrators: { editionKey: string; narrator: string; synced: boolean }[];
+}
+
 export interface PairedAudiobook {
   version: 1;
   title?: string;
@@ -832,7 +851,7 @@ export interface PairedAudiobook {
   chapters: AudiobookChapter[];
   mappings: AudiobookChapterMapping[];
   createdAt: number;
-  source?: PairedAudiobookAbsSource | PairedAudiobookBookOrbitSource;
+  source?: PairedAudiobookAbsSource | PairedAudiobookBookOrbitSource | PairedAudiobookDriveSource;
 }
 
 export interface BookDataRecord {

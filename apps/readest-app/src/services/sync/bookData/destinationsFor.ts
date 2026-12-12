@@ -1,6 +1,6 @@
 import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
-import { resolveCloudSyncGate } from '@/services/sync/cloudSyncProvider';
+import { activeFileSyncBackends, resolveCloudSyncGate } from '@/services/sync/cloudSyncProvider';
 import { createFileSyncProvider } from '@/services/sync/file/providerRegistry';
 import { isSyncCategoryEnabled } from '@/services/sync/syncCategories';
 import { getUserID } from '@/utils/access';
@@ -11,7 +11,7 @@ import type { BookDataDestination } from './types';
 
 /**
  * Where a book's data syncs right now: every enabled file-sync backend
- * (unless the plan has them paused, #4959), and Readest Cloud when Books sync
+ * (Google Drive always; the others unless the plan has them paused, #4959), and Readest Cloud when Books sync
  * runs through it and the book may be uploaded there. `uploadedAt` only rules
  * out a local book: it is also set for a book a file-sync backend holds, so the
  * Readest Cloud destination checks for the book file itself. Empty with the
@@ -30,11 +30,9 @@ export const getBookDataDestinations = async (
   if (gate.readest && isSyncCategoryEnabled('book') && book?.uploadedAt && (await getUserID())) {
     destinations.push(createReadestCloudDestination(appService));
   }
-  if (!gate.paused) {
-    for (const backend of gate.backends) {
-      const provider = await createFileSyncProvider(backend, settings).catch(() => null);
-      if (provider) destinations.push(createFileSyncDestination(backend, provider));
-    }
+  for (const backend of activeFileSyncBackends(gate)) {
+    const provider = await createFileSyncProvider(backend, settings).catch(() => null);
+    if (provider) destinations.push(createFileSyncDestination(backend, provider));
   }
   return destinations;
 };

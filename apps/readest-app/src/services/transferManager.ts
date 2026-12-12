@@ -11,7 +11,8 @@ import { isSyncCategoryEnabled } from '@/services/sync/syncCategories';
 import { TranslationFunc } from '@/hooks/useTranslation';
 import { createProgressThrottle, ProgressHandler, ProgressPayload } from '@/utils/transfer';
 import { eventDispatcher } from '@/utils/event';
-import { isAbsOfflineCapable, isAudiobook } from '@/utils/audiobook';
+import { isAbsOfflineCapable } from '@/utils/audiobook';
+import { isRemoteStub } from '@/utils/drive';
 import { getTransferMessages } from './transferMessages';
 
 const TRANSFER_QUEUE_KEY = 'readest_transfer_queue';
@@ -184,8 +185,8 @@ class TransferManager {
       return null;
     }
 
-    // ABS books stream from the server; there is no local file to upload.
-    if (isAudiobook(book)) return null;
+    // Remote stubs (audiobooks, Drive books) have no local file to upload.
+    if (isRemoteStub(book)) return null;
 
     // Readest Cloud storage is not written to while a third-party
     // provider is selected. Before settings hydrate the entry is queued
@@ -214,8 +215,8 @@ class TransferManager {
       return null;
     }
 
-    // ABS books stream from the server; there is no cloud file to download.
-    if (isAudiobook(book)) return null;
+    // Remote stubs (audiobooks, Drive books) have no cloud file to download.
+    if (isRemoteStub(book)) return null;
 
     const store = useTransferStore.getState();
 

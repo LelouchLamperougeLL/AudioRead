@@ -1,31 +1,28 @@
 /**
- * Assemble a ready-to-use Google Drive {@link FileSyncProvider} from the pieces
- * built in this folder: the env-baked OAuth client id, a CSP-bypassing native
- * `fetch`, the keychain token store, and the single-flight
- * {@link createGoogleDriveAuth}.
+ * Assemble a ready-to-use Google Drive {@link FileSyncProvider}: on native, the
+ * shared Google token source ({@link getGoogleAuth}) over the keychain and a
+ * CSP-bypassing native `fetch`; on web, the redirect-flow token.
  *
- * Returns `null` when Drive cannot run here — no client id baked into the build,
- * or no secure token storage (web, or a Tauri keychain that failed to probe).
- * Callers treat `null` as "this backend is unavailable" rather than surfacing a
- * half-built provider that would fail on first use.
+ * Returns `null` when Drive sync cannot run here — no client that can refresh
+ * the token, no secure token storage (a Tauri keychain that failed to probe),
+ * or a stored grant known to lack drive.file. Callers treat `null` as "this
+ * backend is unavailable" rather than surfacing a half-built provider that
+ * would fail on first use.
  */
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import type { FileSyncProvider } from '@/services/sync/file/provider';
 import { createGoogleDriveProvider, type FetchFn } from './GoogleDriveProvider';
-import { createGoogleDriveAuth } from './googleDriveAuth';
 import { WebDriveAuth } from './WebDriveAuth';
 import { createDriveTokenPersistence } from './driveTokenStore';
+import {
+  DRIVE_FILE,
+  getGoogleAuth,
+  getGoogleClientId,
+  parseGrantedScopes,
+} from './googleConnection';
 
-/**
- * The AudioRead Google OAuth client id (iOS application type, no secret), baked
- * in at build time via `NEXT_PUBLIC_GOOGLE_CLIENT_ID`. The redirect scheme is
- * derived from this id and must match the `com.googleusercontent.apps.<id>`
- * schemes registered in `tauri.conf.json`. AudioRead never falls back to
- * Readest's Google project: without the variable, Drive sync is unavailable.
- */
-export const getGoogleClientId = (): string | undefined =>
-  process.env['NEXT_PUBLIC_GOOGLE_CLIENT_ID'] || undefined;
+export { getGoogleClientId };
 
 /**
  * Web-type Google OAuth client id for the browser GIS flow, via
@@ -51,15 +48,16 @@ export const buildGoogleDriveProvider = async (): Promise<FileSyncProvider | nul
     return createGoogleDriveProvider(new WebDriveAuth(fetchFn), fetchFn);
   }
 
-  const clientId = getGoogleClientId();
-  if (!clientId) return null;
-
   // No ephemeral fallback for the refresh token: if secure storage is missing,
   // Drive is simply not available here.
   const persistence = await createDriveTokenPersistence();
   if (!persistence) return null;
 
-  const fetchFn = resolveFetch();
-  const auth = createGoogleDriveAuth({ clientId, fetchFn, persistence });
-  return createGoogleDriveProvider(auth, fetchFn);
+  const stored = await persistence.load();
+  // A token stored without a client id was issued by the built-in client.
+  if (!stored?.clientId && !getGoogleClientId()) return null;
+  // A library-only grant (drive.file unticked) cannot sync.
+  if (stored?.scope && !parseGrantedScopes(stored.scope).has(DRIVE_FILE)) return null;
+
+  return createGoogleDriveProvider(getGoogleAuth(), resolveFetch());
 };

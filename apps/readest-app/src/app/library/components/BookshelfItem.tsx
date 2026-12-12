@@ -13,7 +13,7 @@ import { openExternalUrl } from '@/utils/open';
 import { getBookGoodreadsQuery, getGoodreadsSearchUrl } from '@/utils/goodreads';
 import { getOSPlatform } from '@/utils/misc';
 import { getBookPageCount, getSeriesIndex } from '@/utils/book';
-import { isAudiobook } from '@/utils/audiobook';
+import { isRemoteStub } from '@/utils/drive';
 import { throttle } from '@/utils/throttle';
 import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
 import { FILE_REVEAL_LABELS, FILE_REVEAL_PLATFORMS } from '@/utils/os';
@@ -467,7 +467,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       ? getSeriesIndex(item.metadata?.seriesIndex)
       : undefined;
   const pageCount =
-    showPageCount && 'format' in item && !isAudiobook(item) ? getBookPageCount(item) : undefined;
+    showPageCount && 'format' in item && !isRemoteStub(item) ? getBookPageCount(item) : undefined;
   const itemDataAttrs =
     'format' in item ? { 'data-book-hash': item.hash } : { 'data-group-name': item.name };
 

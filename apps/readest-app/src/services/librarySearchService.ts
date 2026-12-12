@@ -10,6 +10,7 @@ import type {
 import type { DatabaseService } from '@/types/database';
 import type { AppService } from '@/types/system';
 import type { ClosableFile } from '@/utils/file';
+import { isRemoteStub } from '@/utils/drive';
 import { findContainsMatches } from '@/utils/containsSearch';
 import { findFuzzyMatches, MAX_FUZZY_QUERY_LENGTH } from '@/utils/fuzzySearch';
 import type { LibrarySearchWorkerMatch } from '@/utils/librarySearchWorkerProtocol';
@@ -621,6 +622,12 @@ export async function* searchLibraryBooks(
     const ownsIndexDb = !options.session;
     try {
       yield { type: 'book-started', book, bookIndex, totalBooks: books.length };
+      // A remote stub (Drive library book, audiobook) has no file to search.
+      if (isRemoteStub(book)) {
+        skippedBooks++;
+        yield { type: 'book-skipped', book, reason: 'unavailable' };
+        continue;
+      }
       const locale = book.primaryLanguage || 'en';
 
       // Opening (and thereby creating) a search.db is not free, so probe

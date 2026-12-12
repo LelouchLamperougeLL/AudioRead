@@ -4,6 +4,10 @@ import { EnvConfigType, isTauriAppPlatform } from '@/services/environment';
 import { BOOK_UNGROUPED_NAME } from '@/services/constants';
 import { md5Fingerprint } from '@/utils/md5';
 import { isMainAppWindow } from '@/utils/window';
+import { isDriveCopy } from '@/utils/drive';
+
+/** Shown on shelves and listers: not deleted, not a hidden Drive EPUB copy. */
+const isShelfVisible = (book: Book): boolean => !book.deletedAt && !isDriveCopy(book);
 
 interface LibraryState {
   library: Book[]; // might contain deleted books
@@ -117,7 +121,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       library: books,
       libraryLoaded: true,
       hashIndex: buildHashIndex(books),
-      visibleLibrary: books.filter((b) => !b.deletedAt),
+      visibleLibrary: books.filter(isShelfVisible),
       coverThumbnails,
     });
     get().refreshGroups();
@@ -156,7 +160,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     newLibrary[idx] = updatedBook;
     set({
       library: newLibrary,
-      visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
+      visibleLibrary: newLibrary.filter(isShelfVisible),
     });
   },
 
@@ -176,7 +180,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({
       library: newLibrary,
       hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
+      visibleLibrary: newLibrary.filter(isShelfVisible),
     });
     await appService.saveLibraryBooks(newLibrary);
   },
@@ -200,7 +204,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         library,
         libraryLoaded: true,
         hashIndex: buildHashIndex(library),
-        visibleLibrary: library.filter((b) => !b.deletedAt),
+        visibleLibrary: library.filter(isShelfVisible),
       });
     }
 
@@ -208,7 +212,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({
       library: newLibrary,
       hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
+      visibleLibrary: newLibrary.filter(isShelfVisible),
     });
     refreshGroups();
 
