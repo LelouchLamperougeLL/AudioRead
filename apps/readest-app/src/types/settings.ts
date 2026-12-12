@@ -10,6 +10,7 @@ import { ABSServer } from './audiobookshelf';
 import type { CustomTranslator, TranslationPrompt } from './translation';
 import type { CustomTTSService } from './customTTS';
 import type { AISettings } from '@/services/ai/types';
+import type { SoundSettings } from '@/services/soundFx/settings';
 import type { CoverSearchEngine } from '@/services/metadata/coverSearch';
 import type { NotebookTab } from '@/store/notebookStore';
 import type { DictionarySettings, ImportedDictionary } from '@/services/dictionaries/types';
@@ -715,6 +716,12 @@ export interface SystemSettings {
    * replica sync. Future replica kinds add new SyncCategory members.
    */
   syncCategories?: Partial<Record<SyncCategory, boolean>>;
+
+  /**
+   * Sound panel: voice EQ, leveler, boost, mono, skip silence and auto-rewind. Global, shared by every book.
+   * Optional so settings files written before the panel existed load; normalizeSoundSettings fills the defaults.
+   */
+  soundSettings?: SoundSettings;
 
   // Global read settings that apply to the reader page
   globalReadSettings: ReadSettings;
