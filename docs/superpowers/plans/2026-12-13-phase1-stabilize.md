@@ -716,7 +716,7 @@ git commit -m "Give Drive errors a kind and keep raw bodies off the screen" -m "
 - Modify: `apps/readest-app/src/services/driveLibrary/library.ts`:
   - `:45-60`, `DriveSyncOutcome`;
   - `:287-289`, a new gate;
-  - `:311-317`, the scan catch;
+  - `:312-318`, the scan catch;
   - `:340-345`, saves 'partial';
   - `:348-351`, the outer catch.
 - Modify: `apps/readest-app/src/types/settings.ts:341`: the doc comment on `lastScanError`.
@@ -790,7 +790,7 @@ Expected: FAIL.
 In `library.ts`:
 1. Change the 'error' variant of `DriveSyncOutcome` to `{ status: 'error'; kind: DriveErrorKind }`, and add `{ status: 'needs-reconnect' }`.
 2. Add a gate right after the `not-connected` one: `if (connection.needsReconnect) return finish({ status: 'needs-reconnect' });`.
-3. Add this helper and use it in the scan catch (:311-317), after `signal.throwIfAborted()` and a `console.warn('[drive-library] scan failed', error)`:
+3. Add this helper and use it in the scan catch (:312-318), after `signal.throwIfAborted()` and a `console.warn('[drive-library] scan failed', error)`:
    ```ts
    /** Saves the failure's kind and turns it into an outcome. */
    const scanFailed = async (error: unknown): Promise<DriveSyncOutcome> => {
@@ -2745,7 +2745,7 @@ git commit -m "Time out Drive reads and stalled downloads instead of hanging" -m
   - `:237`, the catch in `loadDriveSync`.
 - Modify: `apps/readest-app/src/services/tts/driveNarration.ts:20-40`: add a back-off next to `failedSync`.
 - Modify: `apps/readest-app/src/services/tts/TTSController.ts`:
-  - `:719`, `#driveEditionSynced`;
+  - `:717`, `#driveEditionSynced`;
   - `:724-735`, `#loadDriveSync`;
   - `:762-763`, the voice filter.
 - Test: `narration.test.ts`, `drive-narration-controller.test.ts`, and a new `apps/readest-app/src/__tests__/services/tts/driveNarrationRegistry.test.ts` for the registry.
@@ -2787,8 +2787,8 @@ git commit -m "Back off a Drive narrator after a network error and try the next 
 **Files:**
 - Modify: `apps/readest-app/src/services/tts/TTSController.ts`:
   - the `proxied` closure from Task 2.1, in `#attachDriveSource`;
-  - the error-termination path at `:2164-2178`.
-- Only if decision 9 is yes: `apps/readest-app/src/services/tts/mediaOverlay/MediaOverlayClient.ts:425`, the element path. Decision 9 is needed because SPEC-sound-ui.md:89 keeps this file unchanged.
+  - `#terminate` (:416), when `reason` is `'error'`.
+- Only if decision 9 is yes: `apps/readest-app/src/services/tts/mediaOverlay/MediaOverlayClient.ts:425`, the element path. Decision 9 is needed because the Sound spec keeps this file unchanged: `D:\@Projects\AudioRead-notes\phase2-audio-sound\SPEC-sound-ui.md:89`, outside the repo.
 - Test: `drive-narration-controller.test.ts`, and with decision 9 `media-overlay-client.test.ts`.
 
 **Interfaces:**
@@ -2881,8 +2881,8 @@ git commit -m "Follow pauses and resumes the audiobook player did not start" -m 
 
 **Files:**
 - Modify: `apps/readest-app/src/services/tts/TTSController.ts`:
-  - `#switchDriveEdition` (around :2624-2645);
-  - the voice setter that calls it (`:2650-2680`, where `setPreferredVoice` runs at :2675).
+  - `#switchDriveEdition` (:2623-2645);
+  - `setVoice`, which calls it (:2647-2680; `setPreferredVoice` runs at :2675).
 - Modify: `apps/readest-app/src/app/reader/hooks/useTTSControl.ts:1437`: `handleSetVoice` returns the result.
 - Modify: `apps/readest-app/src/app/reader/components/tts/TTSPlayerSheet.tsx:117` (the `onSetVoice` type) and `:377-381` (`handleSelectVoice`).
 - Test: `drive-narration-controller.test.ts`, `src/__tests__/components/tts/TTSPlayerSheet.test.tsx`
@@ -2893,7 +2893,7 @@ git commit -m "Follow pauses and resumes the audiobook player did not start" -m 
   - on failure, it restores the previous edition and returns `'failed'`;
   - otherwise it returns `'ok'`.
 - `setPreferredVoice` runs only on `'ok'`.
-- The public voice setter returns `Promise<'ok' | 'failed' | 'superseded'>`. `onSetVoice` becomes `(voice, lang, resume?) => Promise<'ok' | 'failed' | 'superseded'> | void`.
+- `setVoice` returns `Promise<'ok' | 'failed' | 'superseded'>`. `onSetVoice` becomes `(voice, lang, resume?) => Promise<'ok' | 'failed' | 'superseded'> | void`.
 - On `'failed'`, `handleSelectVoice` puts the previous voice back (`setSelectedVoice(previous)`, `vs.ttsVoice = previous`), and toasts `_("Couldn't load this narrator from Google Drive.")`. The sheet's layout doesn't change.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -2966,7 +2966,7 @@ The test files are the ones named in R1 for the same module.
 
 ### Task 6.3: A moved or recreated Vault folder is found again (VAULT-04)
 
-- **Files:** `library.ts`, the scan catch in `runDriveSync` (:311-317).
+- **Files:** `library.ts`, the scan catch in `runDriveSync` (:312-318).
 - **Change:** this applies when the connection uses the built-in client (`getGoogleConnectionState().clientSource === 'built-in'`), the scan of the saved root fails with a `DriveApiError` 404 or 403 that is not rate-limited, and this run hasn't retried yet. Then:
   1. run `checkVaultAccess(api, getDefaultVaultFolderId())`;
   2. if it is `ok` and names another folder, save `library.folderId` and `folderName` through `saveLibrarySettings`;
@@ -2994,7 +2994,7 @@ The test files are the ones named in R1 for the same module.
 
 ### Task 6.5: An offline copy still opens when Drive has a newer version (VAULT-12)
 
-- **Files:** `openDriveEpub.ts:316-338`, `editions.ts:55-67`, `DriveEditionPicker.tsx` (the EPUB row's badge).
+- **Files:** `openDriveEpub.ts:42-73`, `editions.ts:55-67` (`findCurrentCopy`), `DriveEditionPicker.tsx` (the EPUB row's badge).
 - **Change:**
   - When there is no current copy, the download fails, and an older copy exists (its record and file are on the device, with a different stamp): open the older copy, with the plain-English toast `Opened the downloaded version; a newer one is on Google Drive.`.
   - The picker shows `_('Update available')` instead of hiding `Offline` for such a copy.
@@ -3009,7 +3009,7 @@ The test files are the ones named in R1 for the same module.
 
 Task 5.3 already added the stall timeout.
 
-- **Files:** `openDriveEpub.ts:335-340`.
+- **Files:** `openDriveEpub.ts:61-64`, the download call.
 - **Change:** on a `DriveTimeoutError` or an `offline` error (`classifyDriveError`), download once more, then fail as today. Streaming to a temporary file is left for later: Task 5.3's stall rule bounds the hang, and the files are a few MB.
 - **Tests:**
   - one stall, then success: opens;
