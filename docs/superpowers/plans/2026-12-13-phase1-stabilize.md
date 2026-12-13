@@ -3167,7 +3167,9 @@ Task 5.3 already added the stall timeout.
 
 **The owner approves this plan first; no task starts before that.** Then choose one of these:
 
-1. **Subagent-driven (recommended).** One fresh subagent per task, with a review between tasks (superpowers:subagent-driven-development). Within a batch the tasks share files, so they run one after another, never in parallel. On this project the work happens on main, with no worktree.
+1. **Subagent-driven (recommended).** One fresh subagent per task, with a review between tasks (superpowers:subagent-driven-development). Within a batch the tasks share files, so they run one after another, never in parallel.
 2. **Inline.** The tasks run in one session with checkpoints (superpowers:executing-plans).
 
 Either way, a batch ships only through its ship task, and each push publishes a release that the owner installs.
+
+**Work on main, with no worktree and no branch.** Both execution skills set up an isolated worktree, and ask for explicit consent before implementation starts on main. The owner's standing rule is that consent: "don't create any extra branches; remove all branches except main. We will edit the main, commit and push." So skip the worktree step. Run every command in the main checkout, `D:\@Projects\AudioRead`, by absolute path, and start any session for this plan there, not in a worktree. A session whose folder is a worktree can't use the Edit and Write tools on the main checkout: the app's worktree guard blocks them.
