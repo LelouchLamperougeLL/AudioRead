@@ -1,6 +1,6 @@
 # AudioRead 2 roadmap: flaws, fixes, UI improvements and new features
 
-**Status:** Draft for the owner's approval, 2026-12-12
+**Status:** Approved by the owner on 2026-12-13, with the answers and new problems in "Your answers (2026-12-13)" below. Drafted 2026-12-12.
 
 ## Summary
 
@@ -27,6 +27,33 @@
 2. **Before installing the new release (v2.0.4), make sure the VAULT_ALLOWLIST secret contains the Google address you sign in with.** If it doesn't, the app silently deletes the same data the next time you open the library (VAULT-M1). GitHub can't show you what a secret holds. If you are not sure, set the secret again with your address and each member's, then run the release workflow before you install.
 
 Fixing these data-loss bugs (VAULT-03, VAULT-M1, VAULT-01, VAULT-02, UI-01) is the first task of Phase 1.
+
+## Your answers (2026-12-13)
+
+You answered the four main questions on 2026-12-13. Here is what changes.
+
+- **This design:** you chose "Approve, plan Phase 1". Phase 1 gets its implementation plan next.
+- **1.x on GitHub:** you chose "Keep them for now". The 1.x releases and tags stay, and the deletion step in section 8 waits.
+- **The phone:** you chose "AudioRead 2.0.x".
+  - The release workflow's 1.5.x updater shim (LEFT-20) can come out now, so it moves into Phase 1.
+  - The 1.x files left in the app's storage still need Clear storage or the one-time cleanup routine (LEFT-21).
+- **The park list.** In your words: "The signing and builds can wait that is not the priority. the priority is the apps functional ability and smoothness - The local M4b/mp3 library and multi-file narration."
+  - **Parked:** Windows code signing (PLAT-17), MSIX or Microsoft Store, and the macOS, Linux and iOS builds.
+  - **Kept, as priorities:** the local M4B/MP3 library (FEAT-14) and synced multi-file narration (FEAT-11). They come after Phase 1's fixes, in Phase 5 unless you move them up.
+  - **Still open:** translations, Android Auto (FEAT-13), the waveform player (FEAT-17), the Drive changes list (FEAT-19), the daily goal (FEAT-20), the in-app aligner (FEAT-21), the HTTP limits (PLAT-25) and the player touch targets (UI-19). You asked for a plain explanation of each before choosing.
+
+### Problems you reported on 2026-12-13 (all join Phase 1)
+
+1. "the app dont scan googledrive on start automatically."
+   - The library only scans on start when the last scan is more than 12 hours old.
+   - While the Google sign-in is expired, that scan also fails without any message (VAULT-01).
+   - New item **OWNER-1**: check both causes on Windows and the phone. Then decide what "scan on start" should do, for example a quick check on every start without the 12-hour wait, and show a clear notice when it fails.
+2. "if i change files (such as folder cover) on google drive with same name it keep showing the older ones."
+   - This is **VAULT-19** (covers are fetched once and never refreshed). It is raised from low to medium and moved into Phase 1.
+   - The fix keys the cached cover on the Drive file's ID and modified date, not its name. It should also cover any other file the scan caches by name.
+3. "synced narration is not working in android version v2.0.4 but working in windows version. android app can still play narration only and read only."
+   - This matches **AUDIO-01** (high, already in Phase 1). On the phone, narration inside the reader starts the mini player, and the player vanishes because Android's native player can't stream the Drive file.
+   - Your report confirms it on v2.0.4. Audiobook-only playback and reading alone still work.
 
 ## 1. What you asked for
 
