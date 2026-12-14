@@ -228,6 +228,7 @@ describe('Drive library service', () => {
     driveFile: true,
     driveReadonly: true,
     accountLabel: 'member@example.com',
+    needsReconnect: false,
   };
   const api = { download: vi.fn(), readRange: vi.fn() };
   const fetchMock = vi.fn();

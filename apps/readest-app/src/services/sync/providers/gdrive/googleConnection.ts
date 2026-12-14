@@ -124,6 +124,14 @@ export const getGoogleAuth = (): PersistedOAuth => {
     clientId: getGoogleClientId() ?? '',
     fetchFn: resolveFetch(),
     persistence: new KeychainTokenPersistence(DRIVE_TOKEN_KEY, 'Google Drive'),
+    onGrantStateChange: (state) => {
+      void (async () => {
+        const needsReconnect = state === 'dead';
+        const current = (await loadSettingsStore()).getState().settings.googleDrive?.needsReconnect;
+        if (!!current === needsReconnect) return;
+        await saveGoogleDriveSettings({ needsReconnect: needsReconnect || undefined });
+      })().catch((e) => console.warn('[gdrive] could not save the reconnect state', e));
+    },
   });
   return googleAuth;
 };
@@ -443,7 +451,9 @@ export const connectGoogle = async (
 const loadSettingsStore = async () => (await import('@/store/settingsStore')).useSettingsStore;
 
 /** Write device-local Google Drive settings through the app's settings store. */
-const saveGoogleDriveSettings = async (patch: Partial<GoogleDriveSettings>): Promise<void> => {
+export const saveGoogleDriveSettings = async (
+  patch: Partial<GoogleDriveSettings>,
+): Promise<void> => {
   const [useSettingsStore, { default: envConfig }] = await Promise.all([
     loadSettingsStore(),
     import('@/services/environment'),
@@ -532,6 +542,8 @@ export const runGoogleConnect = async (
     await saveGoogleDriveSettings({
       accountLabel: accountLabel ?? undefined,
       library: connected ? (result.libraryRoot ?? current) : undefined,
+      needsReconnect: undefined,
+      libraryHidden: undefined,
     });
   } else if (before && !(await persistence.load())) {
     // A gate outcome revoked the grant, and the stored connection with it.
@@ -552,7 +564,11 @@ export const disconnectGoogle = async (): Promise<void> => {
     await persistence.clear();
   }
   await resetGoogleAuth();
-  await saveGoogleDriveSettings({ accountLabel: undefined, library: undefined });
+  await saveGoogleDriveSettings({
+    accountLabel: undefined,
+    library: undefined,
+    needsReconnect: undefined,
+  });
 };
 
 export interface GoogleConnectionState {
@@ -563,6 +579,8 @@ export interface GoogleConnectionState {
   /** drive.readonly granted: the Drive library can scan. */
   driveReadonly: boolean;
   accountLabel?: string;
+  /** Google refused the stored grant; the user has to reconnect. */
+  needsReconnect: boolean;
 }
 
 export const getGoogleConnectionState = async (): Promise<GoogleConnectionState> => {
@@ -580,6 +598,7 @@ export const getGoogleConnectionState = async (): Promise<GoogleConnectionState>
     driveFile: scopes.has(DRIVE_FILE),
     driveReadonly: scopes.has(DRIVE_READONLY),
     accountLabel: settings?.accountLabel,
+    needsReconnect: !!stored && !!settings?.needsReconnect,
   };
 };
 

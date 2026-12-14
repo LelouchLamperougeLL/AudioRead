@@ -23,6 +23,16 @@ describe('backup: device-local Google Drive client and library', () => {
     expect(rec(out['googleDrive'])['enabled']).toBe(true);
   });
 
+  it('leaves the reconnect and hidden-shelf state out of a backup', () => {
+    const out = rec(
+      sanitizeSettingsForBackup(
+        withDrive({ enabled: true, needsReconnect: true, libraryHidden: 'not-member' }),
+      ),
+    );
+    expect(rec(out['googleDrive'])['needsReconnect']).toBeUndefined();
+    expect(rec(out['googleDrive'])['libraryHidden']).toBeUndefined();
+  });
+
   it('restoring another device backup keeps this device values', () => {
     const current = withDrive({
       enabled: true,

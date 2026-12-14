@@ -1,6 +1,9 @@
 /** Google Drive's binding to the shared PersistedOAuth: the about.get account
  * label + the Google token endpoint. */
-import { PersistedOAuth } from '@/services/sync/providers/oauth/persistedOAuth';
+import {
+  PersistedOAuth,
+  type PersistedOAuthDeps,
+} from '@/services/sync/providers/oauth/persistedOAuth';
 import type { FetchFn, TokenSet } from '@/services/sync/providers/oauth/tokenEndpoint';
 import type { TokenPersistence } from '@/services/sync/providers/oauth/keychainTokenStore';
 import { aboutUrl } from './driveRest';
@@ -21,6 +24,7 @@ export const createGoogleDriveAuth = (deps: {
   fetchFn: FetchFn;
   persistence: TokenPersistence;
   initialTokens?: TokenSet;
+  onGrantStateChange?: PersistedOAuthDeps['onGrantStateChange'];
 }): PersistedOAuth =>
   new PersistedOAuth({
     clientId: deps.clientId,
@@ -30,4 +34,5 @@ export const createGoogleDriveAuth = (deps: {
     providerLabel: 'Google Drive',
     resolveAccountLabel: resolveGoogleAccountLabel,
     initialTokens: deps.initialTokens,
+    onGrantStateChange: deps.onGrantStateChange,
   });

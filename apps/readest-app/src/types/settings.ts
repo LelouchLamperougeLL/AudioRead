@@ -317,8 +317,9 @@ export interface WebDAVSettings {
  * vocabulary. Drive has no URL / credentials / root path (it is OAuth + a
  * fixed `/Readest` namespace under the `drive.file` scope). The OAuth token
  * (and a custom client's secret) is NOT stored here — it lives in the OS
- * keychain. `deviceId`, `lastSyncedAt`, `customClientId` and `library` are
- * device-local (excluded from cross-device restore).
+ * keychain. `deviceId`, `lastSyncedAt`, `customClientId`, `library`,
+ * `needsReconnect` and `libraryHidden` are device-local (excluded from
+ * cross-device restore).
  */
 export interface GoogleDriveSettings {
   enabled: boolean;
@@ -338,6 +339,10 @@ export interface GoogleDriveSettings {
   customClientId?: string;
   /** The Drive library root folder and its last scan. */
   library?: { folderId: string; folderName: string; lastScanAt?: number; lastScanError?: string };
+  /** Google refused the stored grant; the UI offers Reconnect. Device-local. */
+  needsReconnect?: boolean;
+  /** Why the Drive shelf is hidden on this device. The Drive data is kept. Device-local. */
+  libraryHidden?: 'disconnected' | 'not-member';
 }
 
 /**

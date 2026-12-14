@@ -85,6 +85,8 @@ export const BACKUP_SETTINGS_BLACKLIST = [
   // The Google client and Drive library folder are chosen per device.
   'googleDrive.customClientId',
   'googleDrive.library',
+  'googleDrive.needsReconnect',
+  'googleDrive.libraryHidden',
   'webdav.deviceId',
   'webdav.lastSyncedAt',
   'webdav.providerSelectedAt',

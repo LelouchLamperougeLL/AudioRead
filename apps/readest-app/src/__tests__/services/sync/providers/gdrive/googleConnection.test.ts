@@ -557,6 +557,7 @@ describe('connection state, disconnect and membership (real wiring)', () => {
       driveFile: true,
       driveReadonly: false,
       accountLabel: MEMBER,
+      needsReconnect: false,
     });
     store({ refreshToken: 'RT', clientId: CUSTOM_ID, scope: GRANTED_ALL });
     expect(await getGoogleConnectionState()).toMatchObject({
@@ -985,13 +986,46 @@ describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
 
   test('a member reconnect replaces the library folder with the Vault result', async () => {
     h.settings = {
-      googleDrive: { enabled: true, library: { folderId: 'OLD', folderName: 'Old' } },
+      googleDrive: {
+        enabled: true,
+        library: { folderId: 'OLD', folderName: 'Old' },
+        needsReconnect: true,
+        libraryHidden: 'disconnected',
+      },
     };
     desktop.runOAuth.mockResolvedValueOnce(step1(MEMBER)).mockResolvedValueOnce(step2(MEMBER));
     expect(await runGoogleConnect({ intent: 'library', email: MEMBER })).toMatchObject({
       status: 'connected',
     });
     expect(h.settings.googleDrive['library']).toEqual({ folderId: 'AB', folderName: 'Audiobooks' });
+    expect(h.settings.googleDrive['needsReconnect']).toBeUndefined();
+    expect(h.settings.googleDrive['libraryHidden']).toBeUndefined();
+  });
+
+  test('a refused refresh marks the connection as needing a reconnect; Disconnect clears it', async () => {
+    await disconnectGoogle(); // a fresh token source for this test
+    stored = {
+      accessToken: 'AT-OLD',
+      refreshToken: 'RT-DEAD',
+      expiresAt: 0,
+      clientId: CLIENT_ID,
+      scope: GRANTED_ALL,
+    };
+    h.settings = { googleDrive: { enabled: true, accountLabel: MEMBER } };
+    const drive = makeFetch();
+    h.tauriFetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === TOKEN_URL ? json({ error: 'invalid_grant' }, 400) : drive(url, init),
+    );
+
+    await expect(getGoogleAuth().getAccessToken()).rejects.toMatchObject({ code: 'AUTH_FAILED' });
+    await vi.waitFor(() => expect(h.settings.googleDrive['needsReconnect']).toBe(true));
+    expect(await getGoogleConnectionState()).toMatchObject({
+      connected: true,
+      needsReconnect: true,
+    });
+
+    await disconnectGoogle();
+    expect(h.settings.googleDrive['needsReconnect']).toBeUndefined();
   });
 
   test('a gate outcome that revoked the stored grant forgets the connection on this device', async () => {
