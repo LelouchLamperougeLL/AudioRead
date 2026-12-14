@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   exchangeCode,
+  isDeadGrantError,
   refreshAccessToken,
+  TokenEndpointError,
   type FetchFn,
 } from '@/services/sync/providers/oauth/tokenEndpoint';
 
@@ -171,5 +173,26 @@ describe('tokenEndpoint: granted scope, id_token and client secret', () => {
     await refreshAccessToken({ ...refresh, clientSecret: 'SECRET' }, fetchFn);
     await refreshAccessToken(refresh, fetchFn);
     expect(forms.map((f) => f.get('client_secret'))).toEqual(['SECRET', null, 'SECRET', null]);
+  });
+});
+
+describe('isDeadGrantError', () => {
+  test.each([
+    [400, 'invalid_grant', true],
+    [400, 'invalid_client', true],
+    [400, 'unauthorized_client', true],
+    [400, 'invalid_token', true],
+    [401, undefined, true],
+    [400, 'invalid_request', false],
+    [400, undefined, false],
+    [429, undefined, false],
+    [503, 'backend_error', false],
+  ])('HTTP %i %s is dead: %s', (status, code, dead) => {
+    expect(isDeadGrantError(new TokenEndpointError('x', status, code))).toBe(dead);
+  });
+
+  test('anything that is not a token endpoint error is not a dead grant', () => {
+    expect(isDeadGrantError(new TypeError('Failed to fetch'))).toBe(false);
+    expect(isDeadGrantError('invalid_grant')).toBe(false);
   });
 });

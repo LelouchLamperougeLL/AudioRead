@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, test, vi } from 'vitest';
+import { FileSyncError } from '@/services/sync/file/provider';
 import { PersistedOAuth } from '@/services/sync/providers/oauth/persistedOAuth';
 import type { FetchFn, TokenSet } from '@/services/sync/providers/oauth/tokenEndpoint';
 import type { TokenPersistence } from '@/services/sync/providers/oauth/keychainTokenStore';
@@ -270,5 +271,89 @@ describe('PersistedOAuth: superseded', () => {
 
     expect(await pending).toBe('AT2');
     expect(persistence.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('PersistedOAuth dead grants', () => {
+  // `null` means no refresh token: passing `undefined` would take the default.
+  const build = (respond: () => Promise<Response>, refreshToken: string | null = 'RT') => {
+    const fetchFn = vi.fn(respond);
+    const onGrantStateChange = vi.fn();
+    const auth = new PersistedOAuth({
+      clientId: 'client',
+      tokenEndpoint: TOKEN_ENDPOINT,
+      fetchFn,
+      persistence: makePersistence(null),
+      providerLabel: 'Google Drive',
+      resolveAccountLabel: stubResolveAccountLabel,
+      initialTokens: {
+        accessToken: 'AT',
+        refreshToken: refreshToken ?? undefined,
+        expiresAt: 100,
+      },
+      now: () => 500,
+      onGrantStateChange,
+    });
+    return { auth, fetchFn, onGrantStateChange };
+  };
+  const EXPIRED = { code: 'AUTH_FAILED', message: 'Google Drive sign-in expired; reconnect' };
+
+  test.each([
+    ['invalid_grant', 400],
+    ['invalid_client', 401],
+    ['unauthorized_client', 400],
+    ['invalid_token', 400],
+    ['', 401],
+  ])('a refresh refused with "%s" (%i) marks the grant dead once', async (error, status) => {
+    const { auth, fetchFn, onGrantStateChange } = build(async () =>
+      json(error ? { error } : {}, status),
+    );
+    const first = await auth.getAccessToken().catch((e: unknown) => e);
+    expect(first).toBeInstanceOf(FileSyncError);
+    expect(first).toMatchObject(EXPIRED);
+    await expect(auth.getAccessToken()).rejects.toMatchObject(EXPIRED);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(onGrantStateChange.mock.calls).toEqual([['dead']]);
+  });
+
+  test.each([
+    ['a 503', async () => json({ error: 'backend_error' }, 503)],
+    ['an invalid_request 400', async () => json({ error: 'invalid_request' }, 400)],
+    [
+      'a network failure',
+      async (): Promise<Response> => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ])('%s stays retryable and reports nothing', async (_name, respond) => {
+    const { auth, fetchFn, onGrantStateChange } = build(respond);
+    for (let i = 0; i < 2; i++) {
+      const error = await auth.getAccessToken().catch((e: unknown) => e);
+      expect(error).not.toBeInstanceOf(FileSyncError);
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(onGrantStateChange).not.toHaveBeenCalled();
+  });
+
+  test('a stored token without a refresh token is dead without a request', async () => {
+    const { auth, fetchFn, onGrantStateChange } = build(async () => json({}), null);
+    await expect(auth.getAccessToken()).rejects.toMatchObject(EXPIRED);
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(onGrantStateChange.mock.calls).toEqual([['dead']]);
+  });
+
+  test('a superseded source reports nothing', async () => {
+    const { auth, onGrantStateChange } = build(async () => json({ error: 'invalid_grant' }, 400));
+    auth.supersede();
+    await expect(auth.getAccessToken()).rejects.toMatchObject(EXPIRED);
+    expect(onGrantStateChange).not.toHaveBeenCalled();
+  });
+
+  test('a successful refresh reports the grant live', async () => {
+    const { auth, onGrantStateChange } = build(async () =>
+      json({ access_token: 'AT2', expires_in: 3600 }),
+    );
+    await expect(auth.getAccessToken()).resolves.toBe('AT2');
+    expect(onGrantStateChange.mock.calls).toEqual([['live']]);
   });
 });

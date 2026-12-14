@@ -10,7 +10,7 @@
  * lookup, and the provider name (for error messages) are injected.
  */
 import { FileSyncError } from '@/services/sync/file/provider';
-import { refreshAccessToken, type FetchFn, type TokenSet } from './tokenEndpoint';
+import { isDeadGrantError, refreshAccessToken, type FetchFn, type TokenSet } from './tokenEndpoint';
 import type { TokenPersistence } from './keychainTokenStore';
 
 export interface PersistedOAuthDeps {
@@ -24,6 +24,11 @@ export interface PersistedOAuthDeps {
   resolveAccountLabel: (accessToken: string, fetchFn: FetchFn) => Promise<string | null>;
   initialTokens?: TokenSet;
   now?: () => number;
+  /**
+   * Told when the grant dies (a refresh was refused for good) and after each
+   * successful refresh. Never called on a superseded source.
+   */
+  onGrantStateChange?: (state: 'dead' | 'live') => void;
 }
 
 export class PersistedOAuth {
@@ -31,6 +36,7 @@ export class PersistedOAuth {
   private loaded: boolean;
   private refreshInFlight: Promise<TokenSet> | null = null;
   private superseded = false;
+  private dead = false;
 
   constructor(private readonly deps: PersistedOAuthDeps) {
     this.tokens = deps.initialTokens ?? null;
@@ -65,6 +71,19 @@ export class PersistedOAuth {
     return this.now() + minValidityMs < tokens.expiresAt;
   }
 
+  private deadGrant(): FileSyncError {
+    return new FileSyncError(
+      `${this.deps.providerLabel} sign-in expired; reconnect`,
+      'AUTH_FAILED',
+    );
+  }
+
+  private markDead(): FileSyncError {
+    if (!this.dead && !this.superseded) this.deps.onGrantStateChange?.('dead');
+    this.dead = true;
+    return this.deadGrant();
+  }
+
   private async ensureValidTokens(minValidityMs = 0): Promise<TokenSet> {
     if (!this.loaded) {
       this.tokens = await this.deps.persistence.load();
@@ -73,6 +92,7 @@ export class PersistedOAuth {
     if (!this.tokens) {
       throw new FileSyncError(`${this.deps.providerLabel} is not connected`, 'AUTH_FAILED');
     }
+    if (this.dead) throw this.deadGrant();
     if (this.isValid(this.tokens, minValidityMs)) return this.tokens;
     return this.refresh(minValidityMs);
   }
@@ -83,22 +103,23 @@ export class PersistedOAuth {
       try {
         if (this.tokens && this.isValid(this.tokens, minValidityMs)) return this.tokens;
         const previous = this.tokens;
-        if (!previous?.refreshToken) {
-          throw new FileSyncError(
-            `${this.deps.providerLabel} session expired; reconnect`,
-            'AUTH_FAILED',
-          );
-        }
+        if (!previous?.refreshToken) throw this.markDead();
         const { refreshToken } = previous;
-        const refreshed = await refreshAccessToken(
-          {
-            refreshToken,
-            clientId: previous.clientId ?? this.deps.clientId,
-            clientSecret: previous.clientSecret,
-            tokenEndpoint: this.deps.tokenEndpoint,
-          },
-          this.deps.fetchFn,
-        );
+        let refreshed: TokenSet;
+        try {
+          refreshed = await refreshAccessToken(
+            {
+              refreshToken,
+              clientId: previous.clientId ?? this.deps.clientId,
+              clientSecret: previous.clientSecret,
+              tokenEndpoint: this.deps.tokenEndpoint,
+            },
+            this.deps.fetchFn,
+          );
+        } catch (error) {
+          if (isDeadGrantError(error)) throw this.markDead();
+          throw error;
+        }
         const merged: TokenSet = {
           ...refreshed,
           refreshToken: refreshed.refreshToken ?? refreshToken,
@@ -108,6 +129,7 @@ export class PersistedOAuth {
         };
         this.tokens = merged;
         if (!this.superseded) await this.deps.persistence.save(merged);
+        if (!this.superseded) this.deps.onGrantStateChange?.('live');
         return merged;
       } finally {
         this.refreshInFlight = null;

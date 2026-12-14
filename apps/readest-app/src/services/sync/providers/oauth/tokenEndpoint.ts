@@ -163,6 +163,22 @@ export class TokenEndpointError extends Error {
   }
 }
 
+const DEAD_GRANT_CODES = new Set([
+  'invalid_grant',
+  'invalid_client',
+  'unauthorized_client',
+  'invalid_token',
+]);
+
+/**
+ * A refresh refusal that no retry can fix: the grant was revoked or expired,
+ * or the client is gone. Anything else (5xx, 429, invalid_request, a network
+ * failure) stays retryable.
+ */
+export const isDeadGrantError = (error: unknown): boolean =>
+  error instanceof TokenEndpointError &&
+  (error.status === 401 || (error.status === 400 && DEAD_GRANT_CODES.has(error.code ?? '')));
+
 /**
  * POST a form body to the token endpoint, parse the JSON, and map it into a
  * {@link TokenSet}. Shared by both operations so the request/parse/error logic
