@@ -20,7 +20,7 @@ Never print allowlist addresses, the Vault folder ID, tokens or keys: not in cod
 
 ## Tests
 
-From `apps/readest-app`: `pnpm test run <files>`, at most about 30 files per command. Vitest on Node 26 needs `NODE_OPTIONS=--no-experimental-webstorage`. Write a failing test before a fix. Also `pnpm lint`, and `pnpm fmt:check` / `pnpm clippy:check` when `src-tauri/` changes.
+From `apps/readest-app`: `pnpm test run <files>`, at most about 30 files per command. On Node 25 and later, `vitest.config.mts` passes `--no-experimental-webstorage` to the test workers. Write a failing test before a fix. Also `pnpm lint`, and `pnpm fmt:check` / `pnpm clippy:check` when `src-tauri/` changes.
 
 ## Windows Rust builds
 
