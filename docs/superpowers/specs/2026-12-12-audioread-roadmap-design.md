@@ -40,7 +40,7 @@ You answered the four main questions on 2026-12-13. Here is what changes.
 - **The park list.** In your words: "The signing and builds can wait that is not the priority. the priority is the apps functional ability and smoothness - The local M4b/mp3 library and multi-file narration."
   - **Parked:** Windows code signing (PLAT-17), MSIX or Microsoft Store, and the macOS, Linux and iOS builds.
   - **Kept, as priorities:** the local M4B/MP3 library (FEAT-14) and synced multi-file narration (FEAT-11). They come after Phase 1's fixes, in Phase 5 unless you move them up.
-  - **Still open:** translations, Android Auto (FEAT-13), the waveform player (FEAT-17), the Drive changes list (FEAT-19), the daily goal (FEAT-20), the in-app aligner (FEAT-21), the HTTP limits (PLAT-25) and the player touch targets (UI-19). You asked for a plain explanation of each before choosing.
+  - **Still open:** translations, Android Auto (FEAT-13), the waveform player (FEAT-17), the Drive changes list (FEAT-19), the daily goal (FEAT-20), the in-app aligner (FEAT-21), the HTTP limits (PLAT-25) and the player touch targets (UI-19). You asked for a plain explanation of each before choosing. Your answers came later the same day (below).
 
 ### Problems you reported on 2026-12-13 (all join Phase 1)
 
@@ -54,6 +54,28 @@ You answered the four main questions on 2026-12-13. Here is what changes.
 3. "synced narration is not working in android version v2.0.4 but working in windows version. android app can still play narration only and read only."
    - This matches **AUDIO-01** (high, already in Phase 1). On the phone, narration inside the reader starts the mini player, and the player vanishes because Android's native player can't stream the Drive file.
    - Your report confirms it on v2.0.4. Audiobook-only playback and reading alone still work.
+
+### Later the same day
+
+You answered the open items and reported one more problem. Your words are quoted exactly.
+
+1. **The Drive changes list (FEAT-19) joins Phase 1:** "Drive changes list: this is important".
+   - It goes next to OWNER-1 (the scan on every start), so that scan costs little: the app asks Drive only what changed since the changes token it stored.
+   - The full scan stays the fallback when Drive rejects the stored token.
+2. **New problem, OWNER-2 (Phase 1, smoothness):** "one more thing the paragraph reading and narration, it works well and sync with audio but when i pause the audio it take time to play where in normal play , it dont take that much time".
+   - Read-along stays in sync, but pressing play after a pause takes noticeably long to start. Continuous play has no delay.
+   - You saw it on Windows. Read-along doesn't play on Android yet (AUDIO-01).
+   - The cause is found in the code before the fix is planned, and nothing changes until you approve the plan. The Phase 1 plan records the evidence.
+3. **Parked:**
+   - Translations: "for now Translations are not important all my books are in English, can do this later."
+   - Android Auto (FEAT-13): "also can wait."
+4. **The daily goal (FEAT-20):** "good feature can added it when app start working smoothly." It stays after Phase 1, in Phase 5.
+5. **A new later workstream, "Player UI makeover"** (section 9), not in Phase 1:
+   - The waveform player (FEAT-17): "Waveform player: include this with complete makeover of audio Player UI with UI skills, plugins and connectors, after brainstorm with superpowers."
+   - The player touch targets (UI-19): "Player touch targets: this only be done after you make multiple UI change version and show them together how they will look after brainstorming with superpowers and UI skills, plugins and connectors."
+   - Until that brainstorm and your pick, Phase 1 keeps the rule that the native player UI doesn't change without your OK.
+   - Sound (Phase 2) also changes the player, so the brainstorm fits best before Phase 2 or together with it. You decide the timing.
+6. **Still undecided:** the in-app aligner (FEAT-21) and the HTTP limits (PLAT-25). You asked for explanations first, and both stay parked until you decide.
 
 ## 1. What you asked for
 
@@ -191,7 +213,7 @@ On 2026-12-12 you wrote:
 | VAULT-17 + PLAT-04 | low | A release doesn't fail when the Vault folder or client ID variable is missing | 1 | S |
 | VAULT-18 | low | An old saved built-in client ID hides the Gmail field | 1 | S |
 | VAULT-07 | low | Progress-sync design input (per-project Drive view, clock deleted on Disconnect) | 3 | M |
-| VAULT-19 | low | Drive covers are fetched once and never refreshed | 5 | S |
+| VAULT-19 | medium | Drive covers are fetched once and never refreshed | 1 | S |
 
 **VAULT-03: Disconnect deletes downloaded Vault books' notes and every audiobook position** (critical, confirmed)
 - What goes wrong: Disconnect asks for no confirmation. It deletes each downloaded Vault EPUB's folder, which holds the reading position, highlights and notes. It also deletes drive-library/state.json (every audiobook position and the last edition used) and scan.json. Drive copies are never file-synced, so nothing can restore them. Because Disconnect is today's only fix for an expired sign-in, this happens weekly while the Google app is in Testing.
@@ -349,11 +371,11 @@ On 2026-12-12 you wrote:
 - Fix: give the Drive channel its own provider that works whether or not sync is on. Name remote files by edition. Test that a Drive copy never writes under books/. Keep the clock in a file Disconnect doesn't delete. Document that switching Google projects starts a new progress folder.
 - Phase 3, effort M.
 
-**VAULT-19: Drive covers are fetched once and never refreshed** (low, confirmed)
+**VAULT-19: Drive covers are fetched once and never refreshed** (medium, confirmed)
 - What goes wrong: a cover you replace or add in the Vault never reaches the shelf, unless you Disconnect (data loss) or delete the book.
 - Where: `src/services/driveLibrary/library.ts:149`, `:249`.
 - Fix: store the cover file's ID and date in the scan cache, and fetch again when either changes.
-- Phase 5, effort S.
+- Phase 1 (moved, and raised from low, by your report of 2026-12-13), effort S.
 
 ### 5.2 Audio, narration and read-along
 
@@ -693,7 +715,7 @@ On 2026-12-12 you wrote:
 - What goes wrong: the release APK allows unencrypted http to any host. The same flag lets the WebView reach the 127.0.0.1 media proxy, so it can't simply be switched off.
 - Where: `src-tauri/gen/android/app/build.gradle.kts:31-35`; `AndroidManifest.xml:29`.
 - Fix: add a network security config that blocks plain http except for 127.0.0.1 and localhost. Keep the global flag only if you use a home Audiobookshelf server.
-- Parked, effort S.
+- Parked until you decide, effort S.
 
 ### 5.4 Readest leftovers
 
@@ -954,7 +976,7 @@ These UI items have their full entry elsewhere:
 | UI-11 | low | Sound panel spec gaps (known) | 2 | S |
 | UI-14 | low | Drive toasts stay English | 4 | S |
 | UI-17 | low | The picker hides read-along; download errors give no reason | 5 | S |
-| UI-19 | low | Player touch targets under 44 px | Parked | S |
+| UI-19 | low | Player touch targets under 44 px | Player UI makeover | S |
 
 **UI-07: Deleting a Drive book hides it forever** (medium, confirmed)
 - What goes wrong: a downloaded Vault EPUB has no "Remove download", so the natural way to free space is Delete. Delete removes the copies, with their notes, and marks the book deleted. Later scans never bring it back (Vault rule R11), so the only remedy is removing the whole Drive library. The delete dialog doesn't warn about any of this.
@@ -1038,7 +1060,7 @@ These UI items have their full entry elsewhere:
 - What goes wrong: the player's Back button is 36 px and the sleep-timer rows are about 40 px, below DESIGN.md's 44 px rule on mobile for taps that leave the screen.
 - Where: `PlayerHeader.tsx:38`; `PlayerView.tsx:405`; `DESIGN.md:787-789`.
 - Fix: add the existing touch-target class, which enlarges the tap area without changing the look, and use taller rows on mobile.
-- Parked, effort S.
+- Moved to the Player UI makeover (section 9) by your answer of 2026-12-13, effort S.
 
 ## 7. New features
 
@@ -1064,9 +1086,9 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
 | FEAT-16 | low | Player keyboard shortcuts on Windows | 5 | S | no |
 | FEAT-18 | low | Time left at the current speed | 5 | S | yes |
 | FEAT-13 | low | Android Auto with Vault books | Parked | L | no |
-| FEAT-17 | low | Waveform and cover-colour player | Parked | M | yes |
-| FEAT-19 | low | Faster rescans with Drive's changes list | Parked | M | no |
-| FEAT-20 | low | Daily reading/listening goal | Parked | S-M | no |
+| FEAT-17 | low | Waveform and cover-colour player | Player UI makeover | M | yes |
+| FEAT-19 | low | Faster rescans with Drive's changes list | 1 | M | no |
+| FEAT-20 | low | Daily reading/listening goal | 5 | S-M | no |
 | FEAT-21 | low | Align books from inside AudioRead | Parked | L | no |
 
 **FEAT-02: Remember playback speed** (high value, confirmed; 1.x had this)
@@ -1175,28 +1197,28 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
 - What's missing: Android Auto shows only 10 recent local books and excludes every Vault book.
 - Where: `src/components/CarMediaLibraryBridge.tsx:25`, `:57-58`.
 - Fix: publish Vault audio editions to the car's browse list, play them through /player's Drive path, raise the cap, and test with Google's Desktop Head Unit.
-- Parked, effort L.
+- Parked by your answer of 2026-12-13, effort L.
 
 **FEAT-17: Waveform and cover-colour player** (low value, confirmed, known; 1.x had this)
 - **Needs your OK:** this changes the native player.
 - What's missing: a live waveform and a background tinted from the cover. It is polish only.
 - Fix: draw the waveform from the effects chain's output, and tint from the cover's main colour. Switch both off for e-ink and reduced motion.
-- Depends on: Phase 2. Parked, effort M.
+- Depends on: Phase 2. Moved to the Player UI makeover (section 9) by your answer of 2026-12-13, effort M.
 
 **FEAT-19: Faster rescans with Drive's changes list** (low value, confirmed, known)
 - What's missing: every rescan walks the whole Vault.
 - Where: `src/services/driveLibrary/driveApi.ts:122-139`.
 - Fix: store Drive's changes token, apply only what changed, and do a full scan when the token is rejected.
-- Parked, effort M.
+- In Phase 1 by your answer of 2026-12-13 ("Drive changes list: this is important"), next to OWNER-1, so the scan on every start costs little. Effort M.
 
 **FEAT-20: Daily reading/listening goal** (low value, partly)
 - What's missing: streaks already exist (`src/services/statistics/readingStats.ts` getStreaks; `ReadingStatsDialog.tsx:325-328`). Only a minutes-per-day goal is missing.
-- Depends on: FEAT-10. Parked, effort S-M.
+- Depends on: FEAT-10. In Phase 5 by your answer of 2026-12-13, effort S-M.
 
 **FEAT-21: Align books from inside AudioRead** (low value, partly)
 - What's missing: read-along exists only for books you aligned on the laptop. `apps/readest-app/docs/read-along-narration.md` already explains the Storyteller process. A real in-app aligner would need speech recognition and hours per book.
 - Cheap part: a "Not synced – how to add" hint in the narrator list.
-- Parked, effort L.
+- Parked until you decide, effort L.
 
 ## 8. Removing AudioRead 1.x
 
@@ -1275,7 +1297,8 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
 
 The reviews suggested other phases for a few items; the changes are explained in their entries:
 - moved into Phase 1: PLAT-23, PLAT-19, and the 1.x items;
-- moved out of Phase 1: UI-04 to Phase 5, and PLAT-09 to Phase 4.
+- moved out of Phase 1: UI-04 to Phase 5, and PLAT-09 to Phase 4;
+- added on 2026-12-13 from your reports and answers: OWNER-1, VAULT-19 and FEAT-19 (library freshness), and OWNER-2 (the delay when narration resumes after a pause).
 
 **Your actions now, before any code**
 1. Don't press Disconnect.
@@ -1323,6 +1346,7 @@ The reviews suggested other phases for a few items; the changes are explained in
 - Download an EPUB and reopen it offline.
 - Stream an audiobook in /player.
 - Narrate a synced Drive copy in the reader.
+- Pause that narration for a minute, then press play: it starts about as quickly as continuous play does (OWNER-2).
 - With the screen off: pause, then resume from the headset and the lock screen.
 - Revoke access at myaccount.google.com/permissions, then recover with Reconnect, with nothing lost.
 - Update from the previous release, on both the Windows updater and the Android updater.
@@ -1376,6 +1400,8 @@ The reviews suggested other phases for a few items; the changes are explained in
 10. AUDIO-14 + FEAT-12, with FEAT-11's chapter-level part.
 
 **Your actions:** run the screen-off test; decide the MediaOverlayClient exception and UI-11's master switch.
+
+**Player UI makeover:** Sound also changes the player, so the makeover brainstorm (FEAT-17 and UI-19, under "Later workstream: Player UI makeover" below) fits best before Phase 2 or together with it. You decide the timing.
 
 **Exit criteria**
 - Effects audibly change Edge TTS, Drive /player audio and Drive narration on Windows (only if you approve decision 9; otherwise Drive narration shows the "Sound effects don't apply to this playback yet" note), and every attached path on the phone. Unattached paths show the note.
@@ -1458,9 +1484,10 @@ The reviews suggested other phases for a few items; the changes are explained in
 - FEAT-07
 - FEAT-09
 - FEAT-10
+- FEAT-20
 - FEAT-06 + UI-18
 - UI-17
-- VAULT-19
+- VAULT-19 (moved to Phase 1 on 2026-12-13)
 - AUDIO-16
 - AUDIO-17
 - AUDIO-18
@@ -1474,28 +1501,40 @@ The reviews suggested other phases for a few items; the changes are explained in
 
 **Exit criteria:** Each item is done when it is released, has a unit test for its logic, and has been tried on the laptop and the phone (for "Needs your OK" items, after your OK). The phase ends when every item not parked is done or moved to the park list by you.
 
+### Later workstream: Player UI makeover
+
+Not part of any phase yet. You set it up on 2026-12-13 (see "Later the same day" at the top).
+
+- **What it holds:** the waveform player (FEAT-17) and the player touch targets (UI-19), inside a complete makeover of the audio player's UI.
+- **How it runs:**
+  1. A brainstorm with superpowers and the UI skills, plugins and connectors.
+  2. Several versions of the changed UI, shown together so you can see how each would look.
+  3. You pick one, and only that one is built.
+- **When:** Sound (Phase 2) also changes the player, so the brainstorm fits best before Phase 2 or together with it. You decide the timing.
+- **Until then:** the native player UI doesn't change without your OK.
+
 ## 10. Proposed to park
 
-You decide. Each line says what parking costs.
+You decide. Each line says what parking costs. Lines your answers of 2026-12-13 settled say so (see "Your answers (2026-12-13)" at the top).
 
 - **Windows code signing (PLAT-17):** Smart App Control, where it is on, may block manual installs. In-app updates normally pass.
 - **MSIX or Microsoft Store:** nothing, for one laptop.
 - **macOS, Linux and iOS builds:** nothing for your devices. Their folders stay in the repo until you decide.
-- **Translating AudioRead's new strings into the 35 languages** (about 74 untranslated; UI-14 touches this): family members who use another language see English for the new parts.
-- **Android Auto (FEAT-13):** no Vault books in the car.
-- **Waveform and cover-colour player (FEAT-17):** polish only.
-- **Drive changes list (FEAT-19):** rescans stay full walks, getting slower as the Vault grows.
-- **Daily goal (FEAT-20):** nothing; streaks already exist.
-- **In-app aligner (FEAT-21):** read-along only for books you align on the laptop. The cheap "how to add" hint can still ship.
-- **Plain-HTTP limits on Android (PLAT-25):** http requests stay allowed, a small risk.
-- **Player touch targets (UI-19):** 36-40 px buttons on the phone.
+- **Translating AudioRead's new strings into the 35 languages** (about 74 untranslated; UI-14 touches this): family members who use another language see English for the new parts. **Parked** by your answer.
+- **Android Auto (FEAT-13):** no Vault books in the car. **Parked** by your answer.
+- **Waveform and cover-colour player (FEAT-17):** moved to the Player UI makeover (section 9).
+- **Drive changes list (FEAT-19):** moved into Phase 1.
+- **Daily goal (FEAT-20):** moved to Phase 5.
+- **In-app aligner (FEAT-21):** read-along only for books you align on the laptop. The cheap "how to add" hint can still ship. **Still undecided:** parked until you decide.
+- **Plain-HTTP limits on Android (PLAT-25):** http requests stay allowed, a small risk. **Still undecided:** parked until you decide.
+- **Player touch targets (UI-19):** moved to the Player UI makeover (section 9).
 - **Local M4B/MP3 library (FEAT-14), candidate:** audiobooks outside the Vault can only be attached to an EPUB.
 - **Synced multi-file narration (FEAT-11, beyond chapter level), candidate:** per-chapter-MP3 books narrate only by chapter.
 
 ## 11. Decisions needed from you
 
 1. **This design.** Approve it, or tell us what to change.
-2. **The park list** (section 10). Which items to park, and whether to park the two candidates.
+2. **The park list** (section 10). Which items to park, and whether to park the two candidates. Answered on 2026-12-13, except FEAT-21 and PLAT-25.
 3. **1.x on GitHub.** Delete the 1.x GitHub releases and tags v1.0.0 to v1.5.1, keeping tag v1.5.2? This is public and can't be undone.
 4. **The phone.** Its current AudioRead version (1.5.2 or 2.0.x), and whether AudioRead Test is installed. This decides the phone cleanup in section 8.
 5. **Data on Disconnect and "not a member"** (VAULT-03, VAULT-M1, UI-07). Approve the rule "Drive data is never deleted without an explicit, confirmed action". Disconnect and "not a member" hide the Drive shelf and keep the data; Delete on a Vault book becomes "Hide from library".
@@ -1512,7 +1551,7 @@ You decide. Each line says what parking costs.
    - FEAT-06 + UI-18 (Bookmark and "Open in reader here");
    - AUDIO-20 (sentence view);
    - FEAT-18 (speed-adjusted time);
-   - UI-19 and FEAT-17 (parked).
+   - UI-19 and FEAT-17 (the Player UI makeover: you pick after the brainstorm).
 9. **Sound spec exception** (AUDIO-08). Allow a small edit to MediaOverlayClient.ts so the Drive narrator gets Sound effects on Windows.
 10. **Android Web Audio move** (AUDIO-13). Decided after the screen-off test. Approve "move only if the test passes".
 11. **Phone cleanup method** (LEFT-21). Uninstall and reinstall, or the one-time cleanup routine.
@@ -1529,7 +1568,7 @@ You decide. Each line says what parking costs.
 ## 12. Next step
 
 After you approve:
-1. Write an implementation plan for each phase with superpowers writing-plans, Phase 1 first, saved under docs/superpowers/plans/.
+1. Write an implementation plan for each phase with superpowers writing-plans, Phase 1 first, saved under docs/superpowers/plans/. Done for Phase 1: `docs/superpowers/plans/2026-12-13-phase1-stabilize.md`, which you approved on 2026-12-14 with subagent-driven execution.
 2. The Phase 1 plan starts with step 1a (the data-loss and sign-in fixes) as its own release, with tests that prove no Drive data is deleted without a confirmed action.
 3. Plans for later phases are written when each phase starts, so they reflect what Phase 1 changed.
 
