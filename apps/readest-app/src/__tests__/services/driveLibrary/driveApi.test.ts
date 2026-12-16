@@ -90,7 +90,8 @@ describe('DriveApi.listChildren', () => {
     const err = await api.listChildren('root_id').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DriveApiError);
     expect((err as DriveApiError).status).toBe(502);
-    expect((err as DriveApiError).message).toContain('still down');
+    expect((err as DriveApiError).message).toBe('Drive list failed (502)');
+    expect((err as DriveApiError).detail).toBe('still down');
     expect(calls).toHaveLength(4);
     expect(sleep.mock.calls.map((c) => c[0])).toEqual([10_000, 1000, 2000]);
   });
@@ -163,16 +164,37 @@ describe('DriveApi.listChildren', () => {
     ]);
     const err = (await api.listChildren('root_id').catch((e: unknown) => e)) as DriveApiError;
     expect(err.status).toBe(403);
-    expect(err.message).toContain('forbidden');
+    expect(err.message).toBe('Drive list failed (403)');
+    expect(err.detail).toContain('forbidden');
     expect(calls).toHaveLength(1);
   });
 
-  it('includes at most 300 characters of the error body', async () => {
+  it('keeps the body out of the message, in detail, at most 300 characters', async () => {
     const { api } = setup([new Response('x'.repeat(400), { status: 403 })]);
     const err = (await api.listChildren('a').catch((e: unknown) => e)) as DriveApiError;
     expect(err.status).toBe(403);
-    expect(err.message).toContain('x'.repeat(300));
-    expect(err.message).not.toContain('x'.repeat(301));
+    expect(err.message).toBe('Drive list failed (403)');
+    expect(err.detail).toHaveLength(300);
+  });
+
+  it('marks a rate-limited 403 and a 429 as rate-limited', async () => {
+    const rateLimited = json({ error: { errors: [{ reason: 'rateLimitExceeded' }] } }, 403);
+    const forbidden = json({ error: { errors: [{ reason: 'forbidden' }] } }, 403);
+    const run = async (responses: Response[]) => {
+      const { api } = setup(responses);
+      return (await api.listChildren('a').catch((e: unknown) => e)) as DriveApiError;
+    };
+    const limited403 = await run(Array.from({ length: 4 }, () => rateLimited.clone()));
+    expect(limited403.status).toBe(403);
+    expect(limited403.rateLimited).toBe(true);
+    const limited429 = await run(
+      Array.from({ length: 4 }, () => new Response('', { status: 429 })),
+    );
+    expect(limited429.status).toBe(429);
+    expect(limited429.rateLimited).toBe(true);
+    const plain403 = await run([forbidden]);
+    expect(plain403.status).toBe(403);
+    expect(plain403.rateLimited).toBe(false);
   });
 });
 

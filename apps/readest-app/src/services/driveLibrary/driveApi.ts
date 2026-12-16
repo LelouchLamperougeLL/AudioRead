@@ -13,11 +13,21 @@ export interface DriveApiDeps {
 
 export class DriveApiError extends Error {
   readonly status: number;
+  /** The response body, at most 300 characters: for logs, never for the screen. */
+  readonly detail?: string;
+  /** Google refused for quota or rate reasons; the same request can work later. */
+  readonly rateLimited: boolean;
 
-  constructor(status: number, message: string) {
+  constructor(
+    status: number,
+    message: string,
+    extra: { detail?: string; rateLimited?: boolean } = {},
+  ) {
     super(message);
     this.name = 'DriveApiError';
     this.status = status;
+    this.detail = extra.detail;
+    this.rateLimited = !!extra.rateLimited;
   }
 }
 
@@ -37,11 +47,29 @@ const retryAfterMs = (header: string | null): number | null => {
   return Number.isFinite(seconds) ? Math.min(10_000, Math.max(500, seconds * 1000)) : null;
 };
 
-const toError = async (res: Response, prefix: string, body?: string) =>
-  new DriveApiError(
-    res.status,
-    `${prefix} (${res.status}): ${(body ?? (await res.text().catch(() => ''))).slice(0, 300)}`,
-  );
+const RATE_LIMIT_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded']);
+
+const isRateLimitBody = (body: string): boolean => {
+  try {
+    const error = (
+      JSON.parse(body) as { error?: { status?: string; errors?: { reason?: string }[] } }
+    ).error;
+    return (
+      RATE_LIMIT_REASONS.has(error?.status ?? '') ||
+      !!error?.errors?.some((e) => RATE_LIMIT_REASONS.has(e.reason ?? ''))
+    );
+  } catch {
+    return false;
+  }
+};
+
+const toError = async (res: Response, prefix: string, body?: string) => {
+  const text = body ?? (await res.text().catch(() => ''));
+  return new DriveApiError(res.status, `${prefix} (${res.status})`, {
+    detail: text.slice(0, 300) || undefined,
+    rateLimited: res.status === 429 || (res.status === 403 && isRateLimitBody(text)),
+  });
+};
 
 /** A fetch rejection worth retrying; keeps the original thrown value for the final attempt. */
 class TransportError {
@@ -58,22 +86,6 @@ const isCancel = (e: unknown, signal?: AbortSignal | null) =>
   !!signal?.aborted ||
   (e as { name?: string } | null)?.name === 'AbortError' ||
   /request cancell?ed/i.test(errorMessage(e));
-
-const RATE_LIMIT_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded']);
-
-const isRateLimitBody = (body: string): boolean => {
-  try {
-    const error = (
-      JSON.parse(body) as { error?: { status?: string; errors?: { reason?: string }[] } }
-    ).error;
-    return (
-      RATE_LIMIT_REASONS.has(error?.status ?? '') ||
-      !!error?.errors?.some((e) => RATE_LIMIT_REASONS.has(e.reason ?? ''))
-    );
-  } catch {
-    return false;
-  }
-};
 
 /** At most `length` bytes of the stream, then cancels it so the rest is not downloaded. */
 const readUpTo = async (res: Response, length: number): Promise<Uint8Array> => {
