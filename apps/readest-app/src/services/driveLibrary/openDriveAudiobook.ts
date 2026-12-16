@@ -24,6 +24,7 @@ import { stubTranslation as _, uniqueId } from '@/utils/misc';
 import { parseChapterTxt } from './chapterTxt';
 import { createDriveApi } from './client';
 import { DriveAudioClock } from './driveAudioClock';
+import { classifyDriveError } from './errors';
 import { displayName, stripExtension } from './metadata';
 import { parseChplChapters, readMp4Duration } from './mp4';
 import {
@@ -362,7 +363,11 @@ export const openDriveAudiobookSession = async (input: {
     // Signed out, offline, or Drive refused a read: the player route has no
     // handler for a rejection, so say so here and let it return to the library.
     console.warn('[Drive] could not open the audiobook:', error);
-    toast(_('Could not open this audiobook from Google Drive'));
+    toast(
+      classifyDriveError(error) === 'needs-reconnect'
+        ? _('Google sign-in expired. Reconnect Google Drive.')
+        : _('Could not open this audiobook from Google Drive'),
+    );
     return null;
   }
 };

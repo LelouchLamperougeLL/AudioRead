@@ -154,10 +154,10 @@ describe('Google Drive settings page', () => {
   it('shows the scan status from the store and the last scan error', () => {
     setGoogleDrive({
       accountLabel: 'reader@gmail.com',
-      library: { folderId: 'f1', folderName: 'Audiobooks', lastScanError: 'Quota exceeded' },
+      library: { folderId: 'f1', folderName: 'Audiobooks', lastScanError: 'offline' },
     });
     const { rerender } = render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
-    expect(screen.getByText(/Quota exceeded/)).toBeTruthy();
+    expect(screen.getByText(/Could not reach Google Drive/)).toBeTruthy();
 
     useDriveLibraryStore.setState({ scanning: true, foldersVisited: 7 });
     rerender(<GoogleDriveForm onOpenClientId={vi.fn()} />);

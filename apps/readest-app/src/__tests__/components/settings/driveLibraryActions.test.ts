@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TranslationFunc } from '@/hooks/useTranslation';
 import type { AppService } from '@/types/system';
 
@@ -7,6 +7,7 @@ vi.mock('@/services/driveLibrary/library', () => ({ syncDriveLibrary: vi.fn() })
 import { syncDriveLibrary } from '@/services/driveLibrary/library';
 import {
   canScanDriveLibrary,
+  describeDriveSyncOutcome,
   runDriveLibrarySync,
 } from '@/components/settings/integrations/driveLibraryActions';
 import { eventDispatcher } from '@/utils/event';
@@ -23,7 +24,44 @@ describe('canScanDriveLibrary', () => {
   });
 });
 
+const OFFLINE_LINE = 'Could not reach Google Drive. Check your connection and try again.';
+const identity = ((key: string) => key) as TranslationFunc;
+
+describe('describeDriveSyncOutcome', () => {
+  it('warns that the sign-in expired for needs-reconnect', () => {
+    expect(describeDriveSyncOutcome(identity, { status: 'needs-reconnect' })).toEqual({
+      type: 'warning',
+      message: 'Google sign-in expired. Reconnect Google Drive.',
+    });
+  });
+
+  it('gives an error its kind as a short line', () => {
+    expect(describeDriveSyncOutcome(identity, { status: 'error', kind: 'offline' })).toEqual({
+      type: 'error',
+      message: OFFLINE_LINE,
+    });
+  });
+});
+
 describe('runDriveLibrarySync', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('toasts the offline line when the scan rejects with a network error', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(syncDriveLibrary).mockRejectedValue(new TypeError('Failed to fetch'));
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch').mockResolvedValue(undefined);
+
+    const outcome = await runDriveLibrarySync({} as AppService, identity);
+
+    expect(outcome).toEqual({ status: 'error', kind: 'offline' });
+    const messages = dispatch.mock.calls.map(
+      ([, detail]) => (detail as { message: string }).message,
+    );
+    expect(messages).toEqual(['Scanning Google Drive…', OFFLINE_LINE]);
+  });
+
   it('shows no outcome toast for a scan cancelled by a disconnect', async () => {
     vi.mocked(syncDriveLibrary).mockResolvedValue({ status: 'cancelled' });
     const dispatch = vi.spyOn(eventDispatcher, 'dispatch').mockResolvedValue(undefined);

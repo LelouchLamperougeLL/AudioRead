@@ -3,6 +3,7 @@
  * the edition picker, the account prompt and the Google Drive settings page).
  */
 import type { TranslationFunc } from '@/hooks/useTranslation';
+import { classifyDriveError, driveScanErrorMessage } from '@/services/driveLibrary/errors';
 import { syncDriveLibrary, type DriveSyncOutcome } from '@/services/driveLibrary/library';
 import type { GoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -71,13 +72,12 @@ export const describeDriveSyncOutcome = (
         type: 'warning',
         message: _('Choose a library folder in Settings → Google Drive'),
       };
+    case 'needs-reconnect':
+      return { type: 'warning', message: driveScanErrorMessage(_, 'needs-reconnect') };
     case 'cancelled':
       return null;
     case 'error':
-      return {
-        type: 'error',
-        message: _('Google Drive scan failed: {{error}}', { error: outcome.message }),
-      };
+      return { type: 'error', message: driveScanErrorMessage(_, outcome.kind) };
   }
 };
 
@@ -96,7 +96,7 @@ export const runDriveLibrarySync = async (
     outcome = await syncDriveLibrary(appService, { force: true });
   } catch (e) {
     console.warn('[drive-library] scan failed', e);
-    outcome = { status: 'error', message: e instanceof Error ? e.message : String(e) };
+    outcome = { status: 'error', kind: classifyDriveError(e) };
   }
   const line = describeDriveSyncOutcome(_, outcome);
   if (line) toast(line.type, line.message);

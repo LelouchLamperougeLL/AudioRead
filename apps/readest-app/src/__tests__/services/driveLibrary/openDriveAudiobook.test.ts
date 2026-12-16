@@ -86,6 +86,7 @@ import { DriveApi as RealDriveApi } from '@/services/driveLibrary/driveApi';
 import { openDriveAudiobookSession } from '@/services/driveLibrary/openDriveAudiobook';
 import { SCAN_CACHE_PATH, mp4StampFor } from '@/services/driveLibrary/scanCache';
 import { MULTI_FILE_AUDIO_KEY } from '@/services/driveLibrary/types';
+import { FileSyncError } from '@/services/sync/file/provider';
 import { useLibraryStore } from '@/store/libraryStore';
 import { driveBookHash, makeDriveBookFilePath } from '@/utils/drive';
 import { eventDispatcher } from '@/utils/event';
@@ -672,5 +673,25 @@ describe('openDriveAudiobookSession', () => {
     expect(session).toBeNull();
     expect(dispatch).toHaveBeenCalledWith('toast', expect.objectContaining({ type: 'error' }));
     expect(mocks.claim).not.toHaveBeenCalled();
+  });
+
+  it('tells the user to reconnect when the Google sign-in has expired', async () => {
+    writeCache([m4bEdition('m4b-a')]);
+    mocks.getAccessToken.mockRejectedValue(
+      new FileSyncError('Google Drive sign-in expired; reconnect', 'AUTH_FAILED'),
+    );
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const { session } = await open();
+
+    expect(session).toBeNull();
+    expect(dispatch).toHaveBeenCalledWith(
+      'toast',
+      expect.objectContaining({
+        type: 'error',
+        message: 'Google sign-in expired. Reconnect Google Drive.',
+      }),
+    );
   });
 });

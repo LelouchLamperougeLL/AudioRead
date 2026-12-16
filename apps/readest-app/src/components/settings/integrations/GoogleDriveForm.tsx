@@ -16,6 +16,7 @@ import {
   getGoogleConnectionState,
   type GoogleConnectionState,
 } from '@/services/sync/providers/gdrive/googleConnection';
+import { driveScanErrorMessage } from '@/services/driveLibrary/errors';
 import { removeDriveLibrary } from '@/services/driveLibrary/library';
 import { createDriveApi } from '@/services/driveLibrary/client';
 import { parseFolderIdFromInput } from '@/services/driveLibrary/driveApi';
@@ -201,7 +202,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   const scanStatus = scanning
     ? _('Scanning… {{count}} folders', { count: foldersVisited })
     : library?.lastScanError
-      ? _('Last scan failed: {{error}}', { error: library.lastScanError })
+      ? driveScanErrorMessage(_, library.lastScanError)
       : library?.lastScanAt
         ? _('Last scan {{time}}', { time: new Date(library.lastScanAt).toLocaleString() })
         : _('Not scanned yet');

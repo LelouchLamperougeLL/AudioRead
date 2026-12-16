@@ -337,7 +337,10 @@ export interface GoogleDriveSettings {
   providerSelectedAt?: number;
   /** The user's own Google OAuth client id; unset means the built-in client. */
   customClientId?: string;
-  /** The Drive library root folder and its last scan. */
+  /**
+   * The Drive library root folder and its last scan. `lastScanError` is a DriveScanError kind;
+   * older builds saved raw text, which shows as the generic line.
+   */
   library?: { folderId: string; folderName: string; lastScanAt?: number; lastScanError?: string };
   /** Google refused the stored grant; the UI offers Reconnect. Device-local. */
   needsReconnect?: boolean;

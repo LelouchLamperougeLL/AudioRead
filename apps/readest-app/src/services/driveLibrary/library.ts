@@ -28,7 +28,8 @@ import {
 } from '@/utils/drive';
 import { md5Fingerprint } from '@/utils/md5';
 import { createDriveApi } from './client';
-import type { DriveApi } from './driveApi';
+import { DriveApiError, type DriveApi } from './driveApi';
+import { classifyDriveError, type DriveErrorKind } from './errors';
 import { displayName } from './metadata';
 import { extractCoverArt, looksLikeValidImage, upgradeDriveThumbnailUrl } from './mp4';
 import {
@@ -54,7 +55,9 @@ export type DriveSyncOutcome =
   | { status: 'no-folder' }
   /** removeDriveLibrary (disconnect) stopped the scan; nothing to report. */
   | { status: 'cancelled' }
-  | { status: 'error'; message: string };
+  /** The Google grant is dead; the user has to reconnect. */
+  | { status: 'needs-reconnect' }
+  | { status: 'error'; kind: DriveErrorKind };
 
 export interface ApplyDriveScanResult {
   books: Book[];
@@ -268,8 +271,12 @@ const fetchCovers = async (
   await saveLibrary(appService, books);
 };
 
-const errorMessage = (error: unknown): string =>
-  (error instanceof Error && error.message) || String(error);
+/** Saves the failure's kind and turns it into an outcome. */
+const scanFailed = async (error: unknown): Promise<DriveSyncOutcome> => {
+  const kind = classifyDriveError(error);
+  await saveLibrarySettings({ lastScanError: kind });
+  return kind === 'needs-reconnect' ? { status: 'needs-reconnect' } : { status: 'error', kind };
+};
 
 /**
  * The generation of the Drive library: removeDriveLibrary aborts and replaces
@@ -286,6 +293,7 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
   };
   const connection = await getGoogleConnectionState();
   if (!connection.connected) return finish({ status: 'not-connected' });
+  if (connection.needsReconnect) return finish({ status: 'needs-reconnect' });
   if (!connection.driveReadonly) return finish({ status: 'needs-drive-access' });
   if (!(await isVaultMembershipCurrent())) {
     await removeDriveLibrary(appService);
@@ -312,9 +320,13 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
     } catch (error) {
       signal.throwIfAborted();
       // The root or the token failed: the shelf is left exactly as it was.
-      const message = errorMessage(error);
-      await saveLibrarySettings({ lastScanError: message });
-      return finish({ status: 'error', message });
+      // Log the diagnosis, show only the kind; a Drive body is for the log alone.
+      console.warn(
+        '[drive-library] scan failed',
+        error,
+        error instanceof DriveApiError ? error.detail : undefined,
+      );
+      return finish(await scanFailed(error));
     }
     const textStore = appTextStore(appService);
     signal.throwIfAborted();
@@ -340,15 +352,13 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
     const hadErrors = scan.failedFolderIds.length > 0;
     await saveLibrarySettings({
       lastScanAt: now,
-      lastScanError: hadErrors
-        ? (scan.errorMessages[0] ?? 'Some folders could not be read')
-        : undefined,
+      lastScanError: hadErrors ? 'partial' : undefined,
     });
     return finish({ status: 'ok', books: scan.books.length, hadErrors });
   } catch (error) {
     // The Drive library was removed (disconnect) while this scan ran.
     if (signal.aborted) return finish({ status: 'cancelled' });
-    return finish({ status: 'error', message: errorMessage(error) });
+    return finish({ status: 'error', kind: classifyDriveError(error) });
   } finally {
     status.setScanning(false);
   }

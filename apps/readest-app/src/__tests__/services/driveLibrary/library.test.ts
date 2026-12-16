@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { Book } from '@/types/book';
-import type { DriveApi } from '@/services/driveLibrary/driveApi';
+import { DriveApiError, type DriveApi } from '@/services/driveLibrary/driveApi';
+import { FileSyncError } from '@/services/sync/file/provider';
 import { md5Fingerprint } from '@/utils/md5';
 import { driveBookHash, driveCopyHash } from '@/utils/drive';
 import { book, cacheOf, createFakeAppService, driveBook, media, scanOf } from './driveTestUtils';
@@ -269,6 +270,43 @@ describe('Drive library service', () => {
     expect(scanDriveLibrary).not.toHaveBeenCalled();
   });
 
+  test('an expired sign-in during the scan ends as needs-reconnect with a short reason', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(scanDriveLibrary).mockRejectedValue(
+      new FileSyncError('Google Drive sign-in expired; reconnect', 'AUTH_FAILED'),
+    );
+    const outcome = await syncDriveLibrary(fake.appService, { force: true });
+    expect(outcome).toEqual({ status: 'needs-reconnect' });
+    expect(libraryState()['lastScanError']).toBe('needs-reconnect');
+  });
+
+  test('a connection already marked needs-reconnect does not scan', async () => {
+    vi.mocked(getGoogleConnectionState).mockResolvedValue({ ...CONNECTED, needsReconnect: true });
+    const outcome = await syncDriveLibrary(fake.appService, { force: true });
+    expect(outcome).toEqual({ status: 'needs-reconnect' });
+    expect(scanDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  test('a Drive error saves its kind, never the response body', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(scanDriveLibrary).mockRejectedValue(
+      new DriveApiError(404, 'Drive metadata failed (404)', { detail: '{"error":{"code":404}}' }),
+    );
+    const outcome = await syncDriveLibrary(fake.appService, { force: true });
+    expect(outcome).toEqual({ status: 'error', kind: 'drive-error' });
+    expect(libraryState()['lastScanError']).toBe('drive-error');
+  });
+
+  test('a scan with failed folders saves "partial"', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue({
+      ...scanOf([coveredBook()]),
+      failedFolderIds: ['bad'],
+      errorMessages: ['Drive list failed (403)'],
+    });
+    await syncDriveLibrary(fake.appService, { force: true });
+    expect(libraryState()['lastScanError']).toBe('partial');
+  });
+
   test('reports no-folder when no library folder is set', async () => {
     h.state.settings = { googleDrive: {} };
     expect(await syncDriveLibrary(fake.appService)).toEqual({ status: 'no-folder' });
@@ -336,10 +374,10 @@ describe('Drive library service', () => {
     useLibraryStore.getState().setLibrary([local]);
     vi.mocked(scanDriveLibrary).mockRejectedValue(new Error('Drive root unreachable'));
     const outcome = await syncDriveLibrary(fake.appService, { force: true });
-    expect(outcome).toEqual({ status: 'error', message: 'Drive root unreachable' });
+    expect(outcome).toEqual({ status: 'error', kind: 'unknown' });
     expect(useLibraryStore.getState().library).toEqual([local]);
     expect(fake.saved).toEqual([]);
-    expect(libraryState()).toMatchObject({ lastScanError: 'Drive root unreachable' });
+    expect(libraryState()).toMatchObject({ lastScanError: 'unknown' });
     expect(libraryState()['lastScanAt']).toBeUndefined();
     expect(useDriveLibraryStore.getState()).toMatchObject({
       scanning: false,
