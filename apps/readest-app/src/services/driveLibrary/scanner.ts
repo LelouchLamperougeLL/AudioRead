@@ -262,7 +262,9 @@ export const scanDriveLibrary = async (
     } catch (e) {
       signal?.throwIfAborted();
       const isRoot = ancestors.length === 0 && id === resolvedRootId;
-      if (isRoot || (e instanceof DriveApiError && e.status === 401)) throw e;
+      // Only Drive refusing this one folder is a per-folder failure. A sign-in
+      // failure, a 401 or a lost connection stops the whole scan.
+      if (isRoot || !(e instanceof DriveApiError) || e.status === 401) throw e;
       failedFolderIds.push(id);
       errorMessages.push((e instanceof Error && e.message) || `Failed to list folder ${name}`);
       return;

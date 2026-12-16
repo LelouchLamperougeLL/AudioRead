@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DriveApiError } from '@/services/driveLibrary/driveApi';
 import { scanDriveLibrary } from '@/services/driveLibrary/scanner';
+import { FileSyncError } from '@/services/sync/file/provider';
 import {
   DRIVE_FOLDER_MIME,
   DRIVE_SHORTCUT_MIME,
@@ -151,13 +152,38 @@ describe('scanDriveLibrary', () => {
         good_book: [file('g_epub', 'Healthy.epub', 1_000_000)],
         existing_book: [file('e_epub', 'Old.epub', 1_000_000)],
       },
-      { failing: { bad_folder: new Error('Drive list failed (403): Forbidden') } },
+      { failing: { bad_folder: new DriveApiError(403, 'Drive list failed (403)') } },
     );
     const result = await scanDriveLibrary(api, 'root');
     expect(result.failedFolderIds).toEqual(['bad_folder']);
-    expect(result.errorMessages).toEqual(['Drive list failed (403): Forbidden']);
+    expect(result.errorMessages).toEqual(['Drive list failed (403)']);
     expect(result.books.map((b) => b.folderId).sort()).toEqual(['existing_book', 'good_book']);
     expect(result.foldersVisited).toBe(4);
+  });
+
+  it('stops the whole scan when the sign-in fails in a subfolder', async () => {
+    const expired = new FileSyncError('Google Drive sign-in expired; reconnect', 'AUTH_FAILED');
+    const api = fakeApi(
+      { root: folder('root', 'Audiobooks') },
+      {
+        root: [
+          folder('good_book', '[Author One] Healthy Book'),
+          folder('bad_folder', 'Broken Subfolder'),
+        ],
+        good_book: [file('g_epub', 'Healthy.epub', 1_000_000)],
+      },
+      { failing: { bad_folder: expired } },
+    );
+    await expect(scanDriveLibrary(api, 'root')).rejects.toBe(expired);
+  });
+
+  it('stops the whole scan when the connection drops in a subfolder', async () => {
+    const api = fakeApi(
+      { root: folder('root', 'Audiobooks') },
+      { root: [folder('bad_folder', 'Broken Subfolder')] },
+      { failing: { bad_folder: new TypeError('Failed to fetch') } },
+    );
+    await expect(scanDriveLibrary(api, 'root')).rejects.toThrow('Failed to fetch');
   });
 
   it('throws when the root folder cannot be resolved', async () => {
