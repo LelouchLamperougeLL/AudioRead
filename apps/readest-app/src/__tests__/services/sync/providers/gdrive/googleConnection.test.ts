@@ -1002,6 +1002,64 @@ describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
     expect(h.settings.googleDrive['libraryHidden']).toBeUndefined();
   });
 
+  test('a sync-only connect clears needsReconnect but keeps the Drive shelf hidden', async () => {
+    h.settings = {
+      googleDrive: { enabled: true, needsReconnect: true, libraryHidden: 'not-member' },
+    };
+    desktop.runOAuth.mockResolvedValue({
+      accessToken: 'AT',
+      refreshToken: 'RT',
+      expiresAt: NOW + 1,
+      scope: FILE,
+    });
+
+    expect(await runGoogleConnect({ intent: 'sync', email: STRANGER })).toMatchObject({
+      status: 'connected',
+      scopes: [FILE],
+    });
+    expect(h.settings.googleDrive['needsReconnect']).toBeUndefined();
+    expect(h.settings.googleDrive['libraryHidden']).toBe('not-member');
+  });
+
+  test('a member connect that left drive.readonly unticked keeps the Drive shelf hidden', async () => {
+    h.settings = {
+      googleDrive: { enabled: true, needsReconnect: true, libraryHidden: 'disconnected' },
+    };
+    desktop.runOAuth
+      .mockResolvedValueOnce(step1(MEMBER))
+      .mockResolvedValueOnce(step2(MEMBER, `${FILE} openid ${USERINFO}`));
+
+    expect(await runGoogleConnect({ intent: 'library', email: MEMBER })).toEqual({
+      status: 'needs-drive-access',
+      syncKept: true,
+    });
+    expect(h.settings.googleDrive['needsReconnect']).toBeUndefined();
+    expect(h.settings.googleDrive['libraryHidden']).toBe('disconnected');
+  });
+
+  test('a successful refresh clears a stale needsReconnect', async () => {
+    await disconnectGoogle(); // a fresh token source for this test
+    stored = {
+      accessToken: 'AT-OLD',
+      refreshToken: 'RT-LIVE',
+      expiresAt: 0,
+      clientId: CLIENT_ID,
+      scope: GRANTED_ALL,
+    };
+    h.settings = { googleDrive: { enabled: true, accountLabel: MEMBER, needsReconnect: true } };
+    const drive = makeFetch();
+    h.tauriFetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === TOKEN_URL ? json({ access_token: 'AT-NEW', expires_in: 3600 }) : drive(url, init),
+    );
+
+    expect(await getGoogleAuth().getAccessToken()).toBe('AT-NEW');
+    await vi.waitFor(() => expect(h.settings.googleDrive['needsReconnect']).toBeUndefined());
+    expect(await getGoogleConnectionState()).toMatchObject({
+      connected: true,
+      needsReconnect: false,
+    });
+  });
+
   test('a refused refresh marks the connection as needing a reconnect; Disconnect clears it', async () => {
     await disconnectGoogle(); // a fresh token source for this test
     stored = {

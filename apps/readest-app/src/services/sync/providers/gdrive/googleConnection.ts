@@ -543,7 +543,9 @@ export const runGoogleConnect = async (
       accountLabel: accountLabel ?? undefined,
       library: connected ? (result.libraryRoot ?? current) : undefined,
       needsReconnect: undefined,
-      libraryHidden: undefined,
+      // Only a grant with drive.readonly can scan and re-check membership; a
+      // sync-only connect must not bring a hidden shelf back.
+      ...(connected && result.scopes.includes(DRIVE_READONLY) ? { libraryHidden: undefined } : {}),
     });
   } else if (before && !(await persistence.load())) {
     // A gate outcome revoked the grant, and the stored connection with it.
