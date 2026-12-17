@@ -25,7 +25,7 @@ import { stubTranslation as _ } from '@/utils/misc';
 import { SIZE_PER_LOC, SIZE_PER_TIME_UNIT } from '@/services/constants';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
 import { isAbsOfflineCapable } from '@/utils/audiobook';
-import { isDriveCopy, isRemoteStub } from '@/utils/drive';
+import { isOffShelfDriveRecord, isRemoteStub } from '@/utils/drive';
 
 // Only these pick which view is shown; sort, view and search update it in place.
 const NAVIGATION_PARAMS = ['group', 'shelf', 'groupBy'];
@@ -746,10 +746,16 @@ export const createBookSorter =
  * status/metadata edits and sync), not strictly last-read. Independent of the
  * main shelf's sort/grouping — always a flat, recency slice.
  */
-export const selectRecentShelfBooks = (books: Book[], count: number): Book[] => {
+export const selectRecentShelfBooks = (
+  books: Book[],
+  count: number,
+  driveShelfHidden = false,
+): Book[] => {
   const byRecency = createBookSorter(LibrarySortByType.Updated, '');
   return books
-    .filter((book) => !isDriveCopy(book) && isCurrentlyReadingBook(book))
+    .filter(
+      (book) => !isOffShelfDriveRecord(book, driveShelfHidden) && isCurrentlyReadingBook(book),
+    )
     .sort((a, b) => -byRecency(a, b))
     .slice(0, count);
 };

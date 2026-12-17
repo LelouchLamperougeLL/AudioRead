@@ -9,6 +9,7 @@ import envConfig, { isTauriAppPlatform } from '@/services/environment';
 import {
   getGoogleConnectionState,
   isVaultMembershipCurrent,
+  saveGoogleDriveSettings,
 } from '@/services/sync/providers/gdrive/googleConnection';
 import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
 import { useDriveLibraryStore } from '@/store/driveLibraryStore';
@@ -428,6 +429,26 @@ export const mirrorDriveProgress = async (appService: AppService): Promise<void>
     return { ...book, ...mirrored };
   });
   if (changed) await saveLibrary(appService, books);
+};
+
+/** Hide the Drive shelf on this device; every record and file stays. */
+export const hideDriveLibrary = async (reason: 'disconnected' | 'not-member'): Promise<void> => {
+  generation.abort();
+  generation = new AbortController();
+  const active = ttsSessionManager.getActiveSession();
+  const library = useLibraryStore.getState().library;
+  if (active && library.some((b) => isDriveRecord(b) && b.hash === active.bookHash)) {
+    await ttsSessionManager.stopActive('deleted');
+  }
+  useLibraryStore.getState().setDriveShelfHidden(true);
+  await saveGoogleDriveSettings({ libraryHidden: reason });
+};
+
+/** Show the Drive shelf again; a no-op when it isn't hidden. */
+export const showDriveLibrary = async (): Promise<void> => {
+  if (!useSettingsStore.getState().settings.googleDrive?.libraryHidden) return;
+  useLibraryStore.getState().setDriveShelfHidden(false);
+  await saveGoogleDriveSettings({ libraryHidden: undefined });
 };
 
 /** Remove every Drive stub and copy (records and files) and the scan cache. */

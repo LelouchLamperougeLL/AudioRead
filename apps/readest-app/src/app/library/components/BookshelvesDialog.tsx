@@ -48,7 +48,7 @@ import { useBookshelfDate } from '@/hooks/useBookshelfDate';
 import { useEnsureSettingsLoaded } from '@/hooks/useEnsureSettingsLoaded';
 import { useEnv } from '@/context/EnvContext';
 import { eventDispatcher } from '@/utils/event';
-import { isDriveCopy } from '@/utils/drive';
+import { isOffShelfDriveRecord } from '@/utils/drive';
 import { getDirFromUILanguage } from '@/utils/rtl';
 import {
   getGlobalBookshelfSort,
@@ -268,6 +268,7 @@ export function BookshelvesEditor({
   );
   const uiLanguage = localStorage.getItem('i18nextLng') || '';
   const library = useLibraryStore((s) => s.library);
+  const driveShelfHidden = useLibraryStore((s) => s.driveShelfHidden);
   const servers = useABSServerStore((s) => s.servers);
   const [base] = useState(() => readBookshelves(settings));
   const [draft, setDraft] = useState(base);
@@ -388,8 +389,11 @@ export function BookshelvesEditor({
   const useGlobalSort = selected.useGlobalSort !== false;
   const selectedSort = resolveBookshelfSort(selected, globalSort);
   const books = useMemo(
-    () => library.filter((b) => !b.deletedAt && !isDriveCopy(b) && !isAbsBookOrphaned(b)),
-    [library, servers, settings],
+    () =>
+      library.filter(
+        (b) => !b.deletedAt && !isOffShelfDriveRecord(b, driveShelfHidden) && !isAbsBookOrphaned(b),
+      ),
+    [library, servers, settings, driveShelfHidden],
   );
   const fields = useMemo(() => discoverBookshelfFields(books), [books]);
   const previewDefinitions = useMemo(

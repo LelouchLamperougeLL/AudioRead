@@ -28,6 +28,10 @@ export const isDriveCopy = (book: Pick<Book, 'driveBook'>): boolean => !!book.dr
 export const isDriveRecord = (book: Pick<Book, 'format' | 'driveBook'>): boolean =>
   isDriveBook(book) || isDriveCopy(book);
 
+/** Off every shelf: a hidden EPUB copy always, a Drive book while the Drive shelf is hidden. */
+export const isOffShelfDriveRecord = (book: Book, driveShelfHidden: boolean): boolean =>
+  isDriveCopy(book) || (driveShelfHidden && isDriveBook(book));
+
 /** A record with no local book file to upload, download or probe. */
 export const isRemoteStub = (book: Pick<Book, 'format' | 'metadata'>): boolean =>
   isAudiobook(book) || isDriveBook(book);

@@ -97,4 +97,20 @@ describe('selectRecentShelfBooks', () => {
   it('returns an empty array when there are no books', () => {
     expect(selectRecentShelfBooks([], 10)).toEqual([]);
   });
+
+  it('leaves an in-progress Drive book off the shelf while the Drive shelf is hidden', () => {
+    const local = createMockBook({ hash: 'local', updatedAt: 1000 });
+    const drive = createMockBook({
+      hash: 'drive',
+      format: 'GDRIVE',
+      filePath: 'gdrive://f0',
+      updatedAt: 2000,
+    });
+
+    expect(selectRecentShelfBooks([local, drive], 10, false).map((b) => b.hash)).toEqual([
+      'drive',
+      'local',
+    ]);
+    expect(selectRecentShelfBooks([local, drive], 10, true).map((b) => b.hash)).toEqual(['local']);
+  });
 });

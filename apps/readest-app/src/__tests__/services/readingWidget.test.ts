@@ -4,14 +4,21 @@ import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
 import type { ReadingWidgetInstance } from '@/utils/bridge';
 
-const mocks = vi.hoisted(() => ({ library: [] as Book[], isEink: false, referencePageCount: 0 }));
+const mocks = vi.hoisted(() => ({
+  library: [] as Book[],
+  isEink: false,
+  referencePageCount: 0,
+  driveShelfHidden: false,
+}));
 
 vi.mock('@/utils/bridge', () => ({
   updateReadingWidget: vi.fn().mockResolvedValue({ failed: 0 }),
   getReadingWidgetInstances: vi.fn().mockResolvedValue({ instances: [] }),
 }));
 vi.mock('@/store/libraryStore', () => ({
-  useLibraryStore: { getState: () => ({ library: mocks.library }) },
+  useLibraryStore: {
+    getState: () => ({ library: mocks.library, driveShelfHidden: mocks.driveShelfHidden }),
+  },
 }));
 vi.mock('@/store/settingsStore', () => ({
   useSettingsStore: {
@@ -44,6 +51,7 @@ describe('refreshReadingWidget', () => {
     mocks.library = [];
     mocks.isEink = false;
     mocks.referencePageCount = 0;
+    mocks.driveShelfHidden = false;
   });
 
   const androidAppService = {
@@ -188,6 +196,38 @@ describe('refreshReadingWidget', () => {
     });
     await refreshReadingWidget(androidAppService, _);
     expect(updateReadingWidget).toHaveBeenCalledWith(expect.objectContaining({ hash: 'b' }));
+  });
+
+  it.each([
+    [false, 'drive'],
+    [true, 'local'],
+  ])('with the Drive shelf hidden=%s, publishes the %s book', async (hidden, expected) => {
+    const { updateReadingWidget, getReadingWidgetInstances } = await bridge();
+    mocks.driveShelfHidden = hidden;
+    mocks.library = [
+      mk({ hash: 'local', readingStatus: 'reading', progress: [1, 10], updatedAt: 2 }),
+      mk({
+        hash: 'drive',
+        format: 'GDRIVE',
+        readingStatus: 'reading',
+        progress: [1, 10],
+        updatedAt: 5,
+      }),
+    ];
+    vi.mocked(getReadingWidgetInstances).mockResolvedValueOnce({ instances: [instance(1)] });
+    await refreshReadingWidget(androidAppService, _);
+    expect(updateReadingWidget).toHaveBeenCalledWith(expect.objectContaining({ hash: expected }));
+  });
+
+  it('publishes the empty state when the only in-progress book is a hidden Drive book', async () => {
+    const { updateReadingWidget, getReadingWidgetInstances } = await bridge();
+    mocks.driveShelfHidden = true;
+    mocks.library = [
+      mk({ hash: 'drive', format: 'GDRIVE', readingStatus: 'reading', progress: [1, 10] }),
+    ];
+    vi.mocked(getReadingWidgetInstances).mockResolvedValueOnce({ instances: [instance(1)] });
+    await refreshReadingWidget(androidAppService, _);
+    expect(updateReadingWidget).toHaveBeenCalledWith(expect.objectContaining({ hash: '' }));
   });
 
   it('each toggle independently controls whether its field is populated, and percent always reads "X% Read"', async () => {

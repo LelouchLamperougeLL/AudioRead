@@ -24,6 +24,7 @@ import { getDirFromUILanguage } from '@/utils/rtl';
 import { getAndroidPatchedViewportContent } from '@/utils/viewport';
 import { optOutTelemetry } from '@/utils/telemetry';
 import { getLibraryViewSettings } from '@/helpers/settings';
+import { installDriveShelfSync } from '@/services/driveLibrary/shelfVisibility';
 import { DropdownProvider } from '@/context/DropdownContext';
 import { CommandPaletteProvider, CommandPalette } from '@/components/command-palette';
 import AtmosphereOverlay from '@/components/AtmosphereOverlay';
@@ -139,6 +140,7 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
         // the cross-device authoritative values another device set.
         // Idempotent — safe to call on remount.
         initSettingsSync(settings);
+        installDriveShelfSync();
       });
     }
   }, [

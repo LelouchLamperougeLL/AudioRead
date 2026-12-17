@@ -25,6 +25,12 @@ vi.mock('@/store/settingsStore', () => ({ useSettingsStore: h.store }));
 vi.mock('@/services/sync/providers/gdrive/googleConnection', () => ({
   getGoogleConnectionState: vi.fn(),
   isVaultMembershipCurrent: vi.fn(),
+  saveGoogleDriveSettings: vi.fn(async (patch: Record<string, unknown>) => {
+    h.state.settings = {
+      ...h.state.settings,
+      googleDrive: { ...h.state.settings.googleDrive, ...patch },
+    };
+  }),
 }));
 vi.mock('@/services/tts/TTSSessionManager', () => ({
   ttsSessionManager: { getActiveSession: vi.fn(() => null), stopActive: vi.fn(async () => {}) },
@@ -48,7 +54,9 @@ import { extractCoverArt } from '@/services/driveLibrary/mp4';
 import {
   applyDriveScan,
   mirrorDriveProgress,
+  hideDriveLibrary,
   removeDriveLibrary,
+  showDriveLibrary,
   syncDriveLibrary,
 } from '@/services/driveLibrary/library';
 import {
@@ -238,6 +246,7 @@ describe('Drive library service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fake = createFakeAppService();
+    useLibraryStore.getState().setDriveShelfHidden(false);
     useLibraryStore.getState().setLibrary([]);
     useDriveLibraryStore.setState({ scanning: false, foldersVisited: 0, lastOutcome: null });
     h.state.settings = { googleDrive: { library: { folderId: 'root', folderName: 'Audiobooks' } } };
@@ -597,5 +606,88 @@ describe('Drive library service', () => {
     await removeDriveLibrary(fake.appService);
 
     expect(await onDisk()).toEqual(['n1', 'n2']);
+  });
+
+  test('hideDriveLibrary keeps every Drive record and file and hides the shelf', async () => {
+    const local = book('n1');
+    const live = stub('f0');
+    const copy = book('c1', { driveBook: driveBookHash('f0') });
+    useLibraryStore.getState().setLibrary([local, live, copy]);
+    fake.files.set(fake.key('n1/n1.epub', 'Books'), 'x');
+    fake.files.set(fake.key(`${live.hash}/cover.png`, 'Books'), 'x');
+    fake.files.set(fake.key(`${copy.hash}/copy.epub`, 'Books'), 'x');
+    await saveScanCache(appTextStore(fake.appService), cacheOf(scanOf([])));
+    await setLastEdition(fake.appService, live.hash, { kind: 'epub', key: 'e1' });
+    const files = [...fake.files.keys()];
+    expect(files.length).toBeGreaterThan(0);
+    const saves = fake.saved.length;
+
+    await hideDriveLibrary('disconnected');
+
+    expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1', live.hash, 'c1']);
+    expect([...fake.files.keys()]).toEqual(files);
+    expect(fake.saved).toHaveLength(saves);
+    expect(h.state.settings.googleDrive?.['libraryHidden']).toBe('disconnected');
+    expect(useLibraryStore.getState().visibleLibrary.map((b) => b.hash)).toEqual(['n1']);
+  });
+
+  test.each([
+    'finishes',
+    'is aborted',
+  ])('a scan in flight when hideDriveLibrary runs writes nothing afterwards (the scan %s)', async (ending) => {
+    const local = book('n1');
+    useLibraryStore.getState().setLibrary([local, stub('f0')]);
+    let finish = () => {};
+    vi.mocked(scanDriveLibrary).mockImplementation(
+      (_api, _root, opts) =>
+        new Promise((resolve, reject) => {
+          finish = () =>
+            ending === 'finishes' ? resolve(scanOf([coveredBook()])) : reject(opts?.signal?.reason);
+        }),
+    );
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+
+    await hideDriveLibrary('not-member');
+    const saves = fake.saved.length;
+    const scanAborted = vi.mocked(scanDriveLibrary).mock.calls[0]![2]?.signal?.aborted;
+    finish();
+    const result = await outcome;
+
+    expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1', stub('f0').hash]);
+    expect(fake.saved).toHaveLength(saves);
+    expect(libraryState()['lastScanAt']).toBeUndefined();
+    expect(libraryState()['lastScanError']).toBeUndefined();
+    expect(result).toEqual({ status: 'cancelled' });
+    expect(scanAborted).toBe(true);
+  });
+
+  test.each([
+    ['stops a Drive session', driveBookHash('f1'), 1],
+    ['leaves the session of another book playing', 'n1', 0],
+  ])('hideDriveLibrary %s', async (_label, bookHash, stops) => {
+    useLibraryStore.getState().setLibrary([book('n1'), stub('f1')]);
+    vi.mocked(ttsSessionManager.getActiveSession).mockReturnValue({ bookHash } as TTSSession);
+
+    await hideDriveLibrary('disconnected');
+
+    expect(ttsSessionManager.stopActive).toHaveBeenCalledTimes(stops);
+    if (stops) expect(ttsSessionManager.stopActive).toHaveBeenCalledWith('deleted');
+  });
+
+  test('showDriveLibrary clears the hidden flag', async () => {
+    useLibraryStore.getState().setLibrary([book('n1'), stub('f0')]);
+    await hideDriveLibrary('not-member');
+    await showDriveLibrary();
+    expect(h.state.settings.googleDrive?.['libraryHidden']).toBeUndefined();
+    expect(useLibraryStore.getState().visibleLibrary).toHaveLength(2);
+  });
+
+  test('showDriveLibrary does nothing when the shelf is not hidden', async () => {
+    const { saveGoogleDriveSettings } = await import(
+      '@/services/sync/providers/gdrive/googleConnection'
+    );
+    await showDriveLibrary();
+    expect(saveGoogleDriveSettings).not.toHaveBeenCalled();
   });
 });

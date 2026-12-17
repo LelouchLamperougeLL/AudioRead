@@ -94,7 +94,7 @@ const refreshReadingWidgetImpl = async (
   const library = useLibraryStore.getState().library;
   const { settings } = useSettingsStore.getState();
   const isEink = !!settings.globalViewSettings?.isEink;
-  const book = selectRecentShelfBooks(library, 1)[0];
+  const book = selectRecentShelfBooks(library, 1, useLibraryStore.getState().driveShelfHidden)[0];
 
   let hash = '';
   let title = '';

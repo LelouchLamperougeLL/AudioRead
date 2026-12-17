@@ -4,13 +4,18 @@ import { EnvConfigType, isTauriAppPlatform } from '@/services/environment';
 import { BOOK_UNGROUPED_NAME } from '@/services/constants';
 import { md5Fingerprint } from '@/utils/md5';
 import { isMainAppWindow } from '@/utils/window';
-import { isDriveCopy } from '@/utils/drive';
+import { isOffShelfDriveRecord } from '@/utils/drive';
 
-/** Shown on shelves and listers: not deleted, not a hidden Drive EPUB copy. */
-const isShelfVisible = (book: Book): boolean => !book.deletedAt && !isDriveCopy(book);
+/** Shown on shelves and listers: not deleted, not a hidden Drive EPUB copy, not a Drive book on a hidden Drive shelf. */
+const isShelfVisible = (book: Book, driveShelfHidden: boolean): boolean =>
+  !book.deletedAt && !isOffShelfDriveRecord(book, driveShelfHidden);
 
 interface LibraryState {
   library: Book[]; // might contain deleted books
+  // The device's Drive shelf is hidden (disconnected or not a member); the Drive
+  // records stay in `library`, only `visibleLibrary` leaves them out.
+  driveShelfHidden: boolean;
+  setDriveShelfHidden: (hidden: boolean) => void;
   libraryLoaded: boolean;
   isSyncing: boolean;
   // An empty library waiting for its book list from Readest Cloud (minutes on
@@ -84,6 +89,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   groups: {},
   hashIndex: new Map(),
   visibleLibrary: [],
+  driveShelfHidden: false,
   coverThumbnails: new Map(),
   checkOpenWithBooks: isTauriAppPlatform(),
   checkLastOpenBooks: isTauriAppPlatform(),
@@ -96,6 +102,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setIsPullingLibrary: (pulling: boolean) => set({ isPullingLibrary: pulling }),
   setSyncProgress: (progress: number) => set({ syncProgress: progress }),
   getVisibleLibrary: () => get().visibleLibrary,
+  setDriveShelfHidden: (hidden) =>
+    set((s) => ({
+      driveShelfHidden: hidden,
+      visibleLibrary: s.library.filter((b) => isShelfVisible(b, hidden)),
+    })),
   getBookByHash: (hash: string) => {
     const { library, hashIndex } = get();
     const idx = hashIndex.get(hash);
@@ -121,7 +132,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       library: books,
       libraryLoaded: true,
       hashIndex: buildHashIndex(books),
-      visibleLibrary: books.filter(isShelfVisible),
+      visibleLibrary: books.filter((b) => isShelfVisible(b, get().driveShelfHidden)),
       coverThumbnails,
     });
     get().refreshGroups();
@@ -160,7 +171,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     newLibrary[idx] = updatedBook;
     set({
       library: newLibrary,
-      visibleLibrary: newLibrary.filter(isShelfVisible),
+      visibleLibrary: newLibrary.filter((b) => isShelfVisible(b, get().driveShelfHidden)),
     });
   },
 
@@ -180,7 +191,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({
       library: newLibrary,
       hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter(isShelfVisible),
+      visibleLibrary: newLibrary.filter((b) => isShelfVisible(b, get().driveShelfHidden)),
     });
     await appService.saveLibraryBooks(newLibrary);
   },
@@ -204,7 +215,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         library,
         libraryLoaded: true,
         hashIndex: buildHashIndex(library),
-        visibleLibrary: library.filter(isShelfVisible),
+        visibleLibrary: library.filter((b) => isShelfVisible(b, get().driveShelfHidden)),
       });
     }
 
@@ -212,7 +223,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({
       library: newLibrary,
       hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter(isShelfVisible),
+      visibleLibrary: newLibrary.filter((b) => isShelfVisible(b, get().driveShelfHidden)),
     });
     refreshGroups();
 
