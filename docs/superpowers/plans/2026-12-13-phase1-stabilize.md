@@ -20,11 +20,13 @@
 - Task 3.7's Step 1, the owner's stopwatch timing, needs no OK and can be done now;
 - Task 5.9 also waits for the owner's OK of the fix that the evidence picks.
 
+Batch A, the overnight aligner (FEAT-21), was added on 2026-12-17. Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". So it needs no further OK to start. It touches nothing in this repo and publishes no release. Its owner gates are in Task A.11.
+
 ---
 
 ## How to work on this plan
 
-- **Main only.** No branches, no worktrees. The owner's rule: "don't create any extra branches; remove all branches except main. We will edit the main, commit and push." Work in `D:\@Projects\AudioRead` on `main`. The writing-plans default of a worktree does not apply here.
+- **Main only.** No branches, no worktrees. (Batch A, the laptop aligner, works in its own local repository with no remote; see its rules.) The owner's rule: "don't create any extra branches; remove all branches except main. We will edit the main, commit and push." Work in `D:\@Projects\AudioRead` on `main`. The writing-plans default of a worktree does not apply here.
 - **Every push that changes more than Markdown publishes a release.** CI publishes it as v2.0.<run number>, marked Latest, and the owner installs it on both devices. So commit after each task, but push only at the end of a batch, after the batch checks pass. A push that changes only Markdown, like Task 0.1 or this plan, publishes nothing.
 - **Line numbers** in this plan are from commit 3e1f269. Re-read the lines before you edit, because earlier tasks move them.
 - **Run tasks in order within a batch.** Tasks in one batch share files (`library.ts`, `googleConnection.ts`), so give them to one implementer at a time.
@@ -119,6 +121,7 @@ Seven failure modes the tests must catch, and an eighth if Task 3.6 is built. A 
 | R4 | Release pipeline and 1.x removal: PLAT-05 (if decision 6 says yes), LEFT-20, VAULT-17 + PLAT-04, PLAT-06, PLAT-07, PLAT-12, PLAT-01, LEFT-21, LEFT-25, PLAT-19 + LEFT-19 (if decision 7 says yes) | Independent of R1 to R3 |
 | R5 | Sign-in messages, narration and playback: VAULT-15, VAULT-05 + UI-02, AUDIO-02, AUDIO-03 + UI-12, AUDIO-04, AUDIO-05, AUDIO-06, AUDIO-12. Added on 2026-12-14, needing your OK: OWNER-2's fix. Then the device test on both devices | After R1 and R2. Task 5.9 also needs R3 shipped with Task 3.7, and device check 7 reported; otherwise R5 ships without it |
 | R6 | Smaller Drive fixes (step 1d; these may move to Phase 4): VAULT-08, VAULT-18, VAULT-04, VAULT-09, VAULT-12, VAULT-13, UI-08, UI-15 (if decision 8 says yes), PLAT-10 | After R5 |
+| A | The overnight aligner (FEAT-21, added 2026-12-17): the mixed-folder rule and night options in the owner's `align-library.mjs`, and a wrapper that runs it from 01:00 to 06:45 over `D:\Audiobooks\@ToAlign` and the Vault. Laptop only: nothing in this repo changes, so it publishes no release | After R1's push. It ends with a supervised night, not a push |
 
 The order follows the roadmap's priorities:
 1. the data-loss fixes (R1);
@@ -128,6 +131,8 @@ The order follows the roadmap's priorities:
 5. everything else.
 
 R4 touches only CI, the release scripts, the updater dialog and the Android shell. It can ship before R3 if that helps, for example to get PLAT-05's promotion step in early.
+
+Batch A touches nothing in this repo. It starts after R1's push and can run between the app batches, for example while the owner tests a release.
 
 ## R0: Owner actions, before any code
 
@@ -3600,6 +3605,663 @@ Task 5.3 already added the stall timeout.
 
 ---
 
+## Batch A: The overnight aligner (FEAT-21; laptop only, no release)
+
+**Added on 2026-12-17.** Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". So this batch needs no further OK to start. Its owner gates are in Task A.11.
+
+**Design:** `D:\@Projects\AudioRead-notes\vault-aligner-design-2026-12-17.md`, checked by three reviewers on 2026-12-17. Their evidence is in `D:\@Projects\AudioRead-notes\overnight-align-review-2026-12-17\`:
+- `rule.mjs`: the mixed-folder rule as tested;
+- `table.md`: its verdict for every book folder in the Vault and on `D:\Audiobooks`;
+- `review-journal.jsonl`: the script facts and the operations check this batch follows.
+
+**What it builds.**
+- **The engine** is the owner's aligner, `D:\align-library.mjs` (version 3.0, outside this repo). As the design says, it gets the mixed-folder rule, `--stop-at`, a time limit per step, and a cleanup of what a stopped run leaves. It also gets four changes the design implies (deviation 15): its log writes `<Vault>` in place of the Vault's real path, a free-space check before each book, a skip file, and a check that a kept speech-recognition cache holds every track.
+- **The wrapper** lives in `D:\@Projects\AudioRead-tools\overnight-align\`, its own git repository with no remote. Task Scheduler starts it at 01:00. It waits until the laptop is idle and on mains power, runs the engine over `D:\Audiobooks\@ToAlign` and the Vault's `Audiobooks` folder, stops everything by 06:45 and leaves a morning note.
+
+**Times** (local): the task starts at 01:00. A run, or a restart after a power cut, starts no later than 06:00, which leaves 45 minutes. The engine starts no new book after 06:15 (`--stop-at`). The wrapper stops everything at 06:45. The morning note shows at the first logon or unlock after 06:00.
+
+**Rules for this batch.**
+- **Nothing here touches this repo**, so nothing here publishes a release. Commit to the wrapper repo after each task, with the usual Co-Authored-By line. It never gets a remote.
+- **Privacy.** The owner's rule: "never print, log or commit the Vault's Drive folder ID, the resolved H:\.shortcut-targets-by-id path, or the target of H:\My Drive\The Vault.lnk; call it <Vault>. The morning notification shows book names only." So:
+  - only the wrapper resolves `H:\My Drive\The Vault.lnk`, at run time, into a variable it never writes out;
+  - no engine build runs over the Vault before Task A.6, because version 3.0 logs the resolved path (`align-library.mjs:975`);
+  - book names may appear in the wrapper repo, which has no remote, but never in this repo.
+- **Test on copies first.** Tests use temporary folders, a fake local Vault and copies of books, all under the wrapper repo's `.test\` folder. Until the supervised night, the real Vault and `D:\Audiobooks` are only read, by dry runs whose `--log` points into `.test\`.
+- **Owner gates** (Task A.11): ask the owner, through the session that started you, before registering the scheduled tasks, before changing any power or Windows Update setting, and before the first real night.
+- **Line numbers** are from `align-library.mjs` 3.0. Re-read before each edit: earlier tasks move them.
+- **Disk space** is short on C: and D:. Delete nothing outside `.test\` and the engine's own work folder without asking the owner.
+- **Windows PowerShell 5.1**, not the Store's pwsh 7, runs every wrapper script. Its WinRT toast types load only in 5.1. Tests use the installed Pester 3.4.0, whose syntax is `Should Be`, `Should Match`, `Should Throw`. In Pester 3, `Should Contain` tests a file's content, so test list membership as `($list -contains $x) | Should Be $true`.
+- **Text is UTF-8.** Book names hold letters such as é and ć, and Windows PowerShell 5.1 reads and writes ANSI by default. So:
+  - read the engine log through a `System.IO.FileStream` seeked to the recorded byte offset, decoded as UTF-8 (`New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)`). The engine writes it as UTF-8;
+  - write every file (`status.json`, `report.json`, `report.txt`, `hangs.json`, `skip.txt`, `wrapper.log`) with `$utf8 = New-Object System.Text.UTF8Encoding($false)`, through `[System.IO.File]::WriteAllText` or `AppendAllText`. Never `Out-File`, `Set-Content` or `Add-Content`;
+  - read any other text file with `[System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)` or `Get-Content -Encoding UTF8`;
+  - `skip.txt` has no BOM. The engine strips a leading BOM when it reads it (Task A.3), in case the owner saves it from Notepad with one;
+  - save every `.ps1` and `.psm1` file as UTF-8 with a BOM, so 5.1 reads characters such as `·` correctly;
+  - a Pester case uses a made-up name with é and ć (Task A.8).
+
+### Task A.1: Back up the engine, set up the wrapper repo and make the engine testable
+
+**Files:**
+- Create in `D:\@Projects\AudioRead-tools\overnight-align\`: `engine\align-library.v3.0.mjs`, `engine\align-library.mjs`, `tests\engine\helpers.mjs`, `tests\engine\fake-stalign.mjs`, `tests\engine\baseline.test.mjs`, `.gitignore`
+- Create: `D:\align-library.v3.0.mjs`, the backup the owner can see
+- Don't modify `D:\align-library.mjs` before Task A.7
+
+- [ ] **Step 1: Back up.**
+  - Create the folder and run `git init`.
+  - Copy `D:\align-library.mjs` to `engine\align-library.v3.0.mjs`, to `engine\align-library.mjs` and to `D:\align-library.v3.0.mjs`. Never edit or delete the two backups.
+  - Record the SHA-256 from `Get-FileHash` in the first commit's message. Task A.7 checks it.
+  - `.gitignore`: `.test/` and `*.log`.
+  - Commit: "Engine 3.0 as found, before any change".
+- [ ] **Step 2: Make the engine importable without running it.** In `engine\align-library.mjs`, wrap lines 911-1010, from `const args = process.argv.slice(2);` to `process.exitCode = …`, in `function main() { … }`. Then add at the end of the file:
+  ```js
+  if (import.meta.main) main();
+  ```
+  Node v26.15.0, installed here, supports `import.meta.main`. It is true when node starts the file, both directly and through a junction, and false on import. Don't compare `process.argv[1]` with `import.meta.url`: node follows links for the main module but `argv[1]` keeps the path as given, so a start through a junction would skip `main()` and exit 0 silently.
+  At 3.0, no function outside that block reads a variable the block declares: `processBookFolder` gets `opts` as a parameter, and `logFile` is module-level (:55). If that has changed, stop and report BLOCKED.
+- [ ] **Step 3: A test-only stalign override.** Make this the first line of `resolveStalignEntry` (:77):
+  ```js
+  if (process.env.ALIGN_LIBRARY_STALIGN_ENTRY) return process.env.ALIGN_LIBRARY_STALIGN_ENTRY; // tests only
+  ```
+  `tests\engine\fake-stalign.mjs` stands in for stalign. It appends its arguments as one line to `FAKE_STALIGN_LOG`, if set. Then it acts on `FAKE_STALIGN`: `sleep:<seconds>` sleeps and exits 0, `fail` exits 1, and anything else exits 0 at once.
+- [ ] **Step 4: Test helpers** in `tests\engine\helpers.mjs`:
+  - `tempRoot(name)` makes a fresh folder under `.test\`.
+  - `makeBook(dir, { files, dirs })` creates empty files with the given names. `dirs` maps a subfolder's name to its file names.
+  - `makeEpub(file, title)` writes a minimal real EPUB through PowerShell's `System.IO.Compression.ZipFile`: `META-INF/container.xml` pointing at `content.opf`, which holds `<dc:title>`. A `null` title leaves the element out.
+    - Build the ZIP with `[System.IO.Compression.ZipFile]::Open($path, 'Create')` and `CreateEntry('META-INF/container.xml')` and `CreateEntry('content.opf')`, writing each entry through a `StreamWriter` with `New-Object System.Text.UTF8Encoding($false)`.
+    - Entry names use forward slashes. Don't use `CreateFromDirectory`: in PowerShell 5.1 it writes `META-INF\container.xml`, which `readEpubTitle`'s `GetEntry('META-INF/container.xml')` doesn't find.
+  - `runEngine(args, { root, engine, fake, env })` runs `node <engine> …args --log <root>\engine.log`. It sets `LOCALAPPDATA` to `<root>\local`, so `align-work` is the test's own. With `fake`, it also sets `ALIGN_LIBRARY_STALIGN_ENTRY` and `FAKE_STALIGN`. It returns the exit code, stdout, stderr and the log's text.
+  - `runEngine` also removes Calibre's folder from the child's `PATH`: every folder that `where.exe ebook-convert` reports (Calibre is installed here). Then the Calibre repair (:684) can't start, so with `FAKE_STALIGN=fail` a book fails in a second, after exactly one markup call. Without this, each failure runs the real `ebook-convert` on the fixture EPUB, and a repair that works logs a second markup call.
+  - The engine path comes from `ALIGN_LIBRARY_ENGINE`, else `engine\align-library.mjs`.
+- [ ] **Step 5: Baseline test** (`baseline.test.mjs`). Build three folders: one EPUB with one m4b; 2 EPUB editions with 2 m4b narrations, all of one book; and one EPUB with no audio. Dry-run `engine\align-library.v3.0.mjs` and `engine\align-library.mjs` over them.
+  - From each log, keep only the per-folder verdict lines: after removing a line's leading timestamp, those that start with `Already synced: `, `Would create Sync for: `, `Would complete Sync for: ` or `Skipping "`.
+  - The two lists must be equal, in order. The header, "Discovered" and summary lines are left out, because Tasks A.2 and A.6 change them on purpose.
+  - Use made-up titles here and in every test.
+- [ ] **Step 6:** `node --test tests/engine/` passes. Commit: "Make the engine importable, with a test-only stalign override".
+
+### Task A.2: The mixed-folder rule
+
+**Files:** Modify `engine\align-library.mjs`. Create `tests\engine\rule.test.mjs`.
+
+The design's rule: a folder is aligned only when all its EPUBs and audiobooks name the same book. When a file name gives no title, the EPUB's own title is used. Audio split into "(Part N of M)" files is flagged. Any other folder is skipped and reported as needing sorting.
+
+- [ ] **Step 1: Port the rule.**
+  - Copy `stemOf`, `pre`, `fin`, `SEP`, `titleKey`, `titleSegs`, `looseKey` and `sameBook` from `rule.mjs` unchanged. `looseKey` calls `stemOf` (`rule.mjs:4`), and the engine has no function of that name, so leaving it out would make every loose-files folder throw a `ReferenceError`. Leave out its unused `SEQUEL` and its CLI block.
+  - Inside `looseKey`, rename the local `pre` to `prefix`. It shadows the function `pre`.
+  - Add `readEpubTitle` and `judgeBook`:
+  ```js
+  // The EPUB's own <dc:title>, for a file name that gives no title. Same ZIP route as inspectGnp.
+  function readEpubTitle(epubPath) {
+    const psScript = [
+      "$ErrorActionPreference = 'Stop'",
+      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+      "$zip = [System.IO.Compression.ZipFile]::OpenRead($env:TARGET_EPUB)",
+      "try {",
+      "  $r = New-Object System.IO.StreamReader($zip.GetEntry('META-INF/container.xml').Open())",
+      "  try { $c = $r.ReadToEnd() } finally { $r.Dispose() }",
+      "  $opf = [regex]::Match($c, 'full-path=\"([^\"]+)\"').Groups[1].Value",
+      "  $r = New-Object System.IO.StreamReader($zip.GetEntry($opf).Open())",
+      "  try { $o = $r.ReadToEnd() } finally { $r.Dispose() }",
+      "  [regex]::Match($o, '<dc:title[^>]*>([^<]*)</dc:title>').Groups[1].Value",
+      "} finally { $zip.Dispose() }",
+    ].join("\n");
+    const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+    const res = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
+      env: { ...process.env, TARGET_EPUB: epubPath },
+      encoding: "utf8",
+    });
+    if (res.error || res.status !== 0) return "";
+    return res.stdout.trim()
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  }
+
+  const SPLIT_AUDIO = /[({\[][^)}\]]*\b(part )?\d+ of \d+\b/i;
+
+  /** { pass, reason?, relaxed[] }: do all EPUBs and audiobooks in this folder name the same book? */
+  function judgeBook(bookDir, epubs, audiobooks) {
+    const folder = path.basename(bookDir);
+    const items = [];
+    for (const e of epubs) {
+      let key = titleKey(e.stem);
+      let segs = titleSegs(e.stem);
+      if (!key) {
+        const own = readEpubTitle(e.fullPath);
+        if (own) { key = titleKey(own); segs = titleSegs(own); }
+      }
+      items.push({ name: e.filename, key, segs });
+    }
+    for (const a of audiobooks) {
+      if (a.kind === "loose-files") {
+        const lk = looseKey(a.sourceFiles.map((f) => path.basename(f)), folder);
+        items.push({ name: a.relativeAudioPath, key: lk.key, segs: [] });
+      } else {
+        const raw = a.kind === "directory" ? a.relativeAudioPath : path.parse(a.relativeAudioPath).name;
+        items.push({ name: a.relativeAudioPath, key: titleKey(raw), segs: titleSegs(raw) });
+      }
+    }
+    const split = audiobooks.map((a) => a.relativeAudioPath).filter((n) => SPLIT_AUDIO.test(n));
+    if (split.length) return { pass: false, reason: `split audiobook: ${split.join(", ")}`, relaxed: [] };
+    const bad = items.filter((x) => !x.key);
+    if (bad.length) return { pass: false, reason: `no title in ${bad.map((x) => x.name).join(", ")}`, relaxed: [] };
+    const relaxed = [];
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const m = sameBook(items[i], items[j]);
+        if (!m) return { pass: false, reason: `"${items[i].key}" vs "${items[j].key}"`, relaxed: [] };
+        if (m !== "equal") relaxed.push(`"${items[i].key}" ~ "${items[j].key}"`);
+      }
+    }
+    return { pass: true, relaxed };
+  }
+  ```
+  This matches `rule.mjs`'s `judge` input for input. Engine kind `directory` keeps its whole name, `single-file` drops its extension, and `loose-files` uses the tracks' common prefix, falling back to the folder's name. The one addition is the EPUB-title fallback.
+- [ ] **Step 2: Call it in `processBookFolder`.** After the "Skipping" return (:634-637) and before `isNew` (:639):
+  ```js
+    const verdict = judgeBook(bookDir, epubs, audiobooks);
+    if (!verdict.pass) {
+      log(`Needs sorting: "${name}" (${verdict.reason})`);
+      return "needs-sorting";
+    }
+  ```
+  After the `complete` return (:641-644) and before the dry-run branch (:645):
+  ```js
+    if (verdict.relaxed.length) log(`Title check: "${name}" matched by part of a title (${verdict.relaxed.join("; ")})`);
+  ```
+  The rule runs before the completeness check so that a dry run judges every folder, which Task A.7 needs. A complete folder that fails the rule is then reported every night it sits in a target, which is what the owner needs to see. The partial-match line comes after the check, so complete books don't repeat it nightly.
+- [ ] **Step 3: Count it.** In `main`, count `needs-sorting` on its own; today it would fall into `skipped` (:997). Add `Needs sorting: N` after "Already synced" in both summary lines (:1005-1009).
+- [ ] **Step 4: Tests** (`rule.test.mjs`):
+  1. Export `titleKey` and `titleSegs`. For at least 30 made-up names, they must give exactly what `rule.mjs`'s functions give. Import those from `D:\@Projects\AudioRead-notes\overnight-align-review-2026-12-17\rule.mjs`. Cover each step of `pre` and `fin`:
+     - a leading `[..]` group, the cut at ` [`, `(..)` and `{..}` groups, and an unclosed `[`;
+     - diacritics and `&`;
+     - a series index (`01 - `, `06.1 - `) and a trailing ` - 001`;
+     - "The Annotated", "(Unabridged)", "A Novel", "SFX Enhanced";
+     - the ` - `, `: ` and ` ~ ` separators, and a name with ` [` (no segments).
+     Also export `looseKey` and test it directly, since `rule.mjs` doesn't export its own. Made-up track names with a common title, such as `Brass Lantern 01.mp3` and `Brass Lantern 02.mp3`, give that title's key with `src: "parts"`. Tracks named only by chapter, such as `01.mp3` and `02.mp3`, give the folder name's key with `src: "folder"`. Neither throws.
+  2. Dry runs on fixture folders, each checked against `rule.mjs`'s `judge` on the same names:
+     - one book with 2 EPUB editions and 2 narrations: "Would create", no "Needs sorting";
+     - two different books in one folder: "Needs sorting", no "Would create";
+     - an m4b pair named "(Part 1 of 2)" and "(Part 2 of 2)": "Needs sorting (split audiobook: …)";
+     - loose tracks named only by chapter: judged by the folder's name;
+     - a subfolder of tracks (kind `directory`): judged by the subfolder's name;
+     - an EPUB named `[Publisher (City).epub` whose `<dc:title>` matches the audio: passes. This is the one case where `rule.mjs` flags and the engine passes;
+     - the same EPUB without `<dc:title>`: "Needs sorting (no title in …)";
+     - a title matched only by a segment: passes, with a "Title check" line.
+  3. The summary line counts "Needs sorting".
+  4. The baseline test still passes.
+- [ ] **Step 5:** Commit: "Skip folders whose EPUBs and audiobooks name different books".
+
+### Task A.3: Checks between books: `--stop-at`, `--skip-file`, `--min-free-gb`
+
+**Files:** Modify `engine\align-library.mjs`. Create `tests\engine\between-books.test.mjs`.
+
+- [ ] **Step 1: The flags.** Add `"--stop-at"`, `"--skip-file"` and `"--min-free-gb"` to `VALUE_FLAGS` (:48). In `main`, parse them into `opts`. A bad value prints the problem and `usage()`, then exits 1.
+  ```js
+  /** "HH:MM": the next such time after `from`. "YYYY-MM-DDTHH:MM[:SS]": that local time. Else null. */
+  export function parseStopAt(value, from = new Date()) {
+    let m = /^(\d{1,2}):(\d{2})$/.exec(value ?? "");
+    if (m) {
+      const [h, min] = [Number(m[1]), Number(m[2])];
+      if (h > 23 || min > 59) return null;
+      const d = new Date(from);
+      d.setHours(h, min, 0, 0);
+      if (d <= from) d.setDate(d.getDate() + 1);
+      return d;
+    }
+    m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value ?? "");
+    if (!m) return null;
+    const [y, mo, day, h, min, s] = m.slice(1).map((x) => Number(x ?? 0));
+    const d = new Date(y, mo - 1, day, h, min, s);
+    // Date rolls over (hour 26 becomes the next day), so a field out of range shows up as a changed part.
+    if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== day ||
+        d.getHours() !== h || d.getMinutes() !== min || d.getSeconds() !== s) return null;
+    return d;
+  }
+  ```
+  - The absolute form thus needs month 1-12, a day that exists in that month, hour 0-23, and minute and second 0-59.
+  - `--skip-file <path>`: a UTF-8 text file with one book folder name per line, matched case-insensitively against `path.basename(bookDir)`. Strip a leading BOM (`\uFEFF`), split on `/\r?\n/`, trim each line and drop empty ones. A missing file counts as empty. Read it once, at start.
+  - `--min-free-gb <n>`: a number of 0 or more. Without the flag there is no space check, as today.
+  - The wrapper passes the absolute form of `--stop-at`, computed for the night. `HH:MM` is for manual runs.
+- [ ] **Step 2: The stop time.** In `main`'s loop (:991), before `processBookFolder`, in real runs only:
+  ```js
+    if (!opts.dryRun && opts.stopAt && new Date() >= opts.stopAt) {
+      leftForNextRun = bookDirs.length - i;
+      log(`\nStop time reached (${opts.stopAtText}); ${leftForNextRun} book folder(s) not checked, left for the next run.`);
+      break;
+    }
+  ```
+  The loop needs an index: `for (let i = 0; i < bookDirs.length; i++) { const dir = bookDirs[i]; … }`. Add `| Left for the next run: N` to the "Done." line.
+- [ ] **Step 3: The skip file and the space check** go in `processBookFolder`, after the dry-run branch (:645-648) and before "=== Processing" (:650), so a dry run still shows the folder's real state:
+  ```js
+    if (opts.skipNames.has(name.toLowerCase())) {
+      log(`Skipped "${name}": listed in the skip file.`);
+      return "skipped-listed";
+    }
+    if (opts.minFreeGb !== null) {
+      const GB = 1024 ** 3;
+      const need = opts.minFreeGb * GB + 2.5 * largestPendingAudioBytes(plan);
+      const stats = fs.statfsSync(WORK_ROOT);
+      const free = stats.bavail * stats.bsize;
+      if (free < need) {
+        log(`Skipped "${name}": not enough free space on ${path.parse(WORK_ROOT).root} (needs ${(need / GB).toFixed(1)} GB, has ${(free / GB).toFixed(1)} GB).`);
+        return "skipped-space";
+      }
+    }
+  ```
+  `largestPendingAudioBytes(plan)` returns the largest total size, over the audiobooks that still miss a `.gnp`, of `listAudiobookFiles(ab)` (:325), using `fs.statSync(f).size`. Only one audiobook is staged at a time (`withStagedAudioDir`, :528-549), so the largest one sets the peak. A stat on a Drive file reads metadata only. The check is the design's "10 GB free plus 2.5 times the largest waiting audio file", made per book, because only the engine knows each book's audio.
+- [ ] **Step 4: Count them.** Add `Skipped (skip file): N` and `Skipped (low space): N` to the "Done." line. The dry-run line is unchanged, because a dry run returns before both checks.
+- [ ] **Step 5: Tests** (`between-books.test.mjs`). Real runs with `FAKE_STALIGN=fail` and Calibre off `PATH` (`runEngine`, Task A.1), so a processed book fails in a second. `FAKE_STALIGN_LOG` then shows exactly one markup call per processed book:
+  1. `parseStopAt`: a later time today; an earlier time and the same minute (both tomorrow); the absolute form, with and without seconds; `24:00`, `6.15`, an empty value, `2026-12-18T26:15` and `2026-13-45T06:99` (all null).
+  2. An absolute stop time in the past, with two books: "Stop time reached", no "=== Processing", and "Left for the next run: 2".
+  3. A skip file listing one of two books: that one logs `Skipped "<name>": listed in the skip file.` and the other reaches "=== Processing". `FAKE_STALIGN_LOG` holds one markup call. Repeat with the skip file written as UTF-8 with a BOM and a made-up name holding é and ć: it still matches.
+  4. `--min-free-gb 100000`: "not enough free space". `--min-free-gb 0`: processed.
+  5. A dry run with all three flags behaves like one without them.
+  6. A bad `--stop-at` exits 1 with the usage text.
+- [ ] **Step 6:** Commit: "Add --stop-at, --skip-file and --min-free-gb".
+
+### Task A.4: A time limit for each step (`--step-limit`)
+
+**Files:** Modify `engine\align-library.mjs`. Create `tests\engine\step-limit.test.mjs`.
+
+- [ ] **Step 1: The limit.** Add `"--step-limit"` to `VALUE_FLAGS`. It takes minutes, decimals allowed, and defaults to 120. Set a module-level `let stepLimitMs = 120 * 60_000;` from it in `main`. Why 120: the longest book in the owner's log took 40 minutes in all, and the longest audio (about 54 hours) took 36. At the slowest rate in the log, about 2 minutes per audio hour, a 54-hour book's speech step would take about 110 minutes.
+  ```js
+  class StepTimeout extends Error {}
+  function failIfTimedOut(res, what) {
+    if (res.error?.code === "ETIMEDOUT") {
+      throw new StepTimeout(`${what} ran past the ${stepLimitMs / 60_000}-minute step limit and was stopped`);
+    }
+  }
+  ```
+- [ ] **Step 2: Apply it to every external program.** Add `timeout: stepLimitMs` to the `spawnSync` options, and call `failIfTimedOut(res, "<what>")` before the existing `if (res.error)`:
+  - stalign (:142), as `` `stalign ${args[0]}` ``;
+  - `ebook-convert` (:151). Call `failIfTimedOut` before `if (res.error) return false;`, so a hung repair isn't read as "not installed";
+  - `ffprobe` (:195) and `ffmpeg` (:233);
+  - PowerShell in `inspectGnp` (:291);
+  - `readEpubTitle` gets the timeout too. On a timeout it returns `""`, so the folder is flagged as needing sorting rather than failed;
+  - `npm root -g` (:84) gets a fixed 2-minute timeout.
+- [ ] **Step 3: Never retry a step that hung.**
+  - In the markup `catch` (:681), the first line is `if (err instanceof StepTimeout) throw err;`, so no Calibre repair follows.
+  - In the speech-recognition retry (:733-736), use `if (err instanceof StepTimeout || attempt >= 2) throw err;`.
+  - `copyFileSync` from Drive runs inside the engine's own process, so no timeout can stop it. The wrapper's 06:45 stop and its two-nights rule (Task A.9) cover a hung Drive read.
+- [ ] **Step 4: Tests** (`step-limit.test.mjs`). Two books, `FAKE_STALIGN=sleep:30`, `--step-limit 0.05` (3 seconds):
+  - each book's "Failed on" line says "step limit", and no "trying Calibre" line appears;
+  - `FAKE_STALIGN_LOG` shows one markup call per book, so the second book still ran;
+  - the whole run takes under 20 seconds;
+  - afterwards no process whose command line holds `fake-stalign` is left (`Get-CimInstance Win32_Process`).
+- [ ] **Step 5:** Commit: "Stop any step that runs past --step-limit".
+
+### Task A.5: Clean up what a stopped run left
+
+**Files:** Modify `engine\align-library.mjs`. Create `tests\engine\cleanup.test.mjs`.
+
+A forced stop skips the `finally` that removes a stage folder (:546-548), the end-of-run removal of `WORK_TMP` (:1004) and the rename in `installFile` (:180-185). A stage folder can hold a 4 GB audio copy.
+
+- [ ] **Step 1: At the start of a real run**, right after `acquireLock` (:964) and before `prepareStalign` (:965), which re-creates `WORK_TMP`:
+  ```js
+  function removeLeftovers() {
+    let removed = 0;
+    for (const e of fs.readdirSync(WORK_ROOT, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name === "tmp") continue;
+      let inner = [];
+      try { inner = fs.readdirSync(path.join(WORK_ROOT, e.name), { withFileTypes: true }); } catch { continue; }
+      for (const s of inner) {
+        if (s.isDirectory() && s.name.startsWith("stage_")) {
+          fs.rmSync(path.join(WORK_ROOT, e.name, s.name), { recursive: true, force: true });
+          removed++;
+        }
+      }
+    }
+    fs.rmSync(WORK_TMP, { recursive: true, force: true });
+    if (removed) log(`Removed ${removed} audio work folder(s) left by a stopped run.`);
+  }
+  ```
+  It keeps the `emit_*` folders. stalign writes one emissions file per audio file. Each is written as `.partial` and renamed when its track is done (`emit.js:208`, `:220`), and the `.partial` appears only when that track starts. `completeEmissions` (:552-561) throws away a folder that still holds a `.partial`. But a stop between two tracks leaves the finished tracks' files and no `.partial`, so at 3.0 a kept folder is not always a usable cache. Step 3 adds the missing check; after it, a killed book reuses only a complete set.
+- [ ] **Step 2: In each book's Sync folder**, right after the "=== Processing" line (:650):
+  ```js
+    for (const n of (fs.existsSync(syncDir) ? fs.readdirSync(syncDir) : [])) {
+      if (n.toLowerCase().endsWith(".partial")) {
+        fs.rmSync(path.join(syncDir, n), { force: true });
+        log(`   Removed Sync/${n}, left by a stopped run.`);
+      }
+    }
+  ```
+  A `.partial` exists only when a stop came during `installFile`, and then the book is incomplete, so it reaches this line on the next run. In the Vault, Drive moves the file to its trash.
+- [ ] **Step 3: An emissions cache must hold every track.** stalign names each track's emissions file after the audio file: `basename(filename, extname(filename)) + ".emissions"` in the output folder (`dist/emit/emit.js:108-109`), next to a `.identity` file. The staged copies keep the source's base name (`withStagedAudioDir`, :537 and :542). Nightly stops make a stop between two tracks of a multi-track book likely. So `completeEmissions` (:552-561) also requires one non-empty `<name>.emissions` for every audio file of the audiobook, else it removes the folder, as it does for a `.partial`:
+  ```js
+  /** An emissions folder is a usable cache only when nothing in it is still ".partial"
+   *  and every audio file has its "<name>.emissions" (stalign's naming, dist/emit/emit.js:108-109). */
+  export function completeEmissions(dir, audiobook) {
+    if (!fs.existsSync(dir)) return false;
+    const names = fs.readdirSync(dir);
+    if (names.length === 0) return false;
+    const missingTrack = listAudiobookFiles(audiobook).some((f) => {
+      try { return fs.statSync(path.join(dir, `${path.parse(f).name}.emissions`)).size === 0; } catch { return true; }
+    });
+    if (missingTrack || names.some((n) => n.toLowerCase().endsWith(".partial"))) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return false;
+    }
+    return true;
+  }
+  ```
+  Both call sites pass the audiobook: `completeEmissions(legacyEmissionsDir, ab)` (:715) and `completeEmissions(localEmissionsDir, ab)` (:718). `listAudiobookFiles` (:325) lists a `directory` audiobook's folder, which reads metadata only.
+- [ ] **Step 4: Tests** (`cleanup.test.mjs`).
+  - Before a real run with `FAKE_STALIGN=fail`, seed the test's `align-work` with `abc123\stage_copy_x_1\a.m4b`, `abc123\emit_y\0.json` and `tmp\junk.bin`, and the book's `Sync\a.gnp.partial`. After the run, the stage folder and `junk.bin` are gone, `emit_y` is kept, the `.partial` is gone, and both log lines appear. `FAKE_STALIGN_LOG` holds one markup call. A dry run removes nothing.
+  - `completeEmissions`, imported, on a two-track audiobook `{ kind: "loose-files", sourceFiles: [<root>\01.mp3, <root>\02.mp3] }`: a folder holding only a non-empty `01.emissions` returns false and is removed; one holding both returns true; one holding both and `02.emissions.partial` returns false.
+- [ ] **Step 5:** Commit: "Remove what a stopped run left before starting, and reuse only complete emissions".
+
+### Task A.6: Keep the Vault's real path out of the log; version 3.1
+
+**Files:** Modify `engine\align-library.mjs`. Create `tests\engine\redact.test.mjs`.
+
+- [ ] **Step 1: Redact.**
+  ```js
+  // A separator is "\", "\\" (inside JSON text) or "/". The name after the folder ID is optional:
+  // resolveDriveFolder returns the ID folder itself when it holds more than one folder (:817).
+  const VAULT_PATH = /[A-Za-z]:(?:\\{1,2}|\/)(?:[^\\/"\r\n]+(?:\\{1,2}|\/))*?\.shortcut-targets-by-id(?:\\{1,2}|\/)[^\\/"\r\n]+(?:(?:\\{1,2}|\/)[^\\/"\r\n]+)?/gi;
+  const DRIVE_LINK_ID = /(drive\.google\.com\/\S*?(?:folders\/|[?&]id=))[A-Za-z0-9_-]{20,}/gi;
+  /** The Vault's real path is <drive>:\[.Encrypted\].shortcut-targets-by-id\<folder ID>[\<name>]. */
+  export function redactPaths(text) {
+    return String(text).replace(VAULT_PATH, "<Vault>").replace(DRIVE_LINK_ID, "$1<id>");
+  }
+  ```
+  - In `logLine` (:61-71), apply it to `text`, so the console and the log both get it.
+  - In `acquireLock` (:845), write `targets: targets.map(redactPaths)`. Redact before `JSON.stringify`, not after.
+  - In `resolveDriveFolder`'s error (:820), drop `${id}`: "That Google Drive folder was not found under any drive's .shortcut-targets-by-id."
+  - In `resolveTarget`'s error (:830), drop the echoed `${trimmed}`, which is always a link or a folder ID there: "Not a folder path or Google Drive folder link."
+  - Nothing else changes: the engine still works on the real paths.
+- [ ] **Step 2:** Set `SCRIPT_VERSION` (:23) to `"3.1"`. Add the four new options to `usage()` (:894-909).
+- [ ] **Step 3: Tests** (`redact.test.mjs`). Build a fake Vault at `<root>\.shortcut-targets-by-id\FAKEVAULTID0123456789abcdef\The Vault\Audiobooks\<book>`.
+  - A dry run: the log holds `<Vault>\Audiobooks` and never `FAKEVAULTID` or `.shortcut-targets-by-id`.
+  - A real run with `FAKE_STALIGN=sleep:5`: the lock file, read during the sleep, holds no `FAKEVAULTID`.
+  - A real run with `FAKE_STALIGN=fail`: the "Failed on" line holds none. `FAKE_STALIGN_LOG` holds one markup call.
+  - Unit tests: `redactPaths` gives `<Vault>` and no `FAKEVAULTID` on:
+    - the `\` form and the `/` form, each ending at the Vault folder and also running on to a book;
+    - a path that ends at the folder ID (`X:\.shortcut-targets-by-id\FAKEVAULTID0123456789abcdef`), alone and inside quotes followed by more text;
+    - the `.Encrypted` form;
+    - `JSON.stringify({ targets: [<fake Vault path>] })`, whose separators are `\\`;
+    - a Drive link (`https://drive.google.com/drive/folders/<fake ID>?usp=sharing` gives `…/folders/<id>?usp=sharing`);
+    - a plain `C:\Users\…` path, which stays unchanged.
+  - A dry run over a made-up Drive folder link prints the "not found" error with no ID in it. A dry run over `https://example.com/not-a-folder` prints "Not a folder path or Google Drive folder link." without the link.
+- [ ] **Step 4:** Commit: "Write <Vault> in the log in place of the Vault's real path; version 3.1".
+
+### Task A.7: Check the rule on the real folders, then install the engine
+
+**Files:** `D:\align-library.mjs` (replaced). Create `tests\engine\acceptance.ps1`.
+
+- [ ] **Step 1:** `node --test tests/engine/` passes.
+- [ ] **Step 2: The Vault.** `acceptance.ps1` resolves the shortcut into a variable and never prints it:
+  ```powershell
+  $vault = (New-Object -ComObject WScript.Shell).CreateShortcut('H:\My Drive\The Vault.lnk').TargetPath
+  node engine\align-library.mjs --dry-run "$vault\Audiobooks" --log .test\acceptance\vault.log
+  ```
+  Expected:
+  - "Needs sorting: 0";
+  - 135 book folders with both an EPUB and audio, each "Already synced" or "Would complete";
+  - "Would create or complete: 1", the Vault's one incomplete book.
+  The review's dry run took about two minutes.
+- [ ] **Step 3: `D:\Audiobooks`.** Run a dry run with `--log .test\acceptance\d.log`. Compare each folder's verdict with `table.md`'s `d` rows, matching on the folder's last path segment.
+  - 42 of the 43 must match.
+  - The 43rd is the folder `table.md` flags with "no title in [": its EPUB's file name gives no title, and its `<dc:title>` matches its audio. It now passes, as the design's rule says. It was checked by hand on 2026-12-17.
+  - Totals: 26 pass and 17 need sorting. The review's 25 and 18 came from `rule.mjs`, which lacked the title fallback.
+  - Any other difference stops the task: report each folder with its reason line.
+- [ ] **Step 4: Install.**
+  - Check that `D:\align-library.mjs` still has the SHA-256 recorded in Task A.1. If it differs, the owner changed it meanwhile: stop and ask.
+  - Copy `engine\align-library.mjs` over it.
+  - Rerun Step 2 against `D:\align-library.mjs`.
+  - Commit: "Engine 3.1 installed at D:\align-library.mjs". From now on, change the engine only in the repo, test it, then copy it.
+  - The owner's manual runs now skip mixed folders with "Needs sorting". Say so in the batch report.
+  - The batch report also tells the owner, in plain words:
+    - the `D:\Audiobooks` counts are 26 pass and 17 need sorting, not the 25 and 18 the owner set. Name the one folder that now passes, by its EPUB's own title;
+    - the engine got four changes beyond the four the design lists: `<Vault>` in its log, the free-space check, the skip file, and the check that a kept speech-recognition cache holds every track (deviation 15).
+
+### Task A.8: The wrapper's module, with Pester tests
+
+**Files:** Create `Overnight.psm1`, `tests\Overnight.Tests.ps1` and the sample logs in `tests\samples\`.
+
+- [ ] **Step 1: Native calls** through `Add-Type -TypeDefinition` (C# 5, no install):
+  ```csharp
+  using System;
+  using System.Runtime.InteropServices;
+  public static class OvernightNative {
+    [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    [DllImport("kernel32.dll")] static extern uint GetTickCount();
+    public static uint IdleMilliseconds() {
+      var lii = new LASTINPUTINFO(); lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+      if (!GetLastInputInfo(ref lii)) return 0;
+      return unchecked(GetTickCount() - lii.dwTime);
+    }
+    [StructLayout(LayoutKind.Sequential)] struct SYSTEM_POWER_STATUS {
+      public byte ACLineStatus; public byte BatteryFlag; public byte BatteryLifePercent; public byte SystemStatusFlag;
+      public uint BatteryLifeTime; public uint BatteryFullLifeTime; }
+    [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS s);
+    public static bool OnMainsPower() { SYSTEM_POWER_STATUS s; return GetSystemPowerStatus(out s) && s.ACLineStatus == 1; }
+    [StructLayout(LayoutKind.Sequential)] struct BASIC {
+      public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags;
+      public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit;
+      public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass; }
+    [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong R, W, O, RB, WB, OB; }
+    [StructLayout(LayoutKind.Sequential)] struct EXTENDED {
+      public BASIC Basic; public IO_COUNTERS Io; public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit;
+      public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+    [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref EXTENDED info, uint size);
+    [DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")] public static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+    // The engine joins this job, so it dies when the wrapper's PowerShell dies; libuv's own job then takes its children.
+    public static IntPtr CreateKillOnCloseJob() {
+      IntPtr job = CreateJobObject(IntPtr.Zero, null);
+      var info = new EXTENDED(); info.Basic.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+      if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, ref info, (uint)Marshal.SizeOf(typeof(EXTENDED))))
+        throw new System.ComponentModel.Win32Exception();
+      return job;
+    }
+  }
+  ```
+  - `ACLineStatus` 255, meaning unknown, counts as not on mains power: the design says "never on battery".
+  - Write the flags in decimal. PowerShell 5.1 reads `0x80000001` as a negative Int32, which `[uint32]` refuses: `$KeepAwake = [uint32]2147483649` (ES_CONTINUOUS plus ES_SYSTEM_REQUIRED) and `$AwakeOff = [uint32]2147483648` (ES_CONTINUOUS). The screen may still turn off; that's wanted.
+- [ ] **Step 2: Pure functions**, each tested:
+  - `Get-NightPlan -Now` gives the night's date (the morning's date) and `LatestStart` 06:00, `StopAt` 06:15 and `KillAt` 06:45 on that date. A time from 12:00 to 23:59 belongs to the next morning.
+  - `Read-EngineLog -Lines` reads this run's part of the log. The log's layout:
+    - `logLine` (:66) writes `<timestamp>  <text>` and a newline per call: `yyyy-MM-dd HH:mm:ss`, then two spaces.
+    - A text that starts with `\n` gives a line holding only the timestamp and its two spaces, then the text on a line with no timestamp. "=== Processing" (:650), "Stop time reached" (Task A.3), "Done." (:1008) and the header (:970) are written this way. A text with a newline inside, such as a multi-line error, also goes on lines with no timestamp.
+    - So strip an optional leading timestamp from each line, skip lines left empty, and match each pattern at the start of what remains.
+    It returns:
+    - `Aligned`: names whose "=== Processing: X ===" line is followed by "Saved Sync/manifest.json";
+    - `Failed`: name and `TimedOut` (the message says "step limit"), from `Failed on "X":`;
+    - `NeedsSorting`, `TitleChecks`, `SkippedListed` and `SkippedSpace`, from the lines Tasks A.2-A.3 write;
+    - `InProgress`: the last "=== Processing: X ===" with no "Saved Sync/manifest.json" or `Failed on "X"` after it;
+    - `Done`, true when a "Done." line is present, and `LeftForNext` from it;
+    - `StopTimeReached`.
+    Names are always the folder's own name (`path.basename`), never a path.
+  - `Update-HangRecord -Record -NightDate -Stuck -Finished`:
+    - "Stuck" means in progress at the 06:45 stop, or failed on the step limit. A power cut or Stop-Now doesn't count.
+    - A name stuck on the night after its last stuck night reaches 2, and the function returns it to be added to the skip file.
+    - A stuck name on a non-consecutive night restarts at 1. A finished name is removed.
+  - `Test-LockOurs -LockText -KilledPid`: true only when the lock's `pid` equals the killed engine's PID.
+  - `Protect-Text`: the engine's two redaction patterns from Task A.6, copied as written, in single-quoted strings, through `[regex]::Replace($text, $pattern, '<Vault>', 'IgnoreCase')` and `[regex]::Replace($text, $linkPattern, '$1<id>', 'IgnoreCase')`. .NET reads both patterns as JavaScript does. Its tests are A.6's unit cases, the JSON one included.
+  - `ConvertTo-NodeArguments -Arguments`: one command line with each argument in double quotes. It throws on an argument that holds `"` or ends in `\`, either of which would break Windows' argument parsing.
+  - `Format-MorningNote -Report` gives a title and at most 6 lines:
+    - Line 1 is a summary with every category's count, such as "Aligned 3 · Needs sorting 1 · Failed 1 · Skipped 2 · Title checks 0".
+    - Then one line for each of these, in this order, while lines remain: Failed; the stop or not-run reason, such as "Stopped at 03:12: mains power lost"; Needs sorting; Skipped (the skip file, newly skipped and low space together); Aligned; Title checks. An empty category gets no line.
+    - A category's line holds up to 5 names, then "and N more", such as "Failed: Book A, Book B, Book C, Book D, Book E and 2 more".
+    - With every category filled, the Title checks line is the one left out; its count stays in line 1.
+    - Never a `:\`, `/`, `<Vault>` or error text.
+  - `Test-QuietNight -Report`: true when nothing was aligned, nothing needs sorting, nothing failed, nothing was skipped, and the run ended normally.
+- [ ] **Step 3: Tests.** Write `tests\Overnight.Tests.ps1` with the cases above.
+  - `Read-EngineLog` reads sample logs cut from logs the engine wrote in the test runs of Tasks A.3 to A.6, never assembled by hand. Keep them in `tests\samples\`, saved byte for byte, timestamp-only lines included. Use one normal run, one killed mid-book with no "Done." line, one stopped at the stop time, and one with a failure and a step timeout.
+  - No A.3-A.6 test aligns a book, so none writes `Saved Sync/manifest.json (N sync pair(s)).` (:787). For the normal-run sample only, add that line after a fake run's book, in the same layout, and note the edit in the file's name (`normal-edited.log`). After Task A.9's scenario 1, replace it with a cut from that scenario's `engine.log` and rerun these tests.
+  - One sample holds a made-up book name with é and ć (for example "Zoé and the Ković Mill"). It is read through the same `FileStream` route as `run.ps1` (the UTF-8 rule), and the name comes back unchanged. The same name, written to `skip.txt` and read back, is unchanged, and the file has no BOM.
+  - `Format-MorningNote` with every category filled, 7 names each (Skipped: 7 in all, spread over its three kinds), and a stop reason. Line 1 holds every count. Then come exactly 5 lines: Failed, the reason, Needs sorting, Skipped, Aligned. Each names line ends in "and 2 more", and there is no Title checks line.
+  ```powershell
+  powershell -NoProfile -Command "Import-Module Pester -RequiredVersion 3.4.0; Invoke-Pester -Script .\tests\Overnight.Tests.ps1 -EnableExit"
+  ```
+  The exit code must be 0.
+- [ ] **Step 4:** Commit: "Add the wrapper's module and its tests".
+
+### Task A.9: The night runner, `run.ps1`, tested on a fake Vault
+
+**Files:** Create `run.ps1`, `tests\integration\Run-Integration.ps1` and `tests\integration\seed.mjs`.
+
+- [ ] **Step 1: Parameters.** The defaults are the real night. The ones marked "test" exist only for the integration tests.
+  - `-Engine` `D:\align-library.mjs`; `-EngineLog` `D:\align-library.log`; `-Queue` `D:\Audiobooks\@ToAlign`;
+  - `-VaultShortcut` `H:\My Drive\The Vault.lnk`; `-VaultAudiobooks` (test: a folder used in place of the shortcut's `Audiobooks`);
+  - `-StateDir` `$env:LOCALAPPDATA\AudioRead\overnight-align`;
+  - `-LatestStart`, `-StopAt` and `-KillAt`: from `Get-NightPlan`;
+  - `-IdleMinutes 10`, `-PollSeconds 30`, `-AcGraceSeconds 120`;
+  - test: `-NightDate`, `-LocalAppData` (passed to the engine as `LOCALAPPDATA`), `-PowerFile` (holds `AC` or `DC`, in place of the real power state), `-NoDriveProcessCheck`, and `-FakeStalign` (sets the engine's two test variables).
+- [ ] **Step 2: The flow.**
+  1. **Start.**
+     - Create `-StateDir`. Write `status.json` with the night, start time, phase and outcome, and the wrapper's own PID (`$PID`) and process start time (`(Get-Process -Id $PID).StartTime`, written with `.ToString('o')`). A run is live while `status.json` has no end and a process with that PID has that start time; a reused PID has a different one. Create `report.unread` now, so even a crash leaves the morning note something to report. Delete a `stop.flag` left from before.
+     - Call `SetThreadExecutionState($KeepAwake)`.
+     - Everything after this sits in `try { … } finally { … }`. The `finally` stops the engine if it still runs, calls `SetThreadExecutionState($AwakeOff)` and writes `status.json` and the report.
+     - The wrapper's own log, `wrapper.log` in `-StateDir`, passes every line through `Protect-Text`. Exception text is logged only after `Protect-Text`.
+  2. **Paused?** If `pause.flag` exists: the outcome is "paused"; end.
+  3. **Tools.** `Get-Command` finds `node`, `ffmpeg`, `ffprobe` and `npm`, else the outcome is "missing program: <name>". Calibre's `ebook-convert` is optional.
+  4. **Folders.**
+     - The queue counts if it exists.
+     - For the Vault, wait up to 15 minutes, checking every `-PollSeconds`, for the `GoogleDriveFS` process and the shortcut target's `Audiobooks` folder.
+     - If neither folder is reachable, the outcome is "no folder reachable". If only one is, the report names the other as unreachable: "the Vault" or "the queue".
+  5. **Wait for a start.** Check every `-PollSeconds` until all of these hold:
+     - mains power;
+     - idle for at least `-IdleMinutes` (`IdleMilliseconds`);
+     - C: has at least 10 GB free.
+     While it waits, check the flags on every poll:
+     - `stop.flag`: end at once, reason "stopped by you". Delete the flag. No hang is counted.
+     - `pause.flag`: end at once, outcome "paused". Step 11 then deletes `report.unread`.
+     If D: has less than 1 GB free, end at once with "low space on D:": space won't appear at night. At `-LatestStart`, give up with the reason: "in use until 06:00" or "on battery until 06:00". GPU work can't be slowed by priority, so the wrapper waits rather than share the graphics chip with the owner.
+  6. **Run the engine.**
+     - Note the engine log's length in bytes (`(Get-Item $EngineLog).Length`, 0 if it doesn't exist) in `status.json`. This run's lines start there. Read them later through a `FileStream` seeked to that offset and decoded as UTF-8 (the UTF-8 rule).
+     - Start `node` through `System.Diagnostics.ProcessStartInfo`: `FileName` from `Get-Command node`, `UseShellExecute = $false`, `Arguments = ConvertTo-NodeArguments @(<engine>, <queue>, "<vault>\Audiobooks", '--stop-at', <StopAt as yyyy-MM-ddTHH:mm>, '--min-free-gb', '10', '--skip-file', "<StateDir>\skip.txt", '--log', <EngineLog>)`. Leave out a folder that isn't reachable.
+     - Add each test variable to `EnvironmentVariables` only when its parameter is given.
+     - Assign the process to a `CreateKillOnCloseJob()` job at once. Record its PID in `status.json`.
+     - The console is hidden by `conhost --headless` (Task A.10). Nothing captures the engine's output, because stalign's and ffmpeg's messages hold real paths.
+  7. **Watch,** every `-PollSeconds`:
+     - the engine exited: go to step 9;
+     - now ≥ `-KillAt`: stop it, reason "stop time";
+     - `stop.flag` exists: stop it, reason "stopped by you";
+     - not on mains power for `-AcGraceSeconds`: stop it, reason "mains power lost at HH:mm".
+  8. **Stop.**
+     - `taskkill.exe /PID <pid> /T /F`, then `TerminateJobObject($job, 1)`. Wait up to 30 s for the exit. Ctrl+C can't work: the engine blocks in `spawnSync`.
+     - Delete the engine's lock (`<LOCALAPPDATA>\AudioRead\align-work\align-library.lock`) only if `Test-LockOurs` says so. Delete `align-work\*\stage_*` and `align-work\tmp`.
+     - Read `InProgress` from this run's log lines.
+  9. **After the engine ends.**
+     - Read this run's lines with `Read-EngineLog`.
+     - Exit code 2 means another run holds the lock: the outcome is "skipped: another run was active". Leave its lock alone.
+     - If the run had failures and the Vault is unreachable now, or `GoogleDriveFS` isn't running, Drive went away mid-run. Wait for it until `-LatestStart`, checking every 60 s, then run once more (back to step 6). The report says it retried.
+  10. **After "mains power lost"**, wait for mains power. If it returns by `-LatestStart`, go back to step 5; else end. The report lists each part of the night.
+  11. **End.**
+      - Run `Update-HangRecord` with `hangs.json`. Its stuck names are the book in progress at a "stop time" stop and step-limit failures. Append the names it returns to `skip.txt` with `[System.IO.File]::AppendAllText` and `UTF8Encoding($false)`, one per line, and list them in the report as newly skipped.
+      - Write `report.json` and `report.txt`, with names only, and the outcome and end time in `status.json`, all as UTF-8 without a BOM.
+      - Delete `report.unread` if `Test-QuietNight` or the night was paused. Otherwise leave it for the morning note.
+- [ ] **Step 3: The integration tests.**
+  - `Run-Integration.ps1` gives each scenario its own fresh folder, `.test\integration\<n>\`, holding:
+    - a fake Vault, `vault\.shortcut-targets-by-id\FAKEVAULTID0123456789abcdef\The Vault\Audiobooks\`, passed as `-VaultAudiobooks`;
+    - a fake queue, passed as `-Queue`;
+    - a state folder (`-StateDir`) and a `LOCALAPPDATA` folder (`-LocalAppData`);
+    - the engine log, `engine.log`, passed as `-EngineLog`.
+  - It passes `-Engine <repo>\engine\align-library.mjs` to every scenario, so no test touches `D:\align-library.mjs` or `D:\align-library.log`.
+  - Scenarios 3 to 9 seed their own fresh pending fake books, with made-up names and no `Sync` folder, through `tests\integration\seed.mjs`, which calls `makeBook` and `makeEpub` from `tests\engine\helpers.mjs`. Each fake book's EPUB and audio name the same book, so it passes the rule. Scenarios 3 to 9 pass `-FakeStalign` explicitly, as stated in each.
+  - Each scenario runs `run.ps1` in a child Windows PowerShell with times a few minutes ahead, `-IdleMinutes 0`, `-PollSeconds 5` and `-AcGraceSeconds 15`. It prints PASS or FAIL with the reason. All must pass.
+  - Every scenario also checks that `D:\align-library.log`'s length (or its absence) is the same after it as before it.
+  - Real books: only scenarios 1 and 2 use them, and only they use the graphics chip, taking 10 to 20 minutes. Copy the two smallest passing one-book folders from `table.md`'s `d` rows into that scenario's fake Vault, without their `Sync` folders.
+  1. **A normal night.** Both books are aligned, and each `Sync` has its manifest and `.gnp` files. The report lists both. `align-work` holds no `stage_*`, and no engine process is left.
+  2. **A stop in the middle of a book.** Use a fresh copy of the larger book, and set `-KillAt` 4 minutes after the start.
+     - The log shows "-> Generating emissions" before the stop, and no "Saved Sync/manifest.json" for that book. If the stop missed that window, adjust the time and rerun.
+     - Afterwards: no `node`, stalign or `ffmpeg` process from the test (match the command line on the test folder); no lock, `stage_*` or `tmp`; no `Sync\*.partial`.
+     - `hangs.json` counts the book once, and the report says it stopped mid-book at the stop time.
+     - Then rerun with a later `-KillAt`: the book completes, reusing what the first run finished.
+  3. **Stuck two nights running.** One pending fake book, `-FakeStalign sleep:600`. Run with `-NightDate` set to two consecutive days, each stopped at `-KillAt`. `skip.txt` then holds the book. A third run logs `Skipped "<name>": listed in the skip file.`, and the report lists the book as skipped.
+  4. **Mains power.** One pending fake book, `-FakeStalign sleep:600`. Write `DC` to `-PowerFile` a minute into a run. The engine is stopped after the grace, and the report says power was lost. Write `AC`: the run starts again, because `-LatestStart` is still ahead, and the report shows both parts.
+  5. **Stop now.** One pending fake book, `-FakeStalign sleep:600`.
+     - Create `stop.flag` during a run. The engine stops, the report says "stopped by you", and no hang is counted.
+     - While waiting: start with `DC` in `-PowerFile`, so the wrapper waits for a start, then create `stop.flag`. The night ends within one poll, the engine never starts, the outcome is "stopped by you", and the wrapper process is gone long before `-LatestStart`.
+  6. **Paused.** One pending fake book, `-FakeStalign sleep:600`.
+     - With `pause.flag` present at the start, the engine never starts, the outcome is "paused", and no `report.unread` is left.
+     - While waiting: start with `DC` in `-PowerFile`, then create `pause.flag`. The night ends within one poll, the engine never starts, the outcome is "paused", and no `report.unread` is left.
+  7. **Another run.** One pending fake book, `-FakeStalign sleep:600`. Write a lock file holding a live PID, the test's own. The engine exits 2, the report says another run was active, and the lock is left as it was.
+  8. **The wrapper dies.** One pending fake book, `-FakeStalign sleep:600`. `Stop-Process -Force` the child PowerShell mid-run. Within 15 s, no engine or stalign process from the test is left: the job object took them.
+  9. **Drive goes away.** One pending fake book, `-FakeStalign sleep:20`. Rename the fake Vault folder during the sleep, and rename it back a minute later. The run fails and ends; the wrapper waits, runs once more, and the report says it retried.
+  10. **Privacy.** After every scenario, no file in its state folder, `wrapper.log` or its `engine.log` holds `FAKEVAULTID` or `.shortcut-targets-by-id`.
+- [ ] **Step 4:** Commit: "Add the night runner and its integration tests".
+
+### Task A.10: The morning note, the controls, install and uninstall
+
+**Files:** Create `notify.ps1`, `control.ps1`, `Pause.cmd`, `Resume.cmd`, `Stop-Now.cmd`, `Uninstall.cmd`, `install.ps1`, `uninstall.ps1`, `tasks\night.xml`, `tasks\report.xml` and `README.md`. Extend `tests\Overnight.Tests.ps1`.
+
+- [ ] **Step 1: `notify.ps1 [-StateDir] [-Print] [-WaitMinutes 30]`.**
+  - It acts only when `report.unread` exists and it is 06:00 or later on the report's night.
+  - If the run is still going (live by `status.json`'s wrapper PID and start time, Task A.9 Step 2.1), it waits for it to end, up to `-WaitMinutes` (30). If the run is still going after that, it exits and keeps `report.unread`, so the next logon or unlock shows the note.
+  - It builds the note with `Format-MorningNote` from `report.json`.
+  - If the wrapper didn't finish (`status.json` has no end, and no process has its PID and start time), it reads the engine log from the recorded length instead, and says "The night run did not finish". If a System event 1074 (a restart) came after the start, it says "interrupted by a Windows restart".
+  - It shows a toast through WinRT with Windows PowerShell's AppID, `{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe` (from `Get-StartApps` on this laptop):
+    ```powershell
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+    $xml.LoadXml($toastXml)   # <toast activationType="protocol" launch="file:///…/report.txt">, ToastGeneric, XML-escaped text
+    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+    ```
+    If that throws, it uses `msg.exe $env:USERNAME /TIME:43200 <text>`.
+  - Then it deletes `report.unread`. A night with a failed book always gets a note.
+  - `-Print` writes the text and the toast XML to the console and shows nothing. Tests use it.
+- [ ] **Step 2: Controls.** Each `.cmd` runs `powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0control.ps1" <verb>`, then `pause` so the owner can read the result.
+  - `pause` creates `pause.flag` and says that runs won't start until Resume.
+  - `resume` deletes it.
+  - `stop` writes `stop.flag` only when `status.json` shows a live run (by its wrapper PID and start time), waiting or running. Otherwise it says no run is active, so the flag can't stop tomorrow's run.
+  - `Uninstall.cmd` runs `uninstall.ps1`.
+- [ ] **Step 3: The two tasks** (Task Scheduler XML). Both run `C:\Windows\System32\conhost.exe --headless C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<repo>\<script>.ps1"`. `--headless` hides the window and also hides the exit code, which is why `status.json` exists.
+  - `night.xml`:
+    - a `CalendarTrigger` daily at 01:00, whose `StartBoundary` is the first approved night at 01:00:00 (`<yyyy-MM-dd>T01:00:00`, from `install.ps1 -FirstNight`), so it never fires on an earlier night;
+    - `LogonType` `InteractiveToken` and `RunLevel` `LeastPrivilege`, because H: and the toast need the owner's session;
+    - `MultipleInstancesPolicy` `IgnoreNew`;
+    - `DisallowStartIfOnBatteries` and `StopIfGoingOnBatteries` false, because the script handles power itself;
+    - `StartWhenAvailable` false and `WakeToRun` false: a sleeping laptop, perhaps in a bag, must never wake up to run the graphics chip;
+    - `ExecutionTimeLimit` `PT6H`, `Priority` 7, `AllowStartOnDemand` true.
+  - `report.xml`: a `LogonTrigger` and a `SessionStateChangeTrigger` (`SessionUnlock`), both for the owner's account; `ExecutionTimeLimit` `PT1H`; `IgnoreNew`; runs `notify.ps1`.
+- [ ] **Step 4: `install.ps1 -FirstNight <yyyy-MM-dd> [-WhatIf]`.**
+  - `-FirstNight` is required: the date of the first night the owner approved (Task A.11). It must parse as `yyyy-MM-dd` and be today or later, else the script stops with a message.
+  - It fills in the owner's account, the repo's path and the night task's `StartBoundary` (`<FirstNight>T01:00:00`), then registers both tasks under `\AudioRead\` with `Register-ScheduledTask -Xml`.
+  - It creates `D:\Audiobooks\@ToAlign` and the state folder, and prints what it did.
+  - `-WhatIf` creates nothing and registers nothing. It only prints both XML documents and the folders it would create.
+  - If registering needs elevation, stop and tell the owner.
+  - `uninstall.ps1` unregisters both tasks, keeps the state folder and the logs, and prints what it removed.
+- [ ] **Step 5: `README.md`**, for the owner:
+  - what runs when;
+  - the controls;
+  - the owner's side: plugged in, lid open, no Sleep button, Windows Update's active hours ending at 07:00 or later;
+  - where the report, the logs and `skip.txt` are, and that deleting a line from `skip.txt` lets that book be tried again;
+  - that manual runs now skip mixed folders with "Needs sorting";
+  - how to uninstall.
+- [ ] **Step 6: Tests.**
+  - `control.ps1`'s verbs on a temporary state folder.
+  - `notify.ps1 -Print` on three sample reports: a normal night, one with a failure, and a run that didn't finish. The text holds names only: no `:\`, `FAKEVAULTID` or `<Vault>`, and at most 6 lines.
+  - `install.ps1 -FirstNight <a date a week ahead> -WhatIf`: both documents load as XML and hold the settings in Step 3, and the night task's `StartBoundary` is that date at 01:00:00. Note beforehand whether `D:\Audiobooks\@ToAlign` and the state folder exist: neither has appeared afterwards. Without `-FirstNight`, or with a past date, the script stops.
+  - `notify.ps1 -Print` while `status.json` shows a live run (the test's own PowerShell PID and start time) with `-WaitMinutes 0.1`: it prints no note and `report.unread` is kept.
+  - Commit: "Add the morning note, the controls, install and uninstall".
+
+### Task A.11: Owner gates and the supervised night
+
+- [ ] **Step 1: Ask the owner** (gate), through the session that started you. Wait for a clear yes to each part:
+  1. **Registering:** what `install.ps1` registers (a task at 01:00 and one at logon and unlock), what they run, that nothing wakes the laptop, and the queue folder it creates.
+  2. **Settings:** the owner keeps the laptop plugged in with the lid open, and doesn't press Sleep. Windows Update's active hours should end at 07:00 or later. On 2026-12-17 they were 10:00-04:00, and restarts came at 05:59, 06:40 and 06:59 that week. The owner sets this, or says yes to you setting it. Change no power or Windows Update setting yourself without that yes.
+  3. **The first real night:** its date, and that it completes the Vault's one incomplete book (4 of its 6 sync files missing), plus anything in `D:\Audiobooks\@ToAlign`.
+  4. **Optional:** `D:\align-library.log` already holds 2 lines from earlier manual runs with the Vault's real path. Offer to replace that part with `<Vault>`.
+  5. **What differs from the owner's numbers and list:** `D:\Audiobooks` has 26 passing and 17 flagged folders, not 25 and 18, because one folder now passes by its EPUB's own title (name it). The engine got four changes beyond the design's four: `<Vault>` in its log, the free-space check, the skip file, and the check that a kept speech-recognition cache holds every track.
+  The task can't run before the night the owner approves in part 3: Step 2 passes that date to `install.ps1 -FirstNight`.
+- [ ] **Step 2: Install,** after the yes. Run `install.ps1 -FirstNight <the approved date, yyyy-MM-dd>` and confirm both tasks with `Get-ScheduledTask -TaskPath '\AudioRead\'`. Check that the night task's trigger has `StartBoundary` set to that date at 01:00:00, so nothing runs on an earlier night. Show one note from a sample report, so the owner sees the toast works on this laptop.
+- [ ] **Step 3: The morning after,** check:
+  - `status.json`'s outcome and `report.txt`;
+  - this run's part of the engine log, which holds `<Vault>` and never the real path;
+  - a dry run over the Vault: the book is now "Already synced", and "Would create or complete: 0";
+  - no `node` or stalign process, no `stage_*` or `tmp` in `align-work`, and no `.partial` in the book's `Sync` folder;
+  - no file in the state folder holds the Vault's ID or real path.
+- [ ] **Step 4: The owner checks the morning note** against what happened. Batch A is done when Tasks A.1 to A.10's tests pass and the owner has checked this report. Report the result, and the wrapper repo's last commit, to the session that started you.
+
+---
+
 ## Exit criteria (from the roadmap; all must be true before Phase 2)
 
 - Steps 1a to 1c are released (R1, R2, R5, plus R4's 1b items), and the unit and Rust tests run green in CI (Task 5.10 makes Rust a gate).
@@ -3612,6 +4274,7 @@ Task 5.3 already added the stall timeout.
 - Added on 2026-12-14, if the owner OKs them:
   - a start with no Vault change shows no scan banner (Task 3.6);
   - if Task 5.9 built a code branch: narration resumes after a 2-minute pause within 0.5 s of a 5-second pause, or under the owner's limit (device test item 9).
+- Added on 2026-12-17: the overnight aligner's tests pass, and the owner checked the morning report of one supervised night (Batch A, Task A.11).
 
 ## Coverage: every Phase 1 item
 
@@ -3635,6 +4298,7 @@ Task 5.3 already added the stall timeout.
 | UI-13 | Task 3.2 |
 | FEAT-19 (added 2026-12-14) | Task 3.6 |
 | OWNER-2 (added 2026-12-14) | Tasks 3.7 (measuring) and 5.9 (the fix); device test items 9 and 10 |
+| FEAT-21 (added 2026-12-17) | Batch A, Tasks A.1 to A.11: the laptop aligner. The optional "Not synced – how to add" hint isn't built; it needs the owner's OK |
 | PLAT-05 | Task 4.0 (decision 6) |
 | LEFT-20 + PLAT-20 | Task 4.1 |
 | VAULT-17 + PLAT-04 | Task 4.2; decision 12 |
@@ -3683,6 +4347,13 @@ Task 5.3 already added the stall timeout.
 12. **UI-08 locks the title and author of Drive books**, rather than keeping an override field.
 13. **FEAT-19 uses the changes list only as a trigger.** The roadmap says "apply only what changed". Instead, the plan runs the full scan whenever something relevant changed, so the full scan stays the only code that builds the shelf. A start with no change costs one request; a start with a change costs one full scan, as before. Members check only if Task 3.6's Step 1 shows that Drive reports their changes.
 14. **OWNER-2 is measured before it is fixed.** The app's page code adds nothing between Play and sound on Windows. The leading cause lies below it, in WebView2's media pipeline and the Drive fetch, and was inferred from Chromium's source, not observed. Task 3.7 adds a timing log, and Task 5.9 builds only the fix the evidence confirms, once the owner OKs it.
+15. **FEAT-21's engine gets four changes the design doesn't list, and one count differs from the review's.** Each follows from the design or the owner's rules:
+    - The log writes `<Vault>` in place of the Vault's real path. Version 3.0 logs that path (`align-library.mjs:975`, and in error messages), which the owner's privacy rule forbids.
+    - A free-space check before each book (`--min-free-gb`). The design's "10 GB free plus 2.5 times the largest waiting audio file" needs each book's audio size, which only the engine knows.
+    - A skip file (`--skip-file`). The design's "a book that hangs two nights running is skipped" needs a way to tell the engine.
+    - A kept speech-recognition cache must hold every track (Task A.5 Step 3). stalign writes one emissions file per audio file, and version 3.0 reuses a folder that holds no `.partial`, so a stop between two tracks would leave an incomplete set that is reused. Nightly stops make a stop between two tracks of a multi-track book likely, so `completeEmissions` now also requires one emissions file for every audio file.
+    - The count: the review's prototype rule (`rule.mjs`) lacks the design's "When a file name gives no title, the EPUB's own title is used". With it, one more `D:\Audiobooks` folder passes: 26 pass and 17 need sorting, not 25 and 18. The Vault stays at 135 and 0.
+    - The rule also runs before the completeness check, so that a dry run judges every folder.
 
 ## Self-review (2026-12-13)
 
@@ -3710,6 +4381,10 @@ Task 5.3 already added the stall timeout.
   - new names: `getStartPageToken`, `listChanges`, `checkDriveChanges`, `isRelevantChange`, `sameWatchSet`, `loadDriveChanges`, `saveDriveChanges`, `DriveWatchSet`, `DriveChange`, `DriveChangesFile`, `DRIVE_CHANGES_PATH`, `DRIVE_SCANNER_VERSION`, `CHANGES_FOR_MEMBERS`, `FULL_SCAN_MAX_AGE_MS`, `mergeWatchSets`, `timing_line`, `first_bytes_line`, `finished_line`, `StreamEnd`, `error_kind`, `unreachable_line`, `answered_line`, `watchOf`, and the names in Task 5.9's branches;
   - every code citation in Tasks 3.6, 3.7 and 5.9 was checked against the source at 3e1f269 on 2026-12-14, and again on 2026-12-17;
   - the Drive API parameters were read in Google's reference on 2026-12-14. Task 3.6 names what the docs don't say, and how each gap is covered.
+- **Added on 2026-12-17** (Batch A):
+  - every `align-library.mjs` line cited was read in version 3.0 on 2026-12-17;
+  - the operations facts come from that day's review (`review-journal.jsonl`). That day the Vault shortcut was resolved on this laptop without printing its target, and Windows PowerShell's toast AppID was read from `Get-StartApps`;
+  - the expected 26 and 17 on `D:\Audiobooks` are `table.md`'s counts plus one folder checked by hand.
 
 ## Execution
 
@@ -3719,5 +4394,7 @@ Task 5.3 already added the stall timeout.
 2. **Inline.** The tasks run in one session with checkpoints (superpowers:executing-plans).
 
 Either way, a batch ships only through its ship task, and each push publishes a release that the owner installs.
+
+Batch A is the exception. It works in its own local repository (`D:\@Projects\AudioRead-tools\overnight-align\`, no remote) and on `D:\align-library.mjs`. It ships through a supervised night, not a push, and never triggers a release.
 
 **Work on main, with no worktree and no branch.** Both execution skills set up an isolated worktree, and ask for explicit consent before implementation starts on main. The owner's standing rule is that consent: "don't create any extra branches; remove all branches except main. We will edit the main, commit and push." So skip the worktree step. Run every command in the main checkout, `D:\@Projects\AudioRead`, by absolute path, and start any session for this plan there, not in a worktree. A session whose folder is a worktree can't use the Edit and Write tools on the main checkout: the app's worktree guard blocks them.
