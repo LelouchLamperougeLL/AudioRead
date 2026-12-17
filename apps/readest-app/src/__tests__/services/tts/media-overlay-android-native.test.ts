@@ -113,6 +113,22 @@ describe('MediaOverlayClient on Android Tauri', () => {
     expect(controlCalls.filter((call) => call['action'] === 'load')).toHaveLength(1);
   });
 
+  test('streams a stream-only source through its proxy path, without loading the file', async () => {
+    const loadBlob = vi.fn(async () => {
+      throw new Error('Drive audio streams only');
+    });
+    await setup({
+      ...pairedAudiobook,
+      loadBlob,
+      resolvePath: async () => 'http://127.0.0.1:9/proxy/audio',
+    });
+    await client.speak(section.ssmlForBlock(0)!, new AbortController().signal).next();
+    expect(controlCalls.find((call) => call['action'] === 'load')?.['path']).toBe(
+      'http://127.0.0.1:9/proxy/audio',
+    );
+    expect(loadBlob).not.toHaveBeenCalled();
+  });
+
   test('streams a paired audiobook from its native path without buffering it', async () => {
     await setup();
     const utterance = client.speak(section.ssmlForBlock(0)!, new AbortController().signal);

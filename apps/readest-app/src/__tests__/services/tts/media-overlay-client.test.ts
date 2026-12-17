@@ -241,6 +241,26 @@ describe('MediaOverlayClient capabilities', () => {
     expect(createObjectURL).not.toHaveBeenCalled();
   });
 
+  test('the element path uses resolveUrl and never resolvePath', async () => {
+    [section] = await makeSection(WORD_SMIL);
+    const resolveUrl = vi.fn(async () => 'http://asset.localhost/books/ch1.mp3');
+    const resolvePath = vi.fn(async () => 'http://127.0.0.1:9/proxy/audio');
+    client = new MediaOverlayClient({ dispatchSpeakMark: vi.fn() } as unknown as TTSController);
+    await client.init();
+    client.attachSource({
+      loadBlob: vi.fn(async () => new Blob([new Uint8Array(8)])),
+      resolveUrl,
+      resolvePath,
+    });
+    client.setSection(section);
+
+    const iter = client.speak(section.ssmlForBlock(0)!, new AbortController().signal);
+    await iter.next();
+
+    expect(resolvePath).not.toHaveBeenCalled();
+    expect(resolveUrl).toHaveBeenCalled();
+  });
+
   // The voice effects play the element through Web Audio, which outputs
   // silence for a cross-origin response read without CORS.
   test('loads an app-served narration URL in CORS mode, before its source', async () => {

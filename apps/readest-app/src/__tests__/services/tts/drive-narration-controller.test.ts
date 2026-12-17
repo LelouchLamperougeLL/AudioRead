@@ -195,6 +195,7 @@ describe('Drive narration source selection', () => {
     expect(source).toMatchObject({ narrator: 'Ann', textHighlight: true });
     await expect(source!.loadBlob('x')).rejects.toThrow('Drive audio streams only');
     expect(await source!.resolveUrl!('Story [A].m4b')).toBe('http://127.0.0.1:1/proxy/audio');
+    expect(await source!.resolvePath!('Story [A].m4b')).toBe('http://127.0.0.1:1/proxy/audio');
     expect(drive.driveNarrationUrl).toHaveBeenCalledWith('F', 'A', 'Story [A].m4b');
     expect(drive.startNarrationRegrantTimer).toHaveBeenCalled();
     expect(controller.ttsMediaOverlayClient.getCapabilities().textHighlight).toBe(true);

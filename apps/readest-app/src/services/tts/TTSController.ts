@@ -757,6 +757,13 @@ export class TTSController extends EventTarget {
   }
 
   #attachDriveSource(source: PairedAudiobookDriveSource, narrator: string | undefined): void {
+    // One proxied URL serves both players: the element path asks resolveUrl;
+    // Android's native player asks resolvePath and streams it (AUDIO-01).
+    const proxied = async (href: string): Promise<string | null> => {
+      this.#startDriveRegrant();
+      const { driveNarrationUrl } = await import('@/services/driveLibrary/narration');
+      return await driveNarrationUrl(source.folderId, source.editionKey, href);
+    };
     this.ttsMediaOverlayClient.attachSource({
       ...(narrator ? { narrator } : {}),
       textHighlight: this.#driveEditionSynced(source),
@@ -767,11 +774,8 @@ export class TTSController extends EventTarget {
           name: driveDisplayName(n.narrator),
         })),
       voiceId: driveNarrationVoiceId(source.editionKey),
-      resolveUrl: async (href) => {
-        this.#startDriveRegrant();
-        const { driveNarrationUrl } = await import('@/services/driveLibrary/narration');
-        return await driveNarrationUrl(source.folderId, source.editionKey, href);
-      },
+      resolveUrl: proxied,
+      resolvePath: proxied,
       loadBlob: async () => {
         throw new Error('Drive audio streams only');
       },
