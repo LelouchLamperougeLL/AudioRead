@@ -467,9 +467,12 @@ export const removeDriveLibrary = async (appService: AppService): Promise<void> 
   for (const book of drive) {
     await appService.deleteDir(getDir(book), 'Books', true).catch(() => {});
   }
-  for (const path of [SCAN_CACHE_PATH, DRIVE_STATE_PATH]) {
-    if (await appService.exists(path, DRIVE_LIBRARY_BASE_DIR)) {
-      await appService.deleteFile(path, DRIVE_LIBRARY_BASE_DIR);
+  for (const base of [SCAN_CACHE_PATH, DRIVE_STATE_PATH]) {
+    for (const suffix of ['', '.bak', '.corrupt']) {
+      const path = `${base}${suffix}`;
+      if (await appService.exists(path, DRIVE_LIBRARY_BASE_DIR)) {
+        await appService.deleteFile(path, DRIVE_LIBRARY_BASE_DIR);
+      }
     }
   }
   // Hard removal, no tombstones: file sync never sees Drive records.

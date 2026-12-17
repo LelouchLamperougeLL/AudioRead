@@ -6,6 +6,7 @@
  */
 import type { AppService } from '@/types/system';
 import type { DriveEditionRef } from './editions';
+import { readJsonFile, writeJsonFile } from './jsonFile';
 import { appTextStore } from './scanCache';
 
 export const DRIVE_STATE_PATH = 'drive-library/state.json';
@@ -35,16 +36,16 @@ interface DriveStateFile {
   books: Record<string, DriveBookState>;
 }
 
-const loadFile = async (appService: AppService): Promise<DriveStateFile> => {
-  const text = await appTextStore(appService).read(DRIVE_STATE_PATH);
-  try {
-    const file = text ? (JSON.parse(text) as DriveStateFile | null) : null;
-    if (file?.version === 1 && file.books) return file;
-  } catch {
-    // Unreadable state starts over.
-  }
-  return { version: 1, books: {} };
+const isStateFile = (v: unknown): v is DriveStateFile => {
+  const file = v as DriveStateFile | null;
+  return file?.version === 1 && typeof file.books === 'object' && file.books !== null;
 };
+
+const loadFile = async (appService: AppService): Promise<DriveStateFile> =>
+  (await readJsonFile(appTextStore(appService), DRIVE_STATE_PATH, isStateFile)) ?? {
+    version: 1,
+    books: {},
+  };
 
 // Read-modify-write runs one at a time, so the player's position saves and the
 // picker's edition choice never drop each other.
@@ -58,7 +59,7 @@ const updateBookState = (
   const run = pending.then(async () => {
     const file = await loadFile(appService);
     file.books[stubHash] = change(file.books[stubHash] ?? {});
-    await appTextStore(appService).write(DRIVE_STATE_PATH, JSON.stringify(file));
+    await writeJsonFile(appTextStore(appService), DRIVE_STATE_PATH, file);
   });
   pending = run.catch(() => {});
   return run;

@@ -36,6 +36,37 @@ describe('Drive library state', () => {
     expect(await fresh.getCopyStamp(fake.appService, 'stub1', 'other')).toBeNull();
   });
 
+  test('a cut-off state.json keeps every position from the backup', async () => {
+    const fake = createFakeAppService();
+    const state = await import('@/services/driveLibrary/state');
+    await state.saveAudioPosition(fake.appService, 'a', 'm', { positionSec: 1, durationSec: 10 });
+    await state.saveAudioPosition(fake.appService, 'b', 'm', { positionSec: 2, durationSec: 20 });
+    fake.files.set(fake.key('drive-library/state.json', 'Settings'), '{"version":1,"bo');
+
+    expect(await state.getAudioPosition(fake.appService, 'a', 'm')).toMatchObject({
+      positionSec: 1,
+    });
+    expect(await state.getAudioPosition(fake.appService, 'b', 'm')).toMatchObject({
+      positionSec: 2,
+    });
+    expect(fake.files.get(fake.key('drive-library/state.json.corrupt', 'Settings'))).toBe(
+      '{"version":1,"bo',
+    );
+  });
+
+  test('a state.json with books null is treated as corrupt and recovered from the backup', async () => {
+    const fake = createFakeAppService();
+    const state = await import('@/services/driveLibrary/state');
+    await state.saveAudioPosition(fake.appService, 'a', 'm', { positionSec: 1, durationSec: 10 });
+    fake.files.set(
+      fake.key('drive-library/state.json', 'Settings'),
+      JSON.stringify({ version: 1, books: null }),
+    );
+    expect(await state.getAudioPosition(fake.appService, 'a', 'm')).toMatchObject({
+      positionSec: 1,
+    });
+  });
+
   test('concurrent writes do not lose each other', async () => {
     const fake = createFakeAppService();
     const state = await import('@/services/driveLibrary/state');

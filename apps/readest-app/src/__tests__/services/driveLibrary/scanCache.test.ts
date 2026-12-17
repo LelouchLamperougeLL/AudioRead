@@ -51,9 +51,17 @@ describe('scanCache', () => {
   it('round-trips through the store at drive-library/scan.json', async () => {
     const store = memoryStore();
     await saveScanCache(store, cache);
-    expect(Object.keys(store.files)).toEqual([SCAN_CACHE_PATH]);
+    expect(Object.keys(store.files).sort()).toEqual([SCAN_CACHE_PATH, `${SCAN_CACHE_PATH}.bak`]);
     expect(SCAN_CACHE_PATH).toBe('drive-library/scan.json');
     expect(await loadScanCache(store)).toEqual(cache);
+  });
+
+  it('a cut-off scan.json loads the backup and keeps the bad file', async () => {
+    const store = memoryStore();
+    await saveScanCache(store, cache);
+    store.files[SCAN_CACHE_PATH] = '{"version":1,"sca';
+    expect(await loadScanCache(store)).toEqual(cache);
+    expect(store.files[`${SCAN_CACHE_PATH}.corrupt`]).toBe('{"version":1,"sca');
   });
 
   it('returns null for a missing, corrupt or wrong-version cache', async () => {

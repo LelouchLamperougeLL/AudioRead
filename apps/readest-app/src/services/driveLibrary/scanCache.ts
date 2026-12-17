@@ -1,5 +1,6 @@
 /** Persists the last Drive scan and per-file MP4 facts (`drive-library/scan.json`). */
 import type { AppService } from '@/types/system';
+import { readJsonFile, writeJsonFile } from './jsonFile';
 import type { DriveMediaFile, DriveScanCache, Mp4Facts } from './types';
 
 export const SCAN_CACHE_PATH = 'drive-library/scan.json';
@@ -12,16 +13,12 @@ export interface TextStore {
 }
 
 /** The cache, or null when it is missing, unreadable JSON or another version. */
-export const loadScanCache = async (store: TextStore): Promise<DriveScanCache | null> => {
-  const text = await store.read(SCAN_CACHE_PATH);
-  if (!text) return null;
-  try {
-    const cache = JSON.parse(text) as DriveScanCache | null;
-    return cache?.version === 1 ? cache : null;
-  } catch {
-    return null;
-  }
-};
+export const loadScanCache = (store: TextStore): Promise<DriveScanCache | null> =>
+  readJsonFile(
+    store,
+    SCAN_CACHE_PATH,
+    (v): v is DriveScanCache => (v as DriveScanCache | null)?.version === 1,
+  );
 
 /** A TextStore over the app's data dir. */
 export const appTextStore = (appService: AppService): TextStore => ({
@@ -33,7 +30,7 @@ export const appTextStore = (appService: AppService): TextStore => ({
 });
 
 export const saveScanCache = (store: TextStore, cache: DriveScanCache): Promise<void> =>
-  store.write(SCAN_CACHE_PATH, JSON.stringify(cache));
+  writeJsonFile(store, SCAN_CACHE_PATH, cache);
 
 export const mp4StampFor = (file: DriveMediaFile): string =>
   `${file.modifiedTime}|${file.size}|${file.md5Checksum ?? ''}`;
