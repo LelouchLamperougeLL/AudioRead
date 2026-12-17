@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DriveAudioClock, RETRY_WINDOW_MS } from '@/services/driveLibrary/driveAudioClock';
+import {
+  DriveAudioClock,
+  RENEW_WAIT_MS,
+  RETRY_WINDOW_MS,
+} from '@/services/driveLibrary/driveAudioClock';
 
 const TRACK_URL = 'http://127.0.0.1:9/secret/media?u=track-1';
 
@@ -164,6 +168,49 @@ describe('DriveAudioClock', () => {
     expect(order).toEqual(['regrant', 'play']);
     expect(regrant).toHaveBeenCalledTimes(1);
     expect(loads).toEqual([TRACK_URL]); // a re-grant does not reload the track
+  });
+
+  it('plays after the wait bound when the renewal never settles', async () => {
+    vi.useFakeTimers();
+    const regrant = vi.fn(() => new Promise<void>(() => {}));
+    const clock = new DriveAudioClock(regrant);
+    await clock.load(TRACK_URL, 0);
+
+    const playing = clock.play();
+    await vi.advanceTimersByTimeAsync(RENEW_WAIT_MS - 1);
+    expect(plays).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await playing;
+
+    expect(plays).toBe(1);
+    expect(regrant).toHaveBeenCalledTimes(1); // the renewal itself keeps running
+  });
+
+  it('leaves no timer behind when the renewal wins the wait', async () => {
+    vi.useFakeTimers();
+    const clock = new DriveAudioClock(async () => {});
+    await clock.load(TRACK_URL, 0);
+
+    await clock.play();
+
+    expect(plays).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not start the element when the clock was destroyed during the wait', async () => {
+    let finishRegrant = () => {};
+    const clock = new DriveAudioClock(
+      () => new Promise<void>((resolve) => (finishRegrant = resolve)),
+    );
+    await clock.load(TRACK_URL, 0);
+
+    const playing = clock.play();
+    await settle();
+    clock.destroy();
+    finishRegrant();
+    await playing;
+
+    expect(plays).toBe(0);
   });
 
   it('loads without a re-grant when nothing failed recently', async () => {

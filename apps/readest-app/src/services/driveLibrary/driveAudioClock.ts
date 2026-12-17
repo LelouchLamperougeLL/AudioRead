@@ -15,6 +15,8 @@ import type { ClockEvent } from '@/services/audiobook/AudiobookClock';
 
 /** A failure this soon after a retry belongs to the same burst and is not retried again. */
 export const RETRY_WINDOW_MS = 30_000;
+/** Play waits this long for the token to be renewed, then goes ahead; the renewal keeps running. */
+export const RENEW_WAIT_MS = 3_000;
 
 export class DriveAudioClock extends HtmlAudioClock {
   #regrant: () => Promise<void>;
@@ -62,10 +64,22 @@ export class DriveAudioClock extends HtmlAudioClock {
   }
 
   // The proxy's token is renewed only while playing, so after a long pause it
-  // may be stale: renew it before the element asks for more bytes.
+  // may be stale: renew it before the element asks for more bytes, but wait at
+  // most RENEW_WAIT_MS (the refresh has no timeout of its own). A renewal that
+  // is still running grants when it lands, and `error` covers a stale token.
   override async play(): Promise<void> {
     this.#wantsPlay = true;
-    await this.#regrant();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, RENEW_WAIT_MS);
+    });
+    try {
+      await Promise.race([this.#regrant(), bound]);
+    } finally {
+      clearTimeout(timer);
+    }
+    // Closed while the token was renewed: do not start a closed book.
+    if (this.#destroyed) return;
     return super.play();
   }
 
