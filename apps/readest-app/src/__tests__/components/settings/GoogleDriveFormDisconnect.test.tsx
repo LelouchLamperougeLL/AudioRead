@@ -21,12 +21,18 @@ import { useSettingsStore } from '@/store/settingsStore';
  */
 
 const saveSettings = vi.fn(async () => {});
+const env = vi.hoisted(() => ({ appService: null as unknown }));
 
 vi.mock('@/context/EnvContext', () => ({
   useEnv: () => ({
     envConfig: { getAppService: async () => ({ saveSettings }) },
-    appService: null,
+    appService: env.appService,
   }),
+}));
+
+vi.mock('@/services/driveLibrary/library', () => ({
+  hideDriveLibrary: vi.fn(async () => {}),
+  removeDriveLibrary: vi.fn(async () => {}),
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -44,6 +50,7 @@ vi.mock('@/services/sync/providers/gdrive/googleDriveConnect', () => ({
 
 import GoogleDriveForm from '@/components/settings/integrations/GoogleDriveForm';
 import { runGoogleDriveDisconnect } from '@/services/sync/providers/gdrive/googleDriveConnect';
+import { hideDriveLibrary, removeDriveLibrary } from '@/services/driveLibrary/library';
 import { eventDispatcher } from '@/utils/event';
 
 const bothEnabled = {
@@ -60,6 +67,7 @@ const bothEnabled = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  env.appService = null;
   useSettingsStore.setState({ settings: bothEnabled } as never);
   useLibraryStore.setState({ library: [], libraryLoaded: true } as never);
   useFileSyncStore.setState({ byKind: {}, activeKind: null, lastErrorByKind: {} });
@@ -103,8 +111,84 @@ describe('GoogleDriveForm disconnect failure', () => {
     });
     expect(dispatch).not.toHaveBeenCalledWith(
       'toast',
-      expect.objectContaining({ message: 'Disconnected' }),
+      expect.objectContaining({
+        message: 'Disconnected. Your Drive books are hidden, not deleted.',
+      }),
     );
     expect(useSettingsStore.getState().settings.googleDrive.accountLabel).toBe('alice@example.com');
+  });
+});
+
+describe('GoogleDriveForm keeps Drive data on Disconnect (VAULT-03)', () => {
+  const REMOVE_LABEL = 'Remove Drive books from this device';
+  const DESCRIPTION =
+    'Deletes downloaded Vault books with their highlights and notes, and every audiobook position on this device. Your files in Google Drive are not touched.';
+  const driveStub = { hash: 'drive-1', format: 'GDRIVE', title: 'A Vault book' };
+
+  const seedDriveBook = () => {
+    env.appService = { id: 'app-service' };
+    useLibraryStore.setState({ library: [driveStub], libraryLoaded: true } as never);
+  };
+
+  test('Disconnect hides the Drive shelf and deletes nothing', async () => {
+    seedDriveBook();
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
+    render(<GoogleDriveForm />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+
+    await waitFor(() => {
+      expect(dispatch).toHaveBeenCalledWith('toast', {
+        type: 'info',
+        message: 'Disconnected. Your Drive books are hidden, not deleted.',
+      });
+    });
+    expect(hideDriveLibrary).toHaveBeenCalledWith('disconnected');
+    expect(removeDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  test('Remove Drive books asks first, and Cancel removes nothing', async () => {
+    seedDriveBook();
+    render(<GoogleDriveForm />);
+
+    fireEvent.click(screen.getByRole('button', { name: REMOVE_LABEL }));
+
+    expect(screen.getByRole('alert').textContent).toContain(
+      `${DESCRIPTION} This cannot be undone.`,
+    );
+    expect(screen.getByText('Remove Drive books from this device?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(removeDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  test('Remove Drive books removes them after the confirm', async () => {
+    seedDriveBook();
+    render(<GoogleDriveForm />);
+
+    fireEvent.click(screen.getByRole('button', { name: REMOVE_LABEL }));
+    expect(removeDriveLibrary).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => {
+      expect(removeDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+    expect(removeDriveLibrary).toHaveBeenCalledWith(env.appService);
+  });
+
+  test('the Remove row stays offered while the Drive shelf is hidden', () => {
+    seedDriveBook();
+    useLibraryStore.setState({ driveShelfHidden: true } as never);
+    render(<GoogleDriveForm />);
+
+    expect(screen.getByRole('button', { name: REMOVE_LABEL })).toBeTruthy();
+  });
+
+  test('the Remove row is absent when there are no Drive books', () => {
+    env.appService = { id: 'app-service' };
+    render(<GoogleDriveForm />);
+
+    expect(screen.queryByRole('button', { name: REMOVE_LABEL })).toBeNull();
   });
 });

@@ -17,7 +17,11 @@ import {
   type GoogleConnectionState,
 } from '@/services/sync/providers/gdrive/googleConnection';
 import { driveScanErrorMessage } from '@/services/driveLibrary/errors';
-import { removeDriveLibrary } from '@/services/driveLibrary/library';
+import { hideDriveLibrary, removeDriveLibrary } from '@/services/driveLibrary/library';
+import { isDriveRecord } from '@/utils/drive';
+import Alert from '@/components/Alert';
+import ModalPortal from '@/components/ModalPortal';
+import { useLibraryStore } from '@/store/libraryStore';
 import { createDriveApi } from '@/services/driveLibrary/client';
 import { parseFolderIdFromInput } from '@/services/driveLibrary/driveApi';
 import { effectiveId, isDriveFolder } from '@/services/driveLibrary/types';
@@ -33,6 +37,13 @@ const disconnectButtonClass = clsx(
   'h-9 rounded-lg px-4 text-sm font-medium',
   'text-error hover:bg-error/10',
   'transition-colors duration-150',
+  'focus-visible:ring-error/40 focus-visible:outline-hidden focus-visible:ring-2',
+);
+
+// The destructive colours of disconnectButtonClass, without its row layout
+// (`h-9 shrink-0 px-4`), for the confirm button of a dialog.
+const destructiveConfirmClass = clsx(
+  'eink-bordered text-error hover:bg-error/10',
   'focus-visible:ring-error/40 focus-visible:outline-hidden focus-visible:ring-2',
 );
 
@@ -88,6 +99,10 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   const [showAccountDialog, setShowAccountDialog] = useState(false);
   const [folderInput, setFolderInput] = useState('');
   const [isSettingFolder, setIsSettingFolder] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  // The full library, not the visible one: with the shelf hidden the Drive books
+  // are still on this device and removing them stays on offer.
+  const hasDriveBooks = useLibraryStore((s) => s.library.some(isDriveRecord));
 
   // On web the access token is short-lived (no refresh token) and lives in
   // sessionStorage, so an active connection can sit with an expired/absent
@@ -138,12 +153,12 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   const handleDisconnect = async () => {
     try {
       await runGoogleDriveDisconnect();
-      if (appService) {
-        try {
-          await removeDriveLibrary(appService);
-        } catch (e) {
-          console.warn('[drive-library] could not remove the Drive library', e);
-        }
+      // Hide the Drive shelf; its books stay on the device until the user
+      // removes them with the confirmed row in the Library list.
+      try {
+        await hideDriveLibrary('disconnected');
+      } catch (e) {
+        console.warn('[drive-library] could not hide the Drive library', e);
       }
       // Switch Drive sync off and forget the account and library folder (a full
       // teardown). Other providers keep syncing.
@@ -151,10 +166,27 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
         ...s,
         googleDrive: { ...s.googleDrive, accountLabel: undefined, library: undefined },
       }));
-      eventDispatcher.dispatch('toast', { type: 'info', message: _('Disconnected') });
+      eventDispatcher.dispatch('toast', {
+        type: 'info',
+        message: _('Disconnected. Your Drive books are hidden, not deleted.'),
+      });
     } catch (e) {
       console.warn('[gdrive] disconnect failed', e);
       eventDispatcher.dispatch('toast', { type: 'error', message: _('Failed to disconnect') });
+    }
+  };
+
+  const handleRemoveDriveBooks = async () => {
+    try {
+      if (appService) await removeDriveLibrary(appService);
+    } catch (e) {
+      console.warn('[drive-library] could not remove the Drive library', e);
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _('Failed to remove the Drive books'),
+      });
+    } finally {
+      setConfirmRemove(false);
     }
   };
 
@@ -206,6 +238,11 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
       : library?.lastScanAt
         ? _('Last scan {{time}}', { time: new Date(library.lastScanAt).toLocaleString() })
         : _('Not scanned yet');
+
+  const removeLabel = _('Remove Drive books from this device');
+  const removeDescription = _(
+    'Deletes downloaded Vault books with their highlights and notes, and every audiobook position on this device. Your files in Google Drive are not touched.',
+  );
 
   const connectButton = (
     <button
@@ -302,7 +339,32 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
               {_('Rescan')}
             </button>
           </SettingsRow>
+          {hasDriveBooks && (
+            <SettingsRow label={removeLabel} description={removeDescription}>
+              <button
+                type='button'
+                aria-label={removeLabel}
+                onClick={() => setConfirmRemove(true)}
+                className={disconnectButtonClass}
+              >
+                {_('Remove')}
+              </button>
+            </SettingsRow>
+          )}
         </BoxedList>
+      )}
+
+      {confirmRemove && (
+        <ModalPortal>
+          <Alert
+            title={_('Remove Drive books from this device?')}
+            message={`${removeDescription} ${_('This cannot be undone.')}`}
+            confirmLabel={_('Remove')}
+            confirmButtonClassName={destructiveConfirmClass}
+            onCancel={() => setConfirmRemove(false)}
+            onConfirm={() => void handleRemoveDriveBooks()}
+          />
+        </ModalPortal>
       )}
 
       <BoxedList title={_('Sync')}>

@@ -11,6 +11,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 const saveSettings = vi.hoisted(() => vi.fn(async () => {}));
 const runGoogleDriveDisconnect = vi.hoisted(() => vi.fn(async () => {}));
 const removeDriveLibrary = vi.hoisted(() => vi.fn(async () => {}));
+const hideDriveLibrary = vi.hoisted(() => vi.fn(async () => {}));
 const syncDriveLibrary = vi.hoisted(() => vi.fn());
 const setSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
 const clearSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
@@ -57,7 +58,11 @@ vi.mock('@/utils/event', async (importOriginal) => {
   return { ...original, eventDispatcher: { ...original.eventDispatcher, dispatch } };
 });
 
-vi.mock('@/services/driveLibrary/library', () => ({ syncDriveLibrary, removeDriveLibrary }));
+vi.mock('@/services/driveLibrary/library', () => ({
+  syncDriveLibrary,
+  hideDriveLibrary,
+  removeDriveLibrary,
+}));
 
 vi.mock('@/utils/bridge', () => ({ setSecureItem, clearSecureItem }));
 
@@ -174,7 +179,7 @@ describe('Google Drive settings page', () => {
     expect(screen.queryByText(/Quota exceeded/)).toBeNull();
   });
 
-  it('Disconnect forgets the Google connection and removes the Drive library', async () => {
+  it('Disconnect forgets the Google connection and hides the Drive library, deleting nothing', async () => {
     setGoogleDrive({
       enabled: true,
       accountLabel: 'reader@gmail.com',
@@ -184,11 +189,12 @@ describe('Google Drive settings page', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
 
-    await waitFor(() => expect(removeDriveLibrary).toHaveBeenCalledWith(appService));
+    await waitFor(() => expect(hideDriveLibrary).toHaveBeenCalledWith('disconnected'));
     expect(runGoogleDriveDisconnect).toHaveBeenCalledTimes(1);
     expect(runGoogleDriveDisconnect.mock.invocationCallOrder[0]!).toBeLessThan(
-      removeDriveLibrary.mock.invocationCallOrder[0]!,
+      hideDriveLibrary.mock.invocationCallOrder[0]!,
     );
+    expect(removeDriveLibrary).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(useSettingsStore.getState().settings.googleDrive.enabled).toBe(false),
     );
