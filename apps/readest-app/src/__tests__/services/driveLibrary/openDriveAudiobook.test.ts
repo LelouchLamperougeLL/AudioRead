@@ -450,35 +450,45 @@ describe('openDriveAudiobookSession', () => {
     );
   });
 
-  it('re-grants every five minutes only when the token changed, and stops when the session ends', async () => {
+  it('re-grants every five minutes only while playing', async () => {
     writeCache([m4bEdition('m4b-a')]);
     const { hooks } = await open();
     expect(mocks.getMediaProxyBase).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(REGRANT_MS);
-    expect(mocks.getAccessToken).toHaveBeenLastCalledWith(10 * 60_000);
-    expect(mocks.getMediaProxyBase).toHaveBeenCalledTimes(1);
+    const idle = mocks.getAccessToken.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2 * REGRANT_MS);
+    expect(mocks.getAccessToken).toHaveBeenCalledTimes(idle); // opened, not playing
 
+    hooks?.onPlay?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAccessToken).toHaveBeenCalledTimes(idle + 1); // the check on play
+    expect(mocks.getAccessToken).toHaveBeenLastCalledWith(10 * 60_000);
     mocks.getAccessToken.mockResolvedValue('tok-2');
     await vi.advanceTimersByTimeAsync(REGRANT_MS);
-    expect(mocks.getMediaProxyBase).toHaveBeenCalledTimes(2);
     expect(mocks.getMediaProxyBase).toHaveBeenLastCalledWith({
       origin: 'https://www.googleapis.com',
       authorization: 'Bearer tok-2',
     });
 
-    hooks?.onEnd?.(0);
-    mocks.getAccessToken.mockResolvedValue('tok-3');
-    const tokenReads = mocks.getAccessToken.mock.calls.length;
+    hooks?.onPause?.(0);
+    const paused = mocks.getAccessToken.mock.calls.length;
     await vi.advanceTimersByTimeAsync(2 * REGRANT_MS);
-    expect(mocks.getAccessToken).toHaveBeenCalledTimes(tokenReads);
-    expect(mocks.getMediaProxyBase).toHaveBeenCalledTimes(2);
+    expect(mocks.getAccessToken).toHaveBeenCalledTimes(paused);
+
+    hooks?.onPlay?.();
+    hooks?.onEnd?.(0);
+    const ended = mocks.getAccessToken.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2 * REGRANT_MS);
+    expect(mocks.getAccessToken).toHaveBeenCalledTimes(ended);
   });
 
   it('keeps one timer when a second session replaces the first', async () => {
     writeCache([m4bEdition('m4b-a')]);
     const first = await open();
-    await open();
+    const second = await open();
+    first.hooks?.onPlay?.();
+    second.hooks?.onPlay?.();
+    await vi.advanceTimersByTimeAsync(0);
     first.hooks?.onEnd?.(0); // the replaced session ending must not stop the new one
 
     const tokenReads = mocks.getAccessToken.mock.calls.length;

@@ -94,9 +94,13 @@ export const grantDriveMediaProxy = async (): Promise<string | null> => {
 /** The check the regrant timer runs, for a timer of the reader's Drive narration. */
 export const regrantDriveMediaProxy = (): Promise<void> => regrant();
 
-/** One timer per process: a new session replaces the last one's. Returns its stop. */
+/**
+ * One timer per process: a new session replaces the last one's. Checks the
+ * token once now, then every few minutes. Returns its stop.
+ */
 const startRegrantTimer = (): (() => void) => {
   if (regrantTimer) clearInterval(regrantTimer);
+  void regrant();
   const timer = setInterval(() => void regrant(), REGRANT_INTERVAL_MS);
   regrantTimer = timer;
   return () => {
@@ -321,15 +325,26 @@ const openSession = async (
 
   recordDuration(appService, book.hash, totalDuration);
   const saveProgress = makeProgressSaver(appService, book.hash, edition.key, totalDuration);
-  const stopRegrant = startRegrantTimer();
+  // The proxy's access is renewed only while this session plays.
+  let stopRegrant: (() => void) | null = null;
+  const stopRegranting = (): void => {
+    stopRegrant?.();
+    stopRegrant = null;
+  };
 
   const controller = new AudiobookController(source, new DriveAudioClock(regrant), {
+    onPlay: () => {
+      stopRegrant ??= startRegrantTimer();
+    },
     onTick: (position) => saveProgress(position, false),
     onSeek: (position) => saveProgress(position, false),
-    onPause: (position) => saveProgress(position, true),
+    onPause: (position) => {
+      saveProgress(position, true);
+      stopRegranting();
+    },
     onEnd: (position) => {
       saveProgress(position, true);
-      stopRegrant();
+      stopRegranting();
     },
   });
   sessionEditions.set(controller, edition.key);
