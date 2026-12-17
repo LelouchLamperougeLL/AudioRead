@@ -61,8 +61,11 @@ export class DriveAudioClock extends HtmlAudioClock {
     return super.load(url, startAt);
   }
 
-  override play(): Promise<void> {
+  // The proxy's token is renewed only while playing, so after a long pause it
+  // may be stale: renew it before the element asks for more bytes.
+  override async play(): Promise<void> {
     this.#wantsPlay = true;
+    await this.#regrant();
     return super.play();
   }
 

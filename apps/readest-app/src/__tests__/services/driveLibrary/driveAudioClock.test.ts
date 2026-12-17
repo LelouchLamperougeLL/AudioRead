@@ -39,6 +39,7 @@ const playingClock = async () => {
   clock.currentTime = 42;
   loads = [];
   plays = 0;
+  regrant.mockClear(); // the setup's own play() re-granted once
   return { clock, regrant, onError };
 };
 
@@ -134,6 +135,35 @@ describe('DriveAudioClock', () => {
     finishRegrant();
     await loading;
     expect(loads).toEqual([TRACK_URL]);
+  });
+
+  it('re-grants before the element plays, so a resume never carries a stale token', async () => {
+    const order: string[] = [];
+    let finishRegrant = () => {};
+    const regrant = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRegrant = () => {
+            order.push('regrant');
+            resolve();
+          };
+        }),
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {
+      order.push('play');
+    });
+    const clock = new DriveAudioClock(regrant);
+    await clock.load(TRACK_URL, 0);
+
+    const playing = clock.play();
+    await settle();
+    expect(order).toEqual([]); // still waiting for the grant
+
+    finishRegrant();
+    await playing;
+    expect(order).toEqual(['regrant', 'play']);
+    expect(regrant).toHaveBeenCalledTimes(1);
+    expect(loads).toEqual([TRACK_URL]); // a re-grant does not reload the track
   });
 
   it('loads without a re-grant when nothing failed recently', async () => {

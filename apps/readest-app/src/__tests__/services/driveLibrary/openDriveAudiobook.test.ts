@@ -497,6 +497,37 @@ describe('openDriveAudiobookSession', () => {
     expect(mocks.getAccessToken).toHaveBeenCalledTimes(tokenReads + 1);
   });
 
+  it('makes one immediate check for two plays in one session', async () => {
+    writeCache([m4bEdition('m4b-a')]);
+    const { hooks } = await open();
+    const idle = mocks.getAccessToken.mock.calls.length;
+
+    hooks?.onPlay?.();
+    hooks?.onPlay?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getAccessToken).toHaveBeenCalledTimes(idle + 1);
+
+    await vi.advanceTimersByTimeAsync(REGRANT_MS);
+    expect(mocks.getAccessToken).toHaveBeenCalledTimes(idle + 2); // one timer, not two
+  });
+
+  it('hands the clock a fresh grant on resume after a pause longer than the token lives', async () => {
+    writeCache([m4bEdition('m4b-a')]);
+    const { hooks } = await open();
+    hooks?.onPlay?.();
+    hooks?.onPause?.(0);
+    mocks.getAccessToken.mockResolvedValue('tok-after-pause');
+    await vi.advanceTimersByTimeAsync(HOUR_MS); // paused: nothing renews the grant
+    expect(mocks.getMediaProxyBase).toHaveBeenCalledTimes(1);
+
+    await mocks.clockRegrant?.(); // what the clock awaits before the element plays
+
+    expect(mocks.getMediaProxyBase).toHaveBeenLastCalledWith({
+      origin: 'https://www.googleapis.com',
+      authorization: 'Bearer tok-after-pause',
+    });
+  });
+
   it('gives the clock the same re-grant', async () => {
     writeCache([m4bEdition('m4b-a')]);
     await open();
