@@ -76,13 +76,13 @@ You answered the open items and reported one more problem. Your words are quoted
    - The player touch targets (UI-19): "Player touch targets: this only be done after you make multiple UI change version and show them together how they will look after brainstorming with superpowers and UI skills, plugins and connectors."
    - Until that brainstorm and your pick, Phase 1 keeps the rule that the native player UI doesn't change without your OK.
    - Sound (Phase 2) also changes the player, so the brainstorm fits best before Phase 2 or together with it. You decide the timing.
-6. **Still undecided:** the in-app aligner (FEAT-21) and the HTTP limits (PLAT-25). You asked for explanations first, and both stay parked until you decide. You chose the aligner's path on 2026-12-14 (below).
+6. **Still undecided:** the in-app aligner (FEAT-21) and the HTTP limits (PLAT-25). You asked for explanations first, and both stay parked until you decide. You chose the aligner's path on 2026-12-14 (below), and on 2026-12-17 you put the overnight aligner into Phase 1.
 
 ### On 2026-12-14
 
 1. **The Phase 1 plan** (`docs/superpowers/plans/2026-12-13-phase1-stabilize.md`): you approved it, built by subagents. FEAT-19 and OWNER-2 were added to it afterwards, and each waits for your OK before it starts.
 2. **The pause delay (OWNER-2):** the code was read. On Windows the reader's own code adds no step between your Play press and the sound, so the wait comes from further down: the WebView's media player, the Drive download (through the app's small local relay), or the audio output. Which one isn't confirmed yet. Your stopwatch timings and a timing log decide which fix is built (plan Tasks 3.7 and 5.9), and the fix waits for your OK. You can do the timings now: the plan's Task 3.7, Step 1 lists them.
-3. **The aligner (FEAT-21):** you chose automatic aligning on the laptop, timing one book first. FEAT-21 becomes "align automatically on the laptop", and no code goes into the app for it. The research is in `D:\@Projects\AudioRead-notes\aligner-research-2026-12-13.md`, outside the repo. The timing run is done separately, with no app code.
+3. **The aligner (FEAT-21):** you chose automatic aligning on the laptop, timing one book first. FEAT-21 becomes "align automatically on the laptop", and no code goes into the app for it. The research is in `D:\@Projects\AudioRead-notes\aligner-research-2026-12-13.md`, outside the repo. The timing run is done separately, with no app code. **Later, on 2026-12-17:** the timing run is done, and your own aligner script turned out to do the work already. Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", you answered "include this in phase one". It is Batch A of the Phase 1 plan.
 4. **Still undecided:** the HTTP limits (PLAT-25), which stay parked.
 
 ## 1. What you asked for
@@ -1097,7 +1097,7 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
 | FEAT-17 | low | Waveform and cover-colour player | Player UI makeover | M | yes |
 | FEAT-19 | high | Faster rescans with Drive's changes list | 1 | M | no |
 | FEAT-20 | low | Daily reading/listening goal | 5 | S-M | no |
-| FEAT-21 | low | Align books automatically on the laptop | Laptop, no app code | S-M | no |
+| FEAT-21 | low | Align books automatically on the laptop | 1 (added 2026-12-17; laptop, no app code) | S-M | no |
 
 **FEAT-02: Remember playback speed** (high value, confirmed; 1.x had this)
 - What's missing: the speed you pick in /player is never saved. Every Vault audiobook opens at 1.0x, and different narrators can't keep different speeds.
@@ -1233,6 +1233,11 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
   3. An "Align this book" button on Windows stays possible later, if you want one.
 - To confirm first, from the research: the exact stalign command you use, whether Google Drive for desktop syncs the Vault folder on the laptop, and whether the laptop can stay on overnight.
 - Effort S-M, on the laptop.
+- **Decided on 2026-12-17:** you answered "include this in phase one". The timing run showed that a book takes about 14 minutes (the median of your own runs), and your script `D:\align-library.mjs` already aligns, checks and saves. So Phase 1 adds a nightly wrapper, Batch A of the Phase 1 plan:
+  - it runs from 01:00 to 06:45 over a new queue folder, `D:\Audiobooks\@ToAlign`, and the Vault;
+  - the script skips a folder whose EPUBs and audiobooks don't all name the same book, and reports it as needing sorting;
+  - this is step 2 above. Nothing goes into the app, and nothing publishes a release.
+  The design is `D:\@Projects\AudioRead-notes\vault-aligner-design-2026-12-17.md`, outside the repo.
 
 ## 8. Removing AudioRead 1.x
 
@@ -1312,7 +1317,8 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
 The reviews suggested other phases for a few items; the changes are explained in their entries:
 - moved into Phase 1: PLAT-23, PLAT-19, and the 1.x items;
 - moved out of Phase 1: UI-04 to Phase 5, and PLAT-09 to Phase 4;
-- added on 2026-12-13 from your reports and answers: OWNER-1, VAULT-19 and FEAT-19 (library freshness), and OWNER-2 (the delay when narration resumes after a pause).
+- added on 2026-12-13 from your reports and answers: OWNER-1, VAULT-19 and FEAT-19 (library freshness), and OWNER-2 (the delay when narration resumes after a pause);
+- added on 2026-12-17 at your word, "include this in phase one": FEAT-21, the overnight aligner on the laptop. It needs no app code and publishes no release.
 
 **Your actions now, before any code**
 1. Don't press Disconnect.
@@ -1547,7 +1553,7 @@ You decide. Each line says what parking costs. Lines your answers of 2026-12-13 
 - **Waveform and cover-colour player (FEAT-17):** moved to the Player UI makeover (section 9).
 - **Drive changes list (FEAT-19):** moved into Phase 1.
 - **Daily goal (FEAT-20):** moved to Phase 5.
-- **In-app aligner (FEAT-21):** read-along only for books you align on the laptop. The "how to add" hint in the narrator list is optional app code and needs your OK. **Decided on 2026-12-14:** no in-app aligner; the laptop aligns new books automatically (see FEAT-21).
+- **In-app aligner (FEAT-21):** read-along only for books you align on the laptop. The "how to add" hint in the narrator list is optional app code and needs your OK. **Decided on 2026-12-14:** no in-app aligner; the laptop aligns new books automatically (see FEAT-21). On 2026-12-17 you put that overnight aligner into Phase 1.
 - **Plain-HTTP limits on Android (PLAT-25):** http requests stay allowed, a small risk. **Still undecided:** parked until you decide.
 - **Player touch targets (UI-19):** moved to the Player UI makeover (section 9).
 - **Local M4B/MP3 library (FEAT-14), candidate:** audiobooks outside the Vault can only be attached to an EPUB.
