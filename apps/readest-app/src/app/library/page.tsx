@@ -27,7 +27,7 @@ import type { LibrarySearchTarget } from '@/types/book';
 import { navigateToLibrary, navigateToReader } from '@/utils/nav';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
 import { isDriveBook, isOffShelfDriveRecord } from '@/utils/drive';
-import { purgeDriveCopies } from './utils/driveCopies';
+import { hideVaultBook } from '@/services/driveLibrary/hiddenBooks';
 import { listFormater, markBookDeleted } from '@/utils/book';
 import { getImportErrorMessage } from '@/services/errors';
 import { ingestFile } from '@/services/ingestService';
@@ -1282,6 +1282,19 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       };
 
       try {
+        // A Vault book is only hidden: the book stays in Google Drive and its
+        // downloaded copies keep their notes. Drive records are never file-synced,
+        // so no tombstone sync, cloud purge or file delete applies.
+        if (isDriveBook(book)) {
+          await updateBook(envConfig, hideVaultBook(book, Date.now()));
+          eventDispatcher.dispatch('toast', {
+            type: 'info',
+            timeout: 1000,
+            message: _('Hidden from library: {{title}}', { title: book.title }),
+          });
+          return true;
+        }
+
         // Purge also erases the book's synced progress and notes, or the next
         // open pulls them straight back (#6532). It runs first: if the network
         // step fails, nothing irreversible has happened locally yet.
@@ -1294,7 +1307,6 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         // the entire Books/<hash>/ folder (config/nav/cover) — issue #4615.
         if (deleteAction === 'local' || deleteAction === 'both' || deleteAction === 'purge') {
           await appService?.deleteBook(book, deleteAction === 'purge' ? 'purge' : 'local');
-          if (appService && isDriveBook(book)) await purgeDriveCopies(appService, book);
           if (deleteAction === 'both' || deleteAction === 'purge') {
             // The tombstone also bumps `updatedAt`, so it outranks the row's
             // own older page-turn progress in the whole-row sync merge — see

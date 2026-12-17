@@ -69,6 +69,8 @@ const DeleteConfirmAlert: React.FC<{
   message: string;
   showPurgeToggle?: boolean;
   deviceOnlyCount?: number;
+  /** How many of the selected books are Vault books: none, some or all. */
+  vaultBooks?: 'none' | 'some' | 'all';
   onCancel: () => void;
   onConfirm: (purgeData: boolean) => void;
   onConfirmDeviceOnly?: () => void;
@@ -77,6 +79,7 @@ const DeleteConfirmAlert: React.FC<{
   message,
   showPurgeToggle = false,
   deviceOnlyCount = 0,
+  vaultBooks = 'none',
   onCancel,
   onConfirm,
   onConfirmDeviceOnly,
@@ -84,18 +87,37 @@ const DeleteConfirmAlert: React.FC<{
   const _ = useTranslation();
   const [purgeData, setPurgeData] = useState(false);
   const [deviceOnly, setDeviceOnly] = useState(false);
-  const showDeviceOnlyToggle = !!onConfirmDeviceOnly && deviceOnlyCount > 0;
+  // Vault books are only hidden, so a Vault-only selection has nothing to purge
+  // or remove from the device.
+  const vaultOnly = vaultBooks === 'all';
+  const showDeviceOnlyToggle = !vaultOnly && !!onConfirmDeviceOnly && deviceOnlyCount > 0;
+  const vaultNote = _(
+    'Vault books are only hidden: they stay in Google Drive, and their downloaded copies keep your notes. Show them again in Settings > Google Drive > Hidden Vault books.',
+  );
 
   return (
     <Alert
       title={title}
       // The toggle's own text says what a device-only removal does.
-      message={deviceOnly ? undefined : message}
-      confirmLabel={deviceOnly ? _('Remove') : purgeData ? _('Purge & Delete') : _('Delete')}
-      confirmButtonClassName={purgeData && !deviceOnly ? 'btn-error' : 'btn-warning'}
+      message={vaultOnly ? vaultNote : deviceOnly ? undefined : message}
+      confirmLabel={
+        vaultOnly
+          ? _('Hide from library')
+          : deviceOnly
+            ? _('Remove')
+            : purgeData
+              ? _('Purge & Delete')
+              : _('Delete')
+      }
+      confirmButtonClassName={purgeData && !deviceOnly && !vaultOnly ? 'btn-error' : 'btn-warning'}
       onCancel={onCancel}
-      onConfirm={() => (deviceOnly ? onConfirmDeviceOnly?.() : onConfirm(purgeData))}
+      onConfirm={() =>
+        deviceOnly ? onConfirmDeviceOnly?.() : onConfirm(vaultOnly ? false : purgeData)
+      }
     >
+      {vaultBooks === 'some' && !deviceOnly && (
+        <div className='text-neutral-content text-xs'>{vaultNote}</div>
+      )}
       {showDeviceOnlyToggle && (
         <ToggleRow
           label={_('Remove from Device Only')}
@@ -107,7 +129,7 @@ const DeleteConfirmAlert: React.FC<{
           onChange={setDeviceOnly}
         />
       )}
-      {showPurgeToggle && !deviceOnly && (
+      {showPurgeToggle && !deviceOnly && !vaultOnly && (
         <ToggleRow
           label={_('Purge all reading data')}
           description={

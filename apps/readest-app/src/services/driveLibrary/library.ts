@@ -182,7 +182,7 @@ export const applyDriveScan = (
   };
 };
 
-const saveLibrary = async (
+export const saveLibrary = async (
   appService: AppService,
   books: Book[],
   options?: SaveLibraryBooksOptions,

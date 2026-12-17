@@ -75,7 +75,7 @@ import { md5Fingerprint } from '@/utils/md5';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
-import { isOffShelfDriveRecord } from '@/utils/drive';
+import { isDriveBook, isOffShelfDriveRecord } from '@/utils/drive';
 
 import { useSpatialNavigation } from '../hooks/useSpatialNavigation';
 import DeleteConfirmAlert from '@/components/DeleteConfirmAlert';
@@ -125,6 +125,13 @@ interface BookshelfProps {
 }
 
 const DEFAULT_FOOTER_HEIGHT = 34;
+
+// How many of the books about to be deleted are Vault books, which are hidden
+// instead of deleted.
+const vaultSelection = (books: Book[]): 'none' | 'some' | 'all' => {
+  const vault = books.filter(isDriveBook).length;
+  return vault === 0 ? 'none' : vault === books.length ? 'all' : 'some';
+};
 
 const Bookshelf: React.FC<BookshelfProps> = ({
   libraryBooks,
@@ -1418,6 +1425,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
               count: getBooksToDelete().length,
             })}
             showPurgeToggle
+            vaultBooks={vaultSelection(getBooksToDelete())}
             deviceOnlyCount={getBooksToDelete().filter(canRemoveFromDeviceOnly).length}
             onCancel={() => {
               deletionRunRef.current++;

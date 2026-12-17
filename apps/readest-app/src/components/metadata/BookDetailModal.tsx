@@ -13,6 +13,7 @@ import { DeleteAction } from '@/types/system';
 import { eventDispatcher } from '@/utils/event';
 import { isAbsOfflineCapable } from '@/utils/audiobook';
 import { isWebAppPlatform } from '@/services/environment';
+import { isDriveBook } from '@/utils/drive';
 import DeleteConfirmAlert from '@/components/DeleteConfirmAlert';
 import Dialog from '@/components/Dialog';
 import BookDetailView from './BookDetailView';
@@ -360,6 +361,7 @@ const BookDetailModal: React.FC<BookDetailModalProps> = ({
               title={currentDeleteConfig.title}
               message={currentDeleteConfig.message}
               showPurgeToggle={currentDeleteConfig.showPurgeToggle}
+              vaultBooks={isDriveBook(book) ? 'all' : 'none'}
               onCancel={cancelDeleteAction}
               onConfirm={confirmDeleteAction}
             />

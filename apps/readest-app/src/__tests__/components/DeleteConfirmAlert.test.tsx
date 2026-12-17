@@ -84,6 +84,39 @@ describe('DeleteConfirmAlert purge toggle', () => {
   });
 });
 
+describe('DeleteConfirmAlert Vault books', () => {
+  const NOTE =
+    'Vault books are only hidden: they stay in Google Drive, and their downloaded copies keep your notes. Show them again in Settings > Google Drive > Hidden Vault books.';
+
+  it('offers Hide from library and no toggles when every selected book is a Vault book', () => {
+    const { onConfirm } = setup({
+      vaultBooks: 'all',
+      deviceOnlyCount: 2,
+      onConfirmDeviceOnly: vi.fn(),
+    });
+
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText('Delete')).toBeNull();
+    expect(screen.getByText(NOTE)).toBeTruthy();
+
+    fireEvent.click(screen.getByText('Hide from library').closest('button')!);
+    expect(onConfirm).toHaveBeenCalledWith(false);
+  });
+
+  it('shows the note on a mixed selection and keeps the delete controls', () => {
+    setup({ vaultBooks: 'some' });
+
+    expect(screen.getByText(NOTE)).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Purge all reading data' })).toBeTruthy();
+    expect(screen.getByText('Delete')).toBeTruthy();
+  });
+
+  it('shows no note when no selected book is a Vault book', () => {
+    setup({ vaultBooks: 'none' });
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
 describe('DeleteConfirmAlert device-only toggle', () => {
   // #7318: the bulk delete offers "Remove from Device Only" for the selected
   // books that have a cloud copy.

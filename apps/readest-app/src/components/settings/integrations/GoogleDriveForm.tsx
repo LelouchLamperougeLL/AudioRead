@@ -18,7 +18,9 @@ import {
 } from '@/services/sync/providers/gdrive/googleConnection';
 import { driveScanErrorMessage } from '@/services/driveLibrary/errors';
 import { hideDriveLibrary, removeDriveLibrary } from '@/services/driveLibrary/library';
-import { isDriveRecord } from '@/utils/drive';
+import { listHiddenVaultBooks, showVaultBook } from '@/services/driveLibrary/hiddenBooks';
+import { appTextStore, loadScanCache } from '@/services/driveLibrary/scanCache';
+import { isDriveBook, isDriveRecord } from '@/utils/drive';
 import Alert from '@/components/Alert';
 import ModalPortal from '@/components/ModalPortal';
 import { useLibraryStore } from '@/store/libraryStore';
@@ -102,7 +104,23 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   const [confirmRemove, setConfirmRemove] = useState(false);
   // The full library, not the visible one: with the shelf hidden the Drive books
   // are still on this device and removing them stays on offer.
-  const hasDriveBooks = useLibraryStore((s) => s.library.some(isDriveRecord));
+  const libraryBooks = useLibraryStore((s) => s.library);
+  const hasDriveBooks = libraryBooks.some(isDriveRecord);
+  // Books the scan itself tombstoned (they left Drive) are not the user's to show.
+  // `null` until the scan cache is read, so none of them flashes into the list.
+  const [scanTombstones, setScanTombstones] = useState<string[] | null>(null);
+  const hasDeletedDriveBook = libraryBooks.some((b) => isDriveBook(b) && !!b.deletedAt);
+  useEffect(() => {
+    if (!appService || !hasDeletedDriveBook) return;
+    let cancelled = false;
+    void loadScanCache(appTextStore(appService))
+      .then((cache) => !cancelled && setScanTombstones(cache?.scanTombstones ?? []))
+      .catch(() => !cancelled && setScanTombstones([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [appService, hasDeletedDriveBook, libraryBooks]);
+  const hiddenVaultBooks = scanTombstones ? listHiddenVaultBooks(libraryBooks, scanTombstones) : [];
 
   // On web the access token is short-lived (no refresh token) and lives in
   // sessionStorage, so an active connection can sit with an expired/absent
@@ -189,6 +207,18 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
       });
     } finally {
       setConfirmRemove(false);
+    }
+  };
+
+  const handleShowVaultBook = async (hash: string) => {
+    try {
+      if (appService) await showVaultBook(appService, hash);
+    } catch (e) {
+      console.warn('[drive-library] could not show the Vault book', e);
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _('Failed to show the book'),
+      });
     }
   };
 
@@ -369,6 +399,22 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
               </button>
             </SettingsRow>
           )}
+        </BoxedList>
+      )}
+
+      {!isWeb && hiddenVaultBooks.length > 0 && (
+        <BoxedList title={_('Hidden Vault books')}>
+          {hiddenVaultBooks.map((hidden) => (
+            <SettingsRow key={hidden.hash} label={hidden.title} description={hidden.author}>
+              <button
+                type='button'
+                className={secondaryButtonClass}
+                onClick={() => void handleShowVaultBook(hidden.hash)}
+              >
+                {_('Show')}
+              </button>
+            </SettingsRow>
+          ))}
         </BoxedList>
       )}
 
