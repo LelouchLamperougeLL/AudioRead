@@ -15,6 +15,11 @@
 - section 9, "Phase 1: Stabilize";
 - section 11, for open decisions 6, 7, 8, 9 and 12.
 
+**Status:** the owner approved this plan on 2026-12-14 and chose subagent-driven execution. Tasks 3.6, 3.7 and 5.9 (FEAT-19 and OWNER-2) were added after that, at the owner's request of 2026-12-13:
+- each waits for the owner's OK before it starts, and a batch ships without any of them that has no OK yet;
+- Task 3.7's Step 1, the owner's stopwatch timing, needs no OK and can be done now;
+- Task 5.9 also waits for the owner's OK of the fix that the evidence picks.
+
 ---
 
 ## How to work on this plan
@@ -89,7 +94,7 @@ Each batch ends with a ship task that runs these steps.
 
 ## Review Focus
 
-Seven failure modes the tests must catch. A reviewer checks that each one has its test.
+Seven failure modes the tests must catch, and an eighth if Task 3.6 is built. A reviewer checks that each one has its test.
 
 1. **Dead-grant classification is too broad** (Task 1.2). A 503, a network failure or `invalid_request` must stay retryable. Only these mean "reconnect": a 401, or a 400 with invalid_grant, invalid_client, unauthorized_client or invalid_token.
 2. **A shelf filter site is missed** (Tasks 1.7 and 1.8). Every place that hides Drive copies must also hide Drive books while the shelf is hidden. Tests cover the store's `visibleLibrary`, `selectRecentShelfBooks` and the reading widget. A grep check shows `isDriveCopy(` only in `utils/drive.ts`.
@@ -101,6 +106,7 @@ Seven failure modes the tests must catch. A reviewer checks that each one has it
 5. **Delete still purges a Vault book's copies** (Task 1.14). After this plan, `purgeDriveCopies` has no caller in the library page.
 6. **Windows narration changes** (Task 2.1). The element path must keep using `resolveUrl` and never call `resolvePath`. Only Android's native path uses the new `resolvePath`.
 7. **The 1.x cleanup deletes a 2.x file** (Task 4.7). It deletes exact names only, so `cache/tts` must never match `cache/tts-cache`.
+8. **A start that only checks misses a change** (Task 3.6, if built). The changes list only decides whether the full scan runs. A key that doesn't match, a failed check, a partial scan and the daily scan must each run it. A change to the scanner's output, or to how `applyDriveScan` builds the shelf, raises `DRIVE_SCANNER_VERSION` (Task 6.4 does).
 
 ## Batches
 
@@ -109,15 +115,15 @@ Seven failure modes the tests must catch. A reviewer checks that each one has it
 | R0 | Owner actions, plus Task 0.1: the agent docs (Markdown only, no release) | Before any code |
 | R1 | Drive data safety and sign-in recovery (the doc's step 1a): VAULT-03, VAULT-M1, UI-07 (Hide from library), VAULT-01 + UI-01, VAULT-02, VAULT-10, VAULT-14, VAULT-16, VAULT-06, plus PLAT-23 | First, alone |
 | R2 | Synced narration on Android: AUDIO-01 | Alone, or in the same push as R1 if R1 hasn't been pushed yet |
-| R3 | Library freshness: OWNER-1, UI-13, VAULT-19, VAULT-11, and UI-07's "Remove offline copy" | After R1 |
+| R3 | Library freshness: OWNER-1, UI-13, VAULT-19, VAULT-11, and UI-07's "Remove offline copy". Added on 2026-12-14, each needing your OK: FEAT-19, and OWNER-2's timing log | After R1 |
 | R4 | Release pipeline and 1.x removal: PLAT-05 (if decision 6 says yes), LEFT-20, VAULT-17 + PLAT-04, PLAT-06, PLAT-07, PLAT-12, PLAT-01, LEFT-21, LEFT-25, PLAT-19 + LEFT-19 (if decision 7 says yes) | Independent of R1 to R3 |
-| R5 | Sign-in messages, narration and playback: VAULT-15, VAULT-05 + UI-02, AUDIO-02, AUDIO-03 + UI-12, AUDIO-04, AUDIO-05, AUDIO-06, AUDIO-12; then the device test on both devices | After R1 and R2 |
+| R5 | Sign-in messages, narration and playback: VAULT-15, VAULT-05 + UI-02, AUDIO-02, AUDIO-03 + UI-12, AUDIO-04, AUDIO-05, AUDIO-06, AUDIO-12. Added on 2026-12-14, needing your OK: OWNER-2's fix. Then the device test on both devices | After R1 and R2. Task 5.9 also needs R3 shipped with Task 3.7, and device check 7 reported; otherwise R5 ships without it |
 | R6 | Smaller Drive fixes (step 1d; these may move to Phase 4): VAULT-08, VAULT-18, VAULT-04, VAULT-09, VAULT-12, VAULT-13, UI-08, UI-15 (if decision 8 says yes), PLAT-10 | After R5 |
 
 The order follows the roadmap's priorities:
 1. the data-loss fixes (R1);
 2. AUDIO-01 (R2);
-3. OWNER-1 and VAULT-19 (R3);
+3. OWNER-1, VAULT-19 and FEAT-19 (R3);
 4. LEFT-20 (R4);
 5. everything else.
 
@@ -2094,14 +2100,449 @@ git add apps/readest-app/src/app/library/utils/driveCopies.ts apps/readest-app/s
 git commit -m "Add a confirmed Remove offline copies action for Drive books" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-### Task 3.6: Ship R3
+### Task 3.6: A start with no Vault change skips the full scan (FEAT-19)
 
-- [ ] **Step 1:** Run `src/__tests__/services/driveLibrary`, then `src/__tests__/app/library` (split if needed), `driveLibraryActions.test.ts` and the 25 baseline files.
+**Added on 2026-12-14, after the plan was approved. It waits for the owner's OK before it starts.** On 2026-12-13 the owner moved FEAT-19 into Phase 1 ("Drive changes list: this is important"), next to OWNER-1, so that a scan on every start costs little. Build it after Task 3.5 and before Task 3.7. It builds on Tasks 3.1, 3.3 and 3.4, and on R1's Tasks 1.4, 1.5, 1.7 and 1.13.
+
+**What changes:** after Task 3.1, every start runs a full scan. A full scan lists every folder of the Vault, so it gets slower as the Vault grows. Drive's changes list answers in one request whether anything changed since the last full scan, so an automatic run asks it first:
+- If nothing relevant changed, no scan runs and no "Scanning Google Drive…" banner shows. The run ends `ok` with the shelf's book count, counted as the throttle's return counts it (`library.ts:297-300`), and `hadErrors: false`.
+- Otherwise the full scan runs, exactly as before.
+
+**Rules.** They keep the full scan as the only code that builds the shelf. That way R1's safety rules and Tasks 3.3 and 3.4 stay in one place.
+1. The changes list only decides whether the full scan runs. It never edits the shelf, the scan cache or a stub.
+2. A scan the user starts (Import → Google Drive, or Rescan) always runs the full scan. It skips only the check: it still reads `changes.json`, clears the token before the shelf changes (rule 4), and keeps `checksOff` (rule 6).
+3. An automatic run (Task 3.1's start run, or a run after the 30-minute throttle) runs the full scan if any of these holds:
+   - `changes.json` is missing or unreadable, or its `token` is null;
+   - one of its keys doesn't match:
+     - `accountKey` must equal `md5Fingerprint(connection.accountLabel)` (`@/utils/md5`); a missing label never matches;
+     - `rootKey` must equal the library's `folderId`;
+     - `scannerVersion` must equal `DRIVE_SCANNER_VERSION`;
+     - `scannedAt` must equal the scan cache's `scannedAt`;
+   - `checksOff` is set;
+   - `watch.rootOwnedByMe` is false and `CHANGES_FOR_MEMBERS` is false (Step 1);
+   - `fullScanAt` is more than 24 hours old (the daily safety net, rule 6);
+   - the check finds a relevant change, or more than 10 pages of changes;
+   - the check fails in any way. The full scan then reports any error itself, as set up in Task 1.5.
+4. The full scan reads the start token (`getStartPageToken`) before `scanDriveLibrary`. A failed read gives `null` and doesn't stop the scan.
+   - A scan that fails or is cancelled before the token-clearing write below has changed nothing. The stored `changes.json` stays as it is, because it still matches the shelf and the scan cache.
+   - Just before `saveLibrary` (:325) changes the shelf, every full scan saves `changes.json` with `token: null`. That is the stored file with its token cleared. When there is none, or it couldn't be read, it is a file whose `scannedAt` is 0, which never matches. If that save fails, the scan stops with an error, and the shelf stays as it was. A scan that stops after this write leaves `token: null`, so the next automatic run scans.
+   - The new token is saved only after `saveScanCache` and `saveLibrarySettings` succeed, and only for a complete scan. A partial scan (any `failedFolderIds`, Task 3.4's Sync folders included) saves `token: null` instead, so the next automatic run scans again.
+   - Covers don't affect the token. A book whose source has no art, such as a single M4B without embedded art, stays queued at every full scan (Task 3.3), so tying the token to covers would make every start scan. A cover that failed to download is fetched again at the next full scan: after a relevant change, at the daily scan, or on Rescan.
+5. If the run's generation was aborted during the check (`hideDriveLibrary` or `removeDriveLibrary` ran), the run returns `cancelled` and saves nothing.
+6. **The daily scan also checks the checks.** Take a run that scans only because `fullScanAt` is old. It first runs the check. Suppose the check says "unchanged" and the scan is complete, but `sameWatchSet` finds that the new scan's watch set differs from the stored one. (A partial scan never counts: a folder that failed to list drops its children from the watch set.) Either a change landed between the check and the scan, or the check missed one. To tell them apart, check again from the token the first check returned, against both watch sets (`mergeWatchSets(stored.watch, scan.watch)`):
+   - If this second check finds a relevant change, or fails, nothing more is saved. The next daily scan compares again.
+   - If it finds nothing relevant, the check missed a change:
+     - save `checksOff: true`, and call `console.warn('[drive-library] the changes list missed a change; full scans from now on')`;
+     - from then on, every automatic run on this device scans, as after Task 3.1;
+     - full scans keep `checksOff`, and only a new `DRIVE_SCANNER_VERSION` drops it.
+7. A Rescan that arrives while an automatic run is in flight joins it only if that run is forced, or has already started its full scan. Otherwise that run may only check, so the Rescan waits for it, then runs a forced full scan. That chain becomes the in-flight run, so a second Rescan, or an automatic run, joins it.
+
+**API calls**, read in Google's Drive v3 reference on 2026-12-14:
+- `GET https://www.googleapis.com/drive/v3/changes/startPageToken?supportsAllDrives=true` returns `{ startPageToken }`.
+- `GET https://www.googleapis.com/drive/v3/changes` with these parameters:
+  - `pageToken`;
+  - `pageSize=1000`, `spaces=drive`;
+  - `includeRemoved=true`, `restrictToMyDrive=false`;
+  - `supportsAllDrives=true`, `includeItemsFromAllDrives=true`;
+  - `fields=nextPageToken,newStartPageToken,changes(changeType,removed,fileId,file(parents,shortcutDetails/targetId))`.
+- Follow `nextPageToken`. The last page carries `newStartPageToken`, which is the next stored token. The reference says tokens don't expire.
+- Both calls go through `getJson` (`driveApi.ts:234-260`), so they get its retries and its 401 refresh. The app's drive.readonly scope covers both.
+- The docs don't say:
+  - whether a member gets changes for a folder that was shared with them (Step 1 checks this);
+  - whether the `fields` mask works on `changes.list`. The device check covers it: if the mask fails, every check fails, and the banner shows at every start;
+  - the status of a rejected token. Rule 3 doesn't need it, because any failure runs the full scan.
+
+**Relevance.** A change is relevant if any of these holds:
+1. `fileId` is a key of `watch.items`. This covers an edit, rename, re-upload, trash, move-out or removal of anything the scan saw, the root included.
+2. One of `file.parents` is in `watch.folders`. This covers a new file, folder, cover or Sync file, and a move-in.
+3. `file.shortcutDetails.targetId` is a key of `watch.items`.
+4. `changeType` is `'drive'` and `removed` is true.
+
+Everything else is ignored, including changes inside auxiliary folders, which the scanner doesn't walk (`scanner.ts:274-276`). A false alarm only costs one full scan.
+
+**Known limits.**
+- These devices keep scanning at every start, as after Task 3.1:
+  - a device where a folder keeps failing to list, because rule 4 then saves `token: null` after every scan;
+  - members' devices, until Step 1 passes;
+  - every device, if the Vault is in a shared drive. Drive leaves `ownedByMe` unset there, so `rootOwnedByMe` is false, and only `CHANGES_FOR_MEMBERS` turns the check on.
+- A cover that failed to download shows up at the next full scan (rule 4): at most a day later, or at once on Rescan.
+
+**Files:**
+- Modify `apps/readest-app/src/services/driveLibrary/driveApi.ts`:
+  - `getFile` (:143-149) asks for `` `${FILE_FIELDS},ownedByMe` ``. `FILE_FIELDS` and `LIST_FIELDS` (:25-27) stay as they are, so folder listings don't fetch it, and the exact-fields test at `driveApi.test.ts:64-65` still passes;
+  - add `CHANGE_FIELDS` next to `LIST_FIELDS` (:27);
+  - add a `changesUrl` next to `filesUrl` (:116);
+  - add `getStartPageToken()` and `listChanges(pageToken)` after `getFile` (:143-149).
+- Modify `apps/readest-app/src/services/driveLibrary/types.ts`:
+  - `DriveFile` gains `ownedByMe?: boolean`;
+  - `DriveScanResult` (:109-117) gains `watch?: DriveWatchSet`;
+  - add `DriveWatchSet`, `DriveChange` and `DriveChangesFile`.
+- Modify `apps/readest-app/src/services/driveLibrary/scanner.ts`:
+  - `walk` (:252-299) collects the watch set, including the Sync listing (:284-287);
+  - `rootOwnedByMe` is `ownedByMe === true` on the resolved root: on `rootMeta` (:216) when the root isn't a shortcut, else on the target that :219 fetches. Keep that `getFile` result, not only its name;
+  - the return (:310-317) adds `watch`.
+- Create `apps/readest-app/src/services/driveLibrary/changes.ts`. It also holds `DRIVE_SCANNER_VERSION`, so that the scanner mock in `library.test.ts` (:32), which exports only `scanDriveLibrary`, needs no change.
+- Modify `apps/readest-app/src/services/driveLibrary/library.ts`:
+  - `runDriveSync` (:280-355): the check, the token steps, and `watch` stripped before `saveScanCache` (:331-338);
+  - `syncDriveLibrary` (:364-372): rule 7;
+  - `removeDriveLibrary` (:419-444): also deletes `changes.json`, `.bak` and `.corrupt`, as Task 1.13 does for the other files.
+- Test:
+  - create `apps/readest-app/src/__tests__/services/driveLibrary/changes.test.ts`;
+  - modify `driveApi.test.ts`, `scanner.test.ts` and `library.test.ts`;
+  - modify `driveTestUtils.ts`: add `watchOf(folders: string[], items: Record<string, string> = {}, rootOwnedByMe = true): DriveWatchSet`. A test scan that should store a token passes `scanOf(books, { watch: watchOf(...) })`: `scanOf` (:88-99) already spreads its overrides.
+
+**Interfaces:**
+```ts
+// types.ts
+export interface DriveWatchSet {
+  /** Every folder the scan listed (walked folders and Sync folders), by effective ID. */
+  folders: string[];
+  /**
+   * Every child of those folders, both root IDs, and each shortcut's target, with a stamp:
+   * a folder's is its name; a file's is `${name}|${modifiedTime ?? ''}|${md5Checksum ?? ''}|${size ?? ''}`;
+   * a shortcut's target's is ''.
+   */
+  items: Record<string, string>;
+  /** The resolved root's `ownedByMe`. */
+  rootOwnedByMe: boolean;
+}
+export interface DriveChange {
+  changeType?: string;
+  removed?: boolean;
+  fileId?: string;
+  file?: { parents?: string[]; shortcutDetails?: { targetId?: string } };
+}
+export interface DriveChangesFile {
+  version: 1;
+  token: string | null;
+  accountKey: string;
+  rootKey: string;
+  scannerVersion: number;
+  /** The `scannedAt` of the scan cache this token belongs to. */
+  scannedAt: number;
+  /** When the last full scan finished. */
+  fullScanAt: number;
+  watch: DriveWatchSet;
+  checksOff?: true;
+}
+
+// driveApi.ts (DriveApi)
+getStartPageToken(): Promise<string>;
+listChanges(pageToken: string): Promise<{
+  changes: DriveChange[];
+  nextPageToken?: string;
+  newStartPageToken?: string;
+}>;
+
+// changes.ts
+export const DRIVE_CHANGES_PATH = 'drive-library/changes.json'; // base dir DRIVE_LIBRARY_BASE_DIR
+export const CHANGES_FOR_MEMBERS = false; // true only if Step 1 passed
+export const FULL_SCAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** Raise it whenever the scanner's output, or how `applyDriveScan` builds the shelf, changes (Task 6.4 does). */
+export const DRIVE_SCANNER_VERSION = 1;
+export const loadDriveChanges: (store: TextStore) => Promise<DriveChangesFile | null>; // readJsonFile (Task 1.13)
+export const saveDriveChanges: (store: TextStore, file: DriveChangesFile) => Promise<void>; // writeJsonFile
+export const isRelevantChange: (change: DriveChange, watch: DriveWatchSet) => boolean;
+export type ChangeCheck = { kind: 'unchanged'; token: string } | { kind: 'changed' };
+/** Pages through the changes since `token`. Any request failure rejects. */
+export const checkDriveChanges: (
+  api: Pick<DriveApi, 'listChanges'>,
+  token: string,
+  watch: DriveWatchSet,
+) => Promise<ChangeCheck>;
+export const sameWatchSet: (a: DriveWatchSet, b: DriveWatchSet) => boolean;
+/** Every folder and item of both sets, with `a`'s `rootOwnedByMe`. */
+export const mergeWatchSets: (a: DriveWatchSet, b: DriveWatchSet) => DriveWatchSet;
+```
+
+- [ ] **Step 1 (owner action, optional): does Drive report Vault changes to a member?**
+
+Only a member account can answer this. If you have none at hand, skip this step: `CHANGES_FOR_MEMBERS` stays `false`. Your own account still gets quick starts, and members' devices keep scanning at every start, as after Task 3.1.
+1. In a browser, sign in to a member account: a Google account that the Vault folder is shared with and that doesn't own it.
+2. Open `https://developers.google.com/workspace/drive/api/reference/rest/v3/changes/getStartPageToken`. In its "Try this method" panel, set `supportsAllDrives` to true and run it. Copy the `startPageToken`.
+3. From your own account, upload any small file into one book folder in the Vault.
+4. As the member, open `https://developers.google.com/workspace/drive/api/reference/rest/v3/changes/list`. Run it with these values:
+   - `pageToken`: the copied token;
+   - `restrictToMyDrive`: false, `includeRemoved`: true;
+   - `supportsAllDrives`: true, `includeItemsFromAllDrives`: true.
+5. **Passed:** the response lists a change whose `file.name` is the new file's name. Tell your session, and the implementer sets `CHANGES_FOR_MEMBERS = true`. **Failed:** nothing to change.
+6. Delete the test file from the Vault.
+
+- [ ] **Step 2: Write the failing tests**
+
+`driveApi.test.ts`, with the fake fetch its neighbours use:
+- `getStartPageToken asks for the start token`: one GET to `…/drive/v3/changes/startPageToken?supportsAllDrives=true` with the Bearer. It returns the `startPageToken`.
+- `listChanges sends the changes query`: the URL's parameters are exactly the ones listed under "API calls". It returns `changes`, `nextPageToken` and `newStartPageToken`.
+- `getFile asks for ownedByMe`: its `fields` parameter ends with `,ownedByMe`. The listing test at :64-65 stays as it is.
+
+`scanner.test.ts`, on `scanDriveLibrary` with its fake API:
+- `the scan returns its watch set`:
+  - `folders` holds the root, the walked subfolders and a book's Sync folder, by effective ID;
+  - `items` holds every child of those folders with its stamp, a shortcut's own ID and its target's ID, and both root IDs;
+  - an auxiliary folder is an item, but its children are not;
+  - `rootOwnedByMe` is the resolved root's `ownedByMe`.
+- `a folder's stamp is its name, a file's has its modifiedTime, md5 and size`.
+
+`changes.test.ts`, with an in-memory `TextStore` and a fake `listChanges`:
+- `isRelevantChange` (a `test.each`):
+  - relevant: a known `fileId`, a known parent, a known shortcut target, a removed drive;
+  - not relevant: an unknown file in an unknown folder, and a new file inside an auxiliary folder.
+- `no relevant change gives unchanged with the new start token`: two pages, the second with `newStartPageToken: 't2'`. Expect `{ kind: 'unchanged', token: 't2' }`.
+- `stops at the first relevant change`: page 1 holds a relevant change. Expect `{ kind: 'changed' }` and one call.
+- `more than 10 pages counts as changed`: every page has a `nextPageToken`. Expect `{ kind: 'changed' }` and exactly 10 calls.
+- `a failing request rejects`.
+- `sameWatchSet compares the content, not the order`:
+  - true for the same content, and for the same content with folders and items in another order;
+  - false for each of these: an added item, a removed folder, a changed stamp, a different `rootOwnedByMe`.
+- `mergeWatchSets keeps every folder and item of both sets`.
+- `saveDriveChanges, then loadDriveChanges, gives the same file`. A file of another `version` reads as null.
+
+`library.test.ts`:
+1. Add `getStartPageToken: vi.fn(async () => 'start-1')` and `listChanges: vi.fn()` to the shared `api` mock (:232). Task 3.1's launch tests then keep passing unchanged: their store has no `changes.json`, so the launch run still scans.
+2. Add a helper that writes a scan cache and a matching `changes.json`:
+   - `token: 't1'`;
+   - `accountKey: md5Fingerprint('member@example.com')`, from `CONNECTED.accountLabel`;
+   - `rootKey: 'root'`;
+   - `scannerVersion: DRIVE_SCANNER_VERSION`, and `scannedAt` equal to the written cache's;
+   - `fullScanAt: Date.now()`. The daily tests set it to 25 hours ago;
+   - `watch: watchOf(['root'])`, so `rootOwnedByMe` is true.
+3. Add these cases. A case whose full scan should store a token gives `scanDriveLibrary` a scan with a watch set: `scanOf(books, { watch: watchOf(...) })`.
+- `an automatic run with no relevant change doesn't scan`:
+  - `listChanges` returns no relevant change and `newStartPageToken: 't2'`;
+  - expect `scanDriveLibrary` not called, the outcome `ok` with the shelf's count, the stored token `'t2'`, a new `lastScanAt`, and `scanning` never set to true.
+- `a launch run checks instead of scanning`: with `lastScanAt` one minute old and no relevant change, `syncDriveLibrary(app, { launch: true })` calls `listChanges` and not `scanDriveLibrary`.
+- `a relevant change runs the full scan and stores the token read before it`:
+  - `getStartPageToken` is called before `scanDriveLibrary` (`invocationCallOrder`);
+  - afterwards the token is `'start-1'`, and `scannedAt` equals the new cache's.
+- `a forced run always scans`: `listChanges` is not called.
+- `a forced scan keeps checksOff`: start from a file with `checksOff: true`, then run a forced scan. Expect `checksOff: true` in the new file, and the next automatic run (with `lastScanAt` old) scans without calling `listChanges`.
+- `a failed save on the unchanged path runs the full scan`: the check finds nothing relevant, and the first write of `changes.json` rejects. Expect `scanDriveLibrary` called once.
+- `any check failure runs the full scan`: `listChanges` rejects with `new DriveApiError(400, 'Drive changes failed (400)')`.
+- `a key that doesn't match runs the full scan`: a `test.each` over `accountKey`, `rootKey`, `scannerVersion` and `scannedAt`.
+- `members don't check unless CHANGES_FOR_MEMBERS is on`: with `rootOwnedByMe: false`, `listChanges` is not called.
+- `the daily scan turns checks off when it finds a change the check missed`:
+  - `fullScanAt` is 25 hours old; both checks report nothing relevant; the scan's watch set has one more item;
+  - expect `checksOff: true`;
+  - the next automatic run (with `lastScanAt` old) scans without calling `listChanges`.
+- `a change between the daily check and its scan doesn't turn checks off`: as above, but the second check finds a relevant change. Expect no `checksOff`, and the token `'start-1'`.
+- `a partial daily scan doesn't turn checks off`: as in the checks-off case, but the scan has a failed folder. Expect no `checksOff`, no second check, and `token: null`.
+- `a daily scan with no change keeps checks on`: `fullScanAt` is 25 hours old, the check reports nothing relevant, and the scan's watch set equals the stored one. Expect one check, no `checksOff`, and the token `'start-1'`.
+- `a scan that fails before the shelf changes keeps changes.json`: the check finds a relevant change, then `scanDriveLibrary` rejects. Expect `changes.json` unchanged, its token still `'t1'`.
+- `a partial scan stores no token`: the scan has a failed folder. Expect `token: null`.
+- `a cover that wasn't written doesn't stop the token`: `fetchMock` fails a queued cover. Expect the token `'start-1'`.
+- `the token is cleared before the shelf changes`: start from a valid `changes.json`, then run a forced scan. Wrap the fake app service's `saveLibraryBooks`: when it is called, the stored `changes.json` already holds `token: null`.
+- `a removal during the token-clearing write puts no Drive book back`: hold that write of `changes.json`, call `removeDriveLibrary`, then release the write. Expect no Drive books on the shelf, and the outcome `cancelled`. The released write may leave a `changes.json` with `token: null`, which never matches again, so don't assert an empty file list.
+- `a failed final save keeps the outcome ok`: the last write of `changes.json` rejects. Expect the outcome `ok`, and the stored token still `null`.
+- `a check saves nothing after the library was hidden`: `hideDriveLibrary` runs while `listChanges` is pending. Expect `changes.json` unchanged and the outcome `cancelled`.
+- `a Rescan during a check still scans`:
+  - start an automatic run with `listChanges` pending, then call `syncDriveLibrary(app, { force: true })`;
+  - release `listChanges` with no relevant change;
+  - expect `scanDriveLibrary` called once.
+- `a second Rescan and an automatic run join the chained scan`: as above, but hold `scanDriveLibrary`. While it is pending, call `syncDriveLibrary(app, { force: true })` and `syncDriveLibrary(app)`. Release it. `scanDriveLibrary` was called once. The two Rescans and the automatic call made during the scan resolve to the same outcome. The first automatic call resolves to its own unchanged `ok`.
+- `a Rescan during an automatic full scan joins it`:
+  - start an automatic run whose check finds a relevant change, with `scanDriveLibrary` pending, then call `syncDriveLibrary(app, { force: true })`;
+  - release the scan;
+  - expect `scanDriveLibrary` called once, and both calls resolve to the same outcome.
+- `removeDriveLibrary deletes changes.json and its backups`.
+
+- [ ] **Step 3: Run and see them fail**
+
+Run: `cd apps/readest-app && pnpm test run src/__tests__/services/driveLibrary/driveApi.test.ts src/__tests__/services/driveLibrary/scanner.test.ts src/__tests__/services/driveLibrary/changes.test.ts src/__tests__/services/driveLibrary/library.test.ts`
+Expected: FAIL.
+
+- [ ] **Step 4: Implement**
+
+1. In `driveApi.ts`, `listChanges` builds its query as `listChildren` does (:124-132), and returns one page. `checkDriveChanges` does the paging.
+2. In `scanner.ts`, build the watch set inside `walk` and the Sync listing, and return it.
+3. Write `changes.ts` to the interfaces above.
+4. In `runDriveSync`, after the gates and Task 3.1's throttle, and before `status.setScanning(true)`:
+   ```ts
+   const textStore = appTextStore(appService);
+   const api = createDriveApi();
+   const accountKey = connection.accountLabel ? md5Fingerprint(connection.accountLabel) : '';
+   let stored: DriveChangesFile | null = null;
+   let checked: ChangeCheck | null = null;
+   let daily = false;
+   try {
+     stored = await loadDriveChanges(textStore); // a forced run reads it too (rule 2)
+     const cache = stored ? await loadScanCache(textStore) : null;
+     const usable =
+       !force && !!stored?.token && !stored.checksOff && !!accountKey &&
+       stored.accountKey === accountKey && stored.rootKey === folder.folderId &&
+       stored.scannerVersion === DRIVE_SCANNER_VERSION && stored.scannedAt === cache?.scannedAt &&
+       (CHANGES_FOR_MEMBERS || stored.watch.rootOwnedByMe);
+     daily = usable && Date.now() - stored!.fullScanAt > FULL_SCAN_MAX_AGE_MS;
+     checked = usable ? await checkDriveChanges(api, stored!.token!, stored!.watch) : null;
+     if (signal.aborted) return finish({ status: 'cancelled' });
+     if (checked?.kind === 'unchanged' && !daily) {
+       await saveDriveChanges(textStore, { ...stored!, token: checked.token });
+       if (signal.aborted) return finish({ status: 'cancelled' });
+       await saveLibrarySettings({ lastScanAt: Date.now(), lastScanError: undefined });
+       const books = ...the shelf's count, as at :297-299...;
+       return finish({ status: 'ok', books, hadErrors: false });
+     }
+   } catch {
+     // A failed load, check or save: the full scan runs, and reports its own errors (Task 1.5).
+     if (signal.aborted) return finish({ status: 'cancelled' });
+     checked = null;
+   }
+   ```
+   The full scan reuses `api` and `textStore`. Then:
+   - read `startToken` before `scanDriveLibrary`, in a `try` of its own, so that any failure leaves it `null`. A test's `api` without the method fails that way too;
+   - after the `signal.throwIfAborted()` at :322, save `changes.json` with `token: null` (rule 4), then call `signal.throwIfAborted()` again, so that a hide or a removal during the write stops the scan before `saveLibrary`. Save `{ ...stored, token: null }`. With no `stored`, save the new file's shape below, with `token: null`, `scannedAt: 0` and `watch: scan.watch ?? { folders: [], items: {}, rootOwnedByMe: false }`;
+   - after the settings save, write the new `changes.json`. A failed write only calls `console.warn('[drive-library] changes.json not saved', e)`. The outcome stays `ok`, and the token cleared before `saveLibrary` already makes the next automatic run scan:
+     ```ts
+     {
+       version: 1,
+       token: startToken if the scan was complete (rule 4), else null,
+       accountKey,
+       rootKey: folder.folderId,
+       scannerVersion: DRIVE_SCANNER_VERSION,
+       scannedAt: now,
+       fullScanAt: now,
+       watch: scan.watch,
+       checksOff: kept from `stored` when its `scannerVersion` matches, or set by rule 6,
+     }
+     ```
+   - skip that write when `scan.watch` is missing or `accountKey` is empty;
+   - for rule 6, when `daily`, `checked?.kind === 'unchanged'`, the scan has no `failedFolderIds`, and `!sameWatchSet(stored.watch, scan.watch)`, run `checkDriveChanges(api, checked.token, mergeWatchSets(stored.watch, scan.watch))`. Only an `unchanged` result sets `checksOff`. A rejection counts as a change.
+5. In `syncDriveLibrary`, apply rule 7. `fullScanRunning` is a module flag that `runDriveSync` sets just before `status.setScanning(true)` and clears in its `finally`:
+   ```ts
+   let inflight: { promise: Promise<DriveSyncOutcome>; forced: boolean } | null = null;
+
+   export const syncDriveLibrary = (appService, opts) => {
+     const force = !!opts?.force;
+     if (inflight && (!force || inflight.forced || fullScanRunning)) return inflight.promise;
+     const run = () => runDriveSync(appService, force, !!opts?.launch);
+     const before = inflight?.promise.catch(() => undefined);
+     const promise = (before ? before.then(run) : run()).finally(() => {
+       if (inflight?.promise === promise) inflight = null; // a chain that replaced it stays
+     });
+     inflight = { promise, forced: force };
+     return promise;
+   };
+   ```
+6. In `removeDriveLibrary`, delete `DRIVE_CHANGES_PATH` and its `.bak` and `.corrupt`.
+
+- [ ] **Step 5: Run and see them pass**
+
+Run the Step 3 command, then all of `src/__tests__/services/driveLibrary` (under 30 files).
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add apps/readest-app/src/services/driveLibrary/driveApi.ts apps/readest-app/src/services/driveLibrary/types.ts apps/readest-app/src/services/driveLibrary/scanner.ts apps/readest-app/src/services/driveLibrary/changes.ts apps/readest-app/src/services/driveLibrary/library.ts apps/readest-app/src/__tests__/services/driveLibrary/driveApi.test.ts apps/readest-app/src/__tests__/services/driveLibrary/scanner.test.ts apps/readest-app/src/__tests__/services/driveLibrary/changes.test.ts apps/readest-app/src/__tests__/services/driveLibrary/library.test.ts apps/readest-app/src/__tests__/services/driveLibrary/driveTestUtils.ts
+git commit -m "Check Drive's changes list before scanning at start" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+### Task 3.7: The media proxy logs each request's timing (OWNER-2, measuring)
+
+**Added on 2026-12-14, after the plan was approved. It waits for the owner's OK before it starts.** On 2026-12-13 the owner reported: "one more thing the paragraph reading and narration, it works well and sync with audio but when i pause the audio it take time to play where in normal play , it dont take that much time". This task only measures. Task 5.9 fixes whatever cause the measurements confirm. That follows systematic debugging: no fix without a confirmed root cause.
+
+**What the code shows.** Read at 3e1f269. Chromium's behaviour was read in its source online and has NOT been observed in the app.
+1. **Pause** goes through `handleTogglePlay` (`useTTSControl.ts:1315-1319`), then `TTSController.pause` (`TTSController.ts:2410-2417`), then `MediaOverlayClient.pause` (`MediaOverlayClient.ts:753-757`). That last step cancels the handover timer and calls `audio.pause()`. Nothing is released:
+   - the element and its proxy URL;
+   - the speak loop, parked in `#waitUntil` (:521-568);
+   - the 5-minute token regrant (`driveLibrary/narration.ts:277-283`).
+2. **Play** goes through `handleTogglePlay` (:1320-1327), then `TTSController.resume` (:2431-2435), then `MediaOverlayClient.resume` (:759-762), which is `await this.#audio?.play()`. On the way there is:
+   - no seek and no reload;
+   - no new URL or token: `resolveUrl` runs only when a file loads (:398);
+   - no timer;
+   - no keep-alive tone, which runs only on Android (`TTSController.ts:474`).
+3. So on Windows the page's own code adds nothing between Play and sound. The wait comes from below it: WebView2's media pipeline, the data path (WebView, then the 127.0.0.1 proxy, then Drive), or the audio output.
+4. Continuous play differs in exactly this: the element never pauses.
+   - A block's end arms a 1-second handover (`MediaOverlayClient.ts:749`, :764-773).
+   - The next block cancels it (:643) without seeking (:657-691).
+   - The WebView reads one long ranged request, minutes ahead of the playhead.
+5. The proxy's `forward` (`media_proxy.rs:612-676`):
+   - sends one GET to Drive per WebView request, copying the `Range` header;
+   - waits up to 10 s for the headers (:65, :594-610);
+   - streams the body with no cache;
+   - its clients set no keep-alive or pool options (:276-288).
+6. Nothing logs these timings today. The laptop's `AudioRead.log` holds only the proxy's start lines, and a dropped connection is logged at debug level only (:350-353). No line from the page reaches the log: nothing in `src` writes to it.
+7. Two WARN lines can write a URL into the log today:
+   - :605 prints reqwest's error, whose text ends with the request's URL. For Drive that is the file ID; for Audiobookshelf it includes the `?token=`;
+   - :645-648 print `target.path()`, which holds the file ID.
+
+**Hypotheses, most likely first.** The investigation found these; Step 1 and the log decide between them.
+- **H1:** after about 15 s paused, Chromium idle-suspends the player and releases its connection. Its cache then drops the bytes at the playhead. Play therefore needs a new ranged request through the proxy to Drive, and after about 90 s idle perhaps a new TLS connection too.
+  - Expected: no wait after a 5-second pause, and a clear wait after 1-2 minutes.
+  - Estimate: 0.5-2.5 s.
+- **H2:** resuming a suspended player costs a renderer rebuild and a short preroll, even when the bytes are still cached.
+  - Estimate: 0.1-0.5 s. It would also happen with a book from disk.
+- **H3:** the audio output went idle while paused, Bluetooth headphones most of all, and restarts on Play.
+- **H4:** a dead pooled connection after sleep or a network change.
+  - Up to 10 s, with a "withheld response headers" WARN line in the log.
+- **Ruled out:** the Google token. Play grants nothing.
+
+- [ ] **Step 1 (owner action, no code; do it as soon as you can): time the wait.** On the laptop, with the release you have, and a phone stopwatch that shows tenths of a second:
+  1. Narrate a synced Vault book on the laptop's speakers.
+  2. Pause for 5 seconds, then press play, and time the wait from the press to the first word.
+  3. Repeat after a 20-second, a 2-minute and a 10-minute pause.
+  4. Close the book, reopen it, and time the wait for its first play too. This is only a reference: a first play also grants the proxy token, builds the player and seeks (`driveLibrary/narration.ts:261`, `MediaOverlayClient.ts:425`, :690), so it takes longer than a resume.
+  5. If you use Bluetooth headphones, repeat the 5-second and the 2-minute pauses with them.
+  6. Send the times to your session.
+
+  What the times point to:
+  - a wait after 2 minutes that a 5-second pause doesn't have, on the speakers: H1 or H2. The log from this task separates them (device check 7 of Task 3.8);
+  - a wait only on Bluetooth: H3;
+  - about 10 s, now and then: H4;
+  - the same wait after a 5-second pause: none of these. Stop and report: the investigation goes back to the code.
+
+- [ ] **Step 2: Write the failing Rust tests.** In `media_proxy.rs`'s test module, test these pure helpers:
+  - `timing_line(seq, range, header_wait, status)`;
+  - `first_bytes_line(seq, wait)`;
+  - `finished_line(seq, bytes, elapsed, end)`, where `end` is a small enum, `StreamEnd`: `Complete`, `Dropped`, or `UpstreamError(kind)`, with `kind` from `error_kind(&reqwest::Error)`: `"timeout"`, `"connect"`, `"body"`, `"decode"` or `"other"`;
+  - `unreachable_line(seq, host, error)` and `answered_line(seq, host, status)`, for the two WARN lines of item 7.
+
+  Cases:
+  - `timing_line_names_the_range_wait_and_status`. `timing_line(7, Some("bytes=1048576-"), Duration::from_millis(840), StatusCode::PARTIAL_CONTENT)` returns `"media proxy: #7 range=bytes=1048576- headers in 840 ms, 206"`.
+  - `timing_line_without_a_range_says_none`. The range part reads `range=none`.
+  - `timing_line_cuts_a_long_range_header` to 40 characters.
+  - `finished_line_says_how_the_stream_ended`:
+    - `finished_line(7, 3_145_728, Duration::from_millis(95_200), StreamEnd::Dropped)` returns `"media proxy: #7 sent 3145728 bytes in 95.2 s, dropped by the WebView"`;
+    - with `StreamEnd::Complete`, it ends `", complete"`;
+    - with `StreamEnd::UpstreamError("body")`, it ends `", upstream error (body)"`.
+  - `first_bytes_line_names_the_wait`. `first_bytes_line(7, Duration::from_millis(910))` returns `"media proxy: #7 first bytes in 910 ms"`.
+  - `an_unreachable_upstream_is_logged_without_its_url`:
+    - bind a `TcpListener` to port 0, note its port, and drop it;
+    - a GET to `http://127.0.0.1:{port}/file/abc?token=secret` fails;
+    - `unreachable_line(3, "127.0.0.1", error)` holds neither `/file/abc` nor `token=`.
+  - `answered_line_names_the_status_only`. `answered_line(3, "www.googleapis.com", StatusCode::NOT_FOUND)` returns `"media proxy: #3 www.googleapis.com answered 404 Not Found"`.
+
+  No line ever holds the URL, the path, a file ID or the token. The helpers don't receive them, and `unreachable_line` logs `error.without_url()`.
+- [ ] **Step 3: Run and see them fail.** Use Task 4.4 Step 1's setup (`CARGO_TARGET_DIR` on D:, `CARGO_BUILD_JOBS=3`, the stub `out/index.html`), in the background. The command is `cargo test -p Readest --lib media_proxy`.
+  Expected: FAIL (the helpers don't exist).
+- [ ] **Step 4: Implement.** In `forward`:
+  1. Number each request with a process-wide `AtomicU64`, and note when it arrived.
+  2. Time `send_with_timeout`, and `log::info!` the timing line once the headers arrive.
+  3. Wrap the body stream in a small guard, ahead of the `map_err` at :671, so that it sees reqwest's error. It counts the bytes sent, logs the first-bytes line at the first chunk, and logs the finished line once:
+     - `Complete` when the stream ends;
+     - `UpstreamError(error_kind(&e))` when Drive's stream yields an error;
+     - `Dropped` when the WebView drops the response first (the guard's `Drop`).
+  4. Replace the two WARN lines of item 7 with `unreachable_line` (:605) and `answered_line` (:645-648). Pass `seq` into `send_with_timeout`, so that its 504 line names the request too.
+- [ ] **Step 5: Run and see them pass.** Run the Step 3 command, then `cargo test -p Readest --lib` with the same setup.
+  Expected: PASS, apart from the known Windows-only failures of PLAT-08 that Task 4.4 Step 1 names.
+- [ ] **Step 6: Commit.**
+
+```bash
+git add apps/readest-app/src-tauri/src/media_proxy.rs
+git commit -m "Log the media proxy's request timings" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+### Task 3.8: Ship R3
+
+- [ ] **Step 1:** Run `src/__tests__/services/driveLibrary`, then `src/__tests__/app/library` (split if needed), `driveLibraryActions.test.ts` and the 25 baseline files. If Task 3.7 was built, also run the Rust tests as in its Step 5.
 - [ ] **Step 2:** Ship per "Shipping a batch".
 - [ ] **Step 3: Owner's device checks for R3:**
-  1. Close and reopen the app. The library banner shows "Scanning Google Drive…" without Import being pressed.
+  1. Close and reopen the app (the first start after this update). The library banner shows "Scanning Google Drive…" without Import being pressed.
   2. Replace a cover in the Vault, keeping its name, then reopen the app. The new cover shows (Task 3.3, Step 6).
   3. On a downloaded Vault EPUB, open the picker, choose "Remove offline copies" and confirm. The book stays, without the Offline badge.
+  4. If Task 3.6 was built: close and reopen the app again, without changing the Vault. The shelf shows without the "Scanning Google Drive…" banner. If the banner shows, reopen once more: a scan that couldn't list a folder makes the next start scan again. If it still shows, tell your session. It reads `changes.json` in the Drive library folder (`DRIVE_LIBRARY_BASE_DIR`, next to `scan.json`) and reports only: whether `token` is null, `checksOff`, the age of `fullScanAt`, and `watch.rootOwnedByMe`. It never prints the file's IDs, keys or token.
+  5. If Task 3.6 was built: add a book folder to the Vault from another device, then reopen the app. The banner shows, and the book appears.
+  6. If Task 3.6 was built: press Rescan in the Google Drive settings. The banner shows, although nothing changed.
+  7. If Task 3.7 was built: narrate a synced Vault book on the laptop, pause it for 2 minutes, press play, and time the wait to the first word with a phone stopwatch. Tell your session the time, and the clock time (hour and minute) of the Play press. It reads the `media proxy: #` lines around that minute in `%LOCALAPPDATA%\com.audioread.app\logs\AudioRead.log`.
 
 ---
 
@@ -2277,7 +2718,7 @@ Bump these on purpose, in their own commit.
   - uses `Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3` with `workspaces: . -> target`;
   - writes a stub frontend for `generate_context!`: `mkdir -p apps/readest-app/out && printf '<!doctype html>' > apps/readest-app/out/index.html` (`out/` is gitignored);
   - runs `cargo test -p Readest --lib`, the `test:rust` script, from `apps/readest-app`.
-- `publish` doesn't need `rust-test` yet. Task 5.9 removes `continue-on-error`, and adds `rust-test` to publish's `needs`, once a run has passed. That way a red Rust suite can't block R4's own release.
+- `publish` doesn't need `rust-test` yet. Task 5.10 removes `continue-on-error`, and adds `rust-test` to publish's `needs`, once a run has passed. That way a red Rust suite can't block R4's own release.
 - The `test` job gains `- name: Lint` with `run: pnpm -C apps/readest-app lint`, before the unit tests.
 
 - [ ] **Step 1: Run the Rust tests on this PC first, in the background.** They take a long time, and rustc runs out of memory at 8 jobs here.
@@ -2911,12 +3352,104 @@ git add apps/readest-app/src/services/tts/TTSController.ts apps/readest-app/src/
 git commit -m "Serialize Drive narrator switches and undo a failed one" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-### Task 5.9: Ship R5, gate on the Rust tests, and run the device test
+### Task 5.9: Narration resumes quickly after a pause (OWNER-2, the fix)
+
+**Added on 2026-12-14, after the plan was approved.** It waits for two things: the owner's OK, and Task 3.7's evidence (the owner's timings from its Step 1, and the log from R3's device check 7). The code evidence and hypotheses H1 to H4 are in Task 3.7.
+
+If the rest of R5 is ready before the evidence is in, ship R5 without this task, and ship this task later on its own, as "Shipping a batch" describes.
+
+Before building, tell the owner what the evidence shows, which branch it points to, and what that branch costs:
+- H1 keeps up to 32 MiB of audio in the laptop's memory;
+- H3 keeps the audio output open for a few minutes after each pause, which may keep the laptop awake that long;
+- H4 changes only how the proxy keeps its connections;
+- H2 changes no code.
+
+Build that branch only after the owner OKs it, and build no other. If the evidence fits no branch, skip this task and report. Every branch with code is test-first. None of them changes the native player's UI or `MediaOverlayClient.ts`, so decisions 8 and 9 don't apply.
+
+**Which branch the evidence picks.** "The wait" is the owner's stopwatch time from Play to the first word. "First bytes" is the `first bytes in` time that the log shows for the request made at Play.
+- **H1:** all of these:
+  - the WebView dropped its request some seconds into the pause (a `dropped by the WebView` line);
+  - a new media request at the Play press;
+  - the wait is about that request's first-bytes time, or longer: the sound waited for Drive.
+- **H4:** a `withheld response headers` or `unreachable` WARN line at the Play press.
+- **H3:** the wait shows on Bluetooth only. On the speakers, a 2-minute pause resumes as fast as a 5-second one.
+- **H2:** the wait shows only after pauses of 20 s or more, and it is clearly shorter than the first-bytes time of the request at Play, or no request appears: the sound didn't wait for Drive.
+- **None of these:** report it, and don't guess a fix. The investigation goes back to the code (systematic debugging, phase 1).
+
+**Branch H1: the proxy keeps the last 16 MiB it streamed of each file.** File: `apps/readest-app/src-tauri/src/media_proxy.rs`. Desktop builds only (`#[cfg(desktop)]`, as `clip_url.rs:40` uses it): Android narration plays through its native player, and a phone has less memory to spare.
+- A `ReadBehind` store (`ReadBehind::new(capacity)`; the proxy uses `READ_BEHIND_BYTES = 16 * 1024 * 1024`) keeps the last `capacity` bytes the proxy streamed for each upstream URL. With them it keeps:
+  - the offset where those bytes start;
+  - the file's total length, from `Content-Range: bytes a-b/TOTAL`, or `Content-Length` on a 200;
+  - `Content-Type`, `ETag` and `Last-Modified`.
+
+  It holds at most 2 URLs and drops the least recently used. It also forgets a URL 15 minutes after that URL's last request. Its methods take the current `Instant`, so a test can pass a later one.
+- One stream at a time fills a URL's bytes: the first for that URL, or one that starts where the stored bytes end. A response that starts anywhere else restarts the URL's bytes at its own offset and takes over. The stream it replaced stops filling: each URL keeps a generation number.
+- A request with `Range: bytes=N-`, where N is inside a URL's stored bytes, is answered at once (still after the allowlist check, :624-631). The response is:
+  - `206`, with `Content-Range: bytes N-(TOTAL-1)/TOTAL`, `Content-Length: TOTAL-N`, `Accept-Ranges: bytes`, the stored headers, and `Cross-Origin-Resource-Policy: cross-origin`, as `forward` sets it (:650-656);
+  - a body of the stored bytes from N. If they end before the file does (E < TOTAL, where E is where the stored bytes end), the body continues with a new upstream GET with `Range: bytes=E-`. When E equals TOTAL, there is no second request.
+
+  That GET is spawned when the request arrives, so Drive's wait overlaps the stored bytes playing. If the WebView drops the response, the GET is aborted.
+- Logging follows Task 3.7. The continuation GET goes through `send_with_timeout` with its own `seq`, and its body through Task 3.7's guard. Every line it logs, the mismatched-total case included, comes from Task 3.7's helpers, never from a URL, a path or an error's own text. A request answered from the store logs one line that says so, for example `media proxy: #9 range=bytes=N- from the store, continuing at E`.
+- If that GET doesn't answer `206` with `Content-Range: bytes E-…/TOTAL` (the same total), drop the URL's stored bytes and end the body with an error. The WebView's next request then goes upstream, as it does today.
+- Every other request goes upstream as today, and its bytes refill the store.
+- Tests use a capacity of 256 bytes, below the fake track's 1000 (`TRACK_LEN`, :683), so the stored bytes reach the track's end only when a test streams to it. Fill the store through the proxy with a closed range (`bytes=0-499`), so that E = 500, below TOTAL. Add a gated fake upstream next to `upstream` (:693) and `spawn_upstream` (:757). It records each request's `Range` header in an `Arc<Mutex<Vec<String>>>`, holds its answer until a `tokio::sync::Notify` releases it, and can report another total.
+  - `answers_a_resume_from_the_read_behind_bytes`:
+    - a request for `bytes=N-`, with N inside the stored bytes and E < TOTAL, receives the stored bytes before the release;
+    - after the release, the whole body equals `track()[N..]`, and the last recorded range is `bytes=E-`.
+  - `stored_bytes_up_to_the_end_need_no_continuation`: after a stream to the track's end, a request inside the stored bytes makes no upstream request.
+  - `an_older_stream_stops_filling_the_store`, a unit test on `ReadBehind` alone: begin stream A at 0, begin stream B at 500, then append bytes from A under its old generation. The stored bytes still equal `track()` at their offsets.
+  - `a_request_outside_the_stored_bytes_goes_upstream`.
+  - `a_continuation_with_another_total_drops_the_store`.
+  - `a_stored_answer_carries_corp`.
+  - `keeps_at_most_two_urls`.
+  - `forgets_a_url_after_15_idle_minutes`.
+  - `never_serves_stored_bytes_for_an_origin_off_the_allowlist`.
+
+**Branch H4: the proxy notices a dead Drive connection sooner.** File: `media_proxy.rs:276-288` (`Clients::new`).
+- Add `.tcp_keepalive(Duration::from_secs(30))`. Leave `pool_idle_timeout` at reqwest's 90-second default. A shorter one would make a resume after 60-90 s open a new TLS connection, which lengthens an H1 wait.
+- For HTTP/2 keep-alive pings, add `"http2"` to this crate's own reqwest features (`Cargo.toml:54-57`), rather than relying on another crate to turn it on. Then set:
+  - `.http2_keep_alive_interval(Duration::from_secs(30))`;
+  - `.http2_keep_alive_timeout(Duration::from_secs(10))`;
+  - `.http2_keep_alive_while_idle(true)`.
+- Its test, `clients_build_with_the_keepalive_options` (`Clients::new()` is `Ok`), is a build check. It passes before the change too, so skip Step 2's failing run. The real check is the owner repeating Task 3.7's Step 1, with no WARN line in the log.
+
+**Branch H3: on Windows, the audio output stays awake for a short while after a pause.** File: `apps/readest-app/src/services/tts/TTSController.ts:470-485` (`#syncAudioKeepAlive`).
+- Today the keep-alive tone runs only on Android (:474). It is 40 Hz at gain 0.0008 (`WebAudioPlayer.ts:155-156`), so nobody hears it.
+- Start it on Windows too, but only while paused. Stop it after `WINDOWS_PAUSED_KEEP_ALIVE_MS`: 3 minutes, unless the owner picks another length when OKing this branch. The direct-speak case stays Android-only.
+- The cost, for the owner's OK: the tone keeps the audio output open, which kept Android devices from sleeping (#7546, :467-469). The laptop may not idle-sleep during that window either. A pause longer than the window still waits on Play.
+- Tests, in `src/__tests__/services/tts-controller.test.ts`, next to its keep-alive cases. First give `createMockAppService` (:180-185) an `isWindows = false` parameter that sets `isWindowsApp`. Then:
+  - with `isWindowsApp: true`, `pause()` starts the keep-alive, and `resume()` stops it;
+  - it stops after `WINDOWS_PAUSED_KEEP_ALIVE_MS`;
+  - on a platform that is neither Android nor Windows, nothing starts.
+- Device check: Task 5.10 Step 4, item 10.
+
+**Branch H2: no code; report to the owner.** A renderer rebuild happens inside WebView2, and reordering the app's code can't shorten it. It would also gain nothing measurable:
+- `handleTogglePlay` (`useTTSControl.ts:1320-1330`) calls `ttsController.resume()` right after two state setters and an un-awaited `emitPlaybackState('playing')`;
+- only the synchronous part of the first `tts-playback-state` listener runs before that (`event.ts:31-32`);
+- `resume()` reaches `audio.play()` (`MediaOverlayClient.ts:760`) without yielding.
+
+A code change would first need a measurement from inside the page, and no page line reaches `AudioRead.log` today. Adding one means a new dependency (`@tauri-apps/plugin-log`) or a new Tauri command, which needs the owner's OK.
+
+- [ ] **Step 1: Write the chosen branch's failing tests.** H2 has none.
+- [ ] **Step 2: Run and see them fail.** Skip this step for H4, whose build check passes already.
+  - For Rust, use Task 3.7 Step 3's command.
+  - For TypeScript, run `cd apps/readest-app && pnpm test run <the test file>`.
+- [ ] **Step 3: Implement the branch as specified.**
+- [ ] **Step 4: Run and see them pass.**
+  - For Rust, also run the whole `cargo test -p Readest --lib`, with the same setup.
+  - For TypeScript (H3), run `src/__tests__/services/tts` (17 files) and `src/__tests__/services/tts-controller.test.ts`.
+- [ ] **Step 5: Commit** only the branch's files. Use the message "Resume narration quickly after a pause (OWNER-2)" and the `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` line, as in the other tasks. Stage the files with one of these lines:
+  - H1, whose tests live in the module: `git add apps/readest-app/src-tauri/src/media_proxy.rs`;
+  - H4: `git add apps/readest-app/src-tauri/src/media_proxy.rs apps/readest-app/src-tauri/Cargo.toml`, and also `Cargo.lock` (at the repository root) if the build changed it;
+  - H3: `git add apps/readest-app/src/services/tts/TTSController.ts apps/readest-app/src/__tests__/services/tts-controller.test.ts`.
+
+### Task 5.10: Ship R5, gate on the Rust tests, and run the device test
 
 - [ ] **Step 1: Run the tests.**
   - `src/__tests__/services/tts`, `src/__tests__/components/tts`, `src/__tests__/services/driveLibrary`, `src/__tests__/services/audiobook-controller.test.ts`;
   - `src/__tests__/services/sync/providers/gdrive` and `src/__tests__/components/settings`;
-  - the 25 baseline files.
+  - the 25 baseline files;
+  - if Task 5.9 built a code branch, its tests: `src/__tests__/services/tts-controller.test.ts` (H3), or the Rust tests as in Task 3.7 Step 5 (H1, H4).
   - Each command takes at most 30 files.
 - [ ] **Step 2: Make the Rust tests a release gate.** If the `rust-test` job passed on its last run (`gh run list --workflow release.yml --limit 3`, then that job's result), remove its `continue-on-error`, and add `rust-test` to `publish.needs`, in this push. If it failed, fix the failures first, or report BLOCKED: the exit criteria need it green.
 - [ ] **Step 3: Ship** per "Shipping a batch".
@@ -2929,6 +3462,8 @@ git commit -m "Serialize Drive narrator switches and undo a failed one" -m "Co-A
   6. With the screen off: pause, then resume from the headset and from the lock screen.
   7. Revoke access at myaccount.google.com/permissions, then recover with Reconnect, with nothing lost: notes, positions and Offline badges are all still there.
   8. Update from the previous release, on both the Windows updater and the Android updater.
+  9. If Task 5.9 built a code branch (H1, H3 or H4): on Windows, with the speakers or headphones where the wait showed, narrate a synced Drive copy. Pause it for 2 minutes, press play, and time the wait to the first word with a phone stopwatch, as in Task 3.7 Step 1. Time a 5-second pause the same way. Pass: the 2-minute wait is within 0.5 s of the 5-second one, or under the limit the owner set when OKing the fix (OWNER-2).
+  10. If Task 5.9 built branch H3: leave narration paused on the laptop. The laptop still goes to sleep after its usual idle time.
 
   A failure here is a bug for this phase: report it with the step's number.
 
@@ -2986,6 +3521,7 @@ The test files are the ones named in R1 for the same module.
   - cached per scan by target ID.
   - Build `DriveMediaFile` from the target's `size`, `modifiedTime` and `md5Checksum`.
   - If the lookup fails, keep today's values and log a warning.
+  - If Task 3.6 was built, raise `DRIVE_SCANNER_VERSION` (`changes.ts`) by one in the same commit. Otherwise starts that only check keep the old sizes and versions for up to a day.
 - **Tests:** `scanner.test.ts`:
   - a shortcut to an EPUB gets the target's size and `modifiedTime`;
   - two shortcuts to one target cost one lookup;
@@ -3066,13 +3602,16 @@ Task 5.3 already added the stall timeout.
 
 ## Exit criteria (from the roadmap; all must be true before Phase 2)
 
-- Steps 1a to 1c are released (R1, R2, R5, plus R4's 1b items), and the unit and Rust tests run green in CI (Task 5.9 makes Rust a gate).
+- Steps 1a to 1c are released (R1, R2, R5, plus R4's 1b items), and the unit and Rust tests run green in CI (Task 5.10 makes Rust a gate).
 - Tests prove that Disconnect and "not a member" keep the Drive copies and `state.json` (Tasks 1.7, 1.8, 1.9).
 - An expired or revoked sign-in shows Reconnect on both devices and recovers without data loss (Tasks 1.2, 1.3, 1.5, 1.11; device test item 7).
 - The Google app is published, the keys are backed up, and the certificate pin is set (R0 items 4 and 5).
-- The phone runs 2.x, and the device test passed on both devices (Task 5.9).
+- The phone runs 2.x, and the device test passed on both devices (Task 5.10).
 - The 1.x removal is done as far as the owner approved it (Tasks 4.1, 4.7, 4.8, 4.9 and R4's owner actions; LEFT-24 is deferred).
 - The agent docs describe AudioRead (Task 0.1).
+- Added on 2026-12-14, if the owner OKs them:
+  - a start with no Vault change shows no scan banner (Task 3.6);
+  - if Task 5.9 built a code branch: narration resumes after a 2-minute pause within 0.5 s of a 5-second pause, or under the owner's limit (device test item 9).
 
 ## Coverage: every Phase 1 item
 
@@ -3094,11 +3633,13 @@ Task 5.3 already added the stall timeout.
 | VAULT-19 | Task 3.3 |
 | VAULT-11 | Task 3.4 |
 | UI-13 | Task 3.2 |
+| FEAT-19 (added 2026-12-14) | Task 3.6 |
+| OWNER-2 (added 2026-12-14) | Tasks 3.7 (measuring) and 5.9 (the fix); device test items 9 and 10 |
 | PLAT-05 | Task 4.0 (decision 6) |
 | LEFT-20 + PLAT-20 | Task 4.1 |
 | VAULT-17 + PLAT-04 | Task 4.2; decision 12 |
 | PLAT-06 | Task 4.3 |
-| PLAT-07 | Task 4.4; the gate in Task 5.9 |
+| PLAT-07 | Task 4.4; the gate in Task 5.10 |
 | PLAT-12 | Task 4.5 |
 | PLAT-01 | Task 4.6 |
 | LEFT-21 + PLAT-20 | Task 4.7 |
@@ -3114,7 +3655,7 @@ Task 5.3 already added the stall timeout.
 | AUDIO-05 | Task 5.6 |
 | AUDIO-06 | Task 5.7 |
 | AUDIO-12 | Task 5.8 |
-| Device test | Task 5.9 |
+| Device test | Task 5.10 |
 | VAULT-08 | Task 6.1 |
 | VAULT-18 | Task 6.2 |
 | VAULT-04 | Task 6.3 |
@@ -3140,6 +3681,8 @@ Task 5.3 already added the stall timeout.
 10. **VAULT-04 has no "Find the Vault again" button.** The automatic re-find runs on every scan, Rescan included.
 11. **VAULT-13 doesn't stream to a temporary file**; the doc marks that optional.
 12. **UI-08 locks the title and author of Drive books**, rather than keeping an override field.
+13. **FEAT-19 uses the changes list only as a trigger.** The roadmap says "apply only what changed". Instead, the plan runs the full scan whenever something relevant changed, so the full scan stays the only code that builds the shelf. A start with no change costs one request; a start with a change costs one full scan, as before. Members check only if Task 3.6's Step 1 shows that Drive reports their changes.
+14. **OWNER-2 is measured before it is fixed.** The app's page code adds nothing between Play and sound on Windows. The leading cause lies below it, in WebView2's media pipeline and the Drive fetch, and was inferred from Chromium's source, not observed. Task 3.7 adds a timing log, and Task 5.9 builds only the fix the evidence confirms, once the owner OKs it.
 
 ## Self-review (2026-12-13)
 
@@ -3153,19 +3696,24 @@ Task 5.3 already added the stall timeout.
   - `googleAccountRow`, `drivePickerConnectRow`, `initialEmail`;
   - `resolvePath`, `_resetDriveLaunchScan`, `cancelDriveScan`, `coverStampFor`, `keepPreviousSyncFiles`, `removeDriveCopies`, `clearCopyStamps`;
   - `LegacyCleanup.runOnce`, `GoogleSignInError`, `OwnClientReason`, `DriveTimeoutError`, `backOffDriveSync`.
-- **Review Focus:** each of the seven failure modes has a named test:
+- **Review Focus:** each of the seven failure modes has a named test, and so does the eighth, added with Task 3.6:
   1. Task 1.2's retryable cases;
   2. Task 1.7's store, recent-shelf and widget tests, with the grep check;
   3. Task 1.7's in-flight test;
   4. Task 1.13's order and fallback tests;
   5. Task 1.14's grep;
   6. Task 2.1's Windows guard;
-  7. Task 4.7's `cache/tts` versus `cache/tts-cache` test.
+  7. Task 4.7's `cache/tts` versus `cache/tts-cache` test;
+  8. Task 3.6's key, check-failure, partial-scan and daily-scan tests.
 - **Commands:** the commands marked Run in the table were run on this PC on 2026-12-13. The Gradle and Rust commands are NOT RUN, with the reason given.
+- **Added on 2026-12-14** (FEAT-19 and OWNER-2):
+  - new names: `getStartPageToken`, `listChanges`, `checkDriveChanges`, `isRelevantChange`, `sameWatchSet`, `loadDriveChanges`, `saveDriveChanges`, `DriveWatchSet`, `DriveChange`, `DriveChangesFile`, `DRIVE_CHANGES_PATH`, `DRIVE_SCANNER_VERSION`, `CHANGES_FOR_MEMBERS`, `FULL_SCAN_MAX_AGE_MS`, `mergeWatchSets`, `timing_line`, `first_bytes_line`, `finished_line`, `StreamEnd`, `error_kind`, `unreachable_line`, `answered_line`, `watchOf`, and the names in Task 5.9's branches;
+  - every code citation in Tasks 3.6, 3.7 and 5.9 was checked against the source at 3e1f269 on 2026-12-14, and again on 2026-12-17;
+  - the Drive API parameters were read in Google's reference on 2026-12-14. Task 3.6 names what the docs don't say, and how each gap is covered.
 
 ## Execution
 
-**The owner approves this plan first; no task starts before that.** Then choose one of these:
+**The owner approves this plan first; no task starts before that.** The owner approved it on 2026-12-14 and chose subagent-driven execution. Tasks 3.6, 3.7 and 5.9 still wait for the owner's OK, as the Status line at the top says. The two options were (the owner chose 1):
 
 1. **Subagent-driven (recommended).** One fresh subagent per task, with a review between tasks (superpowers:subagent-driven-development). Within a batch the tasks share files, so they run one after another, never in parallel.
 2. **Inline.** The tasks run in one session with checkpoints (superpowers:executing-plans).
