@@ -197,19 +197,25 @@ describe('DriveAudioClock', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('does not start the element when the clock was destroyed during the wait', async () => {
+  it('leaves play pending and the element silent when the clock was destroyed during the wait', async () => {
+    vi.useFakeTimers();
     let finishRegrant = () => {};
     const clock = new DriveAudioClock(
       () => new Promise<void>((resolve) => (finishRegrant = resolve)),
     );
     await clock.load(TRACK_URL, 0);
 
-    const playing = clock.play();
-    await settle();
+    let settled = false;
+    void clock.play().then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await vi.advanceTimersByTimeAsync(0);
     clock.destroy();
     finishRegrant();
-    await playing;
+    await vi.advanceTimersByTimeAsync(RENEW_WAIT_MS + 1);
 
+    expect(settled).toBe(false); // a caller of a closed clock keeps waiting, as on the emptied element
     expect(plays).toBe(0);
   });
 

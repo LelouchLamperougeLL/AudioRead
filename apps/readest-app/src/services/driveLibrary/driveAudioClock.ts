@@ -78,8 +78,11 @@ export class DriveAudioClock extends HtmlAudioClock {
     } finally {
       clearTimeout(timer);
     }
-    // Closed while the token was renewed: do not start a closed book.
-    if (this.#destroyed) return;
+    // Closed while the token was renewed: start nothing, and never settle. The
+    // controller does not check that it was shut down after `await play()`, so
+    // returning or throwing would run its playing-state, tick and onPlay code
+    // on a dead session (the emptied element's own play() never settled either).
+    if (this.#destroyed) return new Promise<void>(() => {});
     return super.play();
   }
 
