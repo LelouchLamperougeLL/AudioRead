@@ -65,7 +65,9 @@ export const describeDriveSyncOutcome = (
     case 'not-member':
       return {
         type: 'warning',
-        message: _('This Google account no longer has access to the shared library'),
+        message: _(
+          "This Google account is not on this build's Vault list. Your Drive books are hidden, not deleted.",
+        ),
       };
     case 'no-folder':
       return {

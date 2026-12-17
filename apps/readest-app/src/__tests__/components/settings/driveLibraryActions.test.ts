@@ -35,6 +35,14 @@ describe('describeDriveSyncOutcome', () => {
     });
   });
 
+  it('says the books are hidden, not deleted, for not-member', () => {
+    expect(describeDriveSyncOutcome(identity, { status: 'not-member' })).toEqual({
+      type: 'warning',
+      message:
+        "This Google account is not on this build's Vault list. Your Drive books are hidden, not deleted.",
+    });
+  });
+
   it('gives an error its kind as a short line', () => {
     expect(describeDriveSyncOutcome(identity, { status: 'error', kind: 'offline' })).toEqual({
       type: 'error',

@@ -270,13 +270,33 @@ describe('Drive library service', () => {
     expect(scanDriveLibrary).not.toHaveBeenCalled();
   });
 
-  test('a removed member loses the Drive shelf (not-member)', async () => {
-    const local = book('n1');
-    useLibraryStore.getState().setLibrary([local, stub('f1')]);
+  test('a removed member keeps every Drive record and file; only the shelf is hidden', async () => {
     vi.mocked(isVaultMembershipCurrent).mockResolvedValue(false);
-    expect(await syncDriveLibrary(fake.appService)).toEqual({ status: 'not-member' });
-    expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
+    const local = book('n1');
+    const live = stub('f0');
+    const copy = book('c1', { driveBook: driveBookHash('f0') });
+    useLibraryStore.getState().setLibrary([local, live, copy]);
+    fake.files.set(fake.key('n1/n1.epub', 'Books'), 'x');
+    fake.files.set(fake.key(`${live.hash}/cover.png`, 'Books'), 'x');
+    fake.files.set(fake.key(`${copy.hash}/copy.epub`, 'Books'), 'x');
+    const files = [...fake.files.keys()];
+    expect(files.length).toBeGreaterThan(0);
+
+    const outcome = await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(outcome).toEqual({ status: 'not-member' });
+    expect(useLibraryStore.getState().library).toHaveLength(3);
+    expect([...fake.files.keys()]).toEqual(files);
+    expect(h.state.settings.googleDrive?.['libraryHidden']).toBe('not-member');
     expect(scanDriveLibrary).not.toHaveBeenCalled();
+  });
+
+  test('a member again gets the shelf back on the next scan', async () => {
+    h.state.settings.googleDrive = { ...h.state.settings.googleDrive, libraryHidden: 'not-member' };
+    vi.mocked(isVaultMembershipCurrent).mockResolvedValue(true);
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([coveredBook()]));
+    await syncDriveLibrary(fake.appService, { force: true });
+    expect(h.state.settings.googleDrive?.['libraryHidden']).toBeUndefined();
   });
 
   test('an expired sign-in during the scan ends as needs-reconnect with a short reason', async () => {

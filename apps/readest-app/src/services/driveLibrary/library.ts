@@ -297,9 +297,12 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
   if (connection.needsReconnect) return finish({ status: 'needs-reconnect' });
   if (!connection.driveReadonly) return finish({ status: 'needs-drive-access' });
   if (!(await isVaultMembershipCurrent())) {
-    await removeDriveLibrary(appService);
+    // Never delete on a membership change: a release whose list misses an
+    // address must not cost that person their Drive data (VAULT-M1).
+    await hideDriveLibrary('not-member');
     return finish({ status: 'not-member' });
   }
+  await showDriveLibrary();
   const folder = useSettingsStore.getState().settings.googleDrive?.library;
   if (!folder?.folderId) return finish({ status: 'no-folder' });
   if (!force && folder.lastScanAt && Date.now() - folder.lastScanAt < AUTO_RESCAN_MS) {
