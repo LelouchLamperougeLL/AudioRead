@@ -47,31 +47,33 @@ const loadFile = async (appService: AppService): Promise<DriveStateFile> =>
     books: {},
   };
 
-// Read-modify-write runs one at a time, so the player's position saves and the
-// picker's edition choice never drop each other.
+// Every access runs one at a time, so the player's position saves and the
+// picker's edition choice never drop each other. Reads queue too: loadFile can
+// write a recovery copy, which must not land after a newer save.
 let pending: Promise<unknown> = Promise.resolve();
+
+const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+  const run = pending.then(task);
+  pending = run.catch(() => {});
+  return run;
+};
 
 const updateBookState = (
   appService: AppService,
   stubHash: string,
   change: (state: DriveBookState) => DriveBookState,
-): Promise<void> => {
-  const run = pending.then(async () => {
+): Promise<void> =>
+  enqueue(async () => {
     const file = await loadFile(appService);
     file.books[stubHash] = change(file.books[stubHash] ?? {});
     await writeJsonFile(appTextStore(appService), DRIVE_STATE_PATH, file);
   });
-  pending = run.catch(() => {});
-  return run;
-};
 
 /** Every Drive book's state, keyed by stub hash. */
-export const loadDriveBookStates = async (
+export const loadDriveBookStates = (
   appService: AppService,
-): Promise<Record<string, DriveBookState>> => {
-  await pending;
-  return (await loadFile(appService)).books;
-};
+): Promise<Record<string, DriveBookState>> =>
+  enqueue(async () => (await loadFile(appService)).books);
 
 export const getDriveBookState = async (
   appService: AppService,

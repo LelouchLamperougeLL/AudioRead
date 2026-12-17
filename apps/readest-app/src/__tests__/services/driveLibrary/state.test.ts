@@ -67,6 +67,33 @@ describe('Drive library state', () => {
     });
   });
 
+  test('a read recovering a damaged state.json cannot undo an overlapping save', async () => {
+    const fake = createFakeAppService();
+    const state = await import('@/services/driveLibrary/state');
+    await state.saveAudioPosition(fake.appService, 'a', 'm', { positionSec: 1, durationSec: 10 });
+    fake.files.set(fake.key('drive-library/state.json', 'Settings'), '{"version":1,"bo');
+    // The read's recovery write is slow to land.
+    const writeFile = fake.appService.writeFile.bind(fake.appService);
+    let slowed = false;
+    fake.appService.writeFile = async (path, base, content) => {
+      if (path === 'drive-library/state.json' && !slowed) {
+        slowed = true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await writeFile(path, base, content);
+    };
+
+    await Promise.all([
+      state.getAudioPosition(fake.appService, 'a', 'm'),
+      state.saveAudioPosition(fake.appService, 'b', 'm', { positionSec: 2, durationSec: 20 }),
+    ]);
+
+    expect(slowed).toBe(true);
+    expect(await state.getAudioPosition(fake.appService, 'b', 'm')).toMatchObject({
+      positionSec: 2,
+    });
+  });
+
   test('concurrent writes do not lose each other', async () => {
     const fake = createFakeAppService();
     const state = await import('@/services/driveLibrary/state');

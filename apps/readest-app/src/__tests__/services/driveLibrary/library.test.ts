@@ -578,6 +578,8 @@ describe('Drive library service', () => {
     fake.files.set(fake.key(`${copy.hash}/copy.epub`, 'Books'), 'x');
     await saveScanCache(appTextStore(fake.appService), cacheOf(scanOf([])));
     await setLastEdition(fake.appService, live.hash, { kind: 'epub', key: 'e1' });
+    fake.files.set(fake.key('drive-library/scan.json.corrupt', 'Settings'), '{');
+    fake.files.set(fake.key('drive-library/state.json.corrupt', 'Settings'), '{');
 
     await removeDriveLibrary(fake.appService);
     expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
