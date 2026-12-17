@@ -19,7 +19,8 @@
   3. Progress sync between laptop and phone.
   4. Cleanup of Readest leftovers.
   5. Library and listening extras.
-- **Decisions needed from you:** approve this design, the park list, deleting the 1.x GitHub releases and tags, the phone's current version, the "Needs your OK" UI items, how releases are promoted, and which APKs to build. The full list is in section 11.
+  - Later: the Player UI makeover (FEAT-17 and UI-19); you decide when.
+- **Decisions needed from you:** approve this design, PLAT-25 on the park list, deleting the 1.x GitHub releases and tags, the phone's current version, the "Needs your OK" UI items, how releases are promoted, and which APKs to build. The full list is in section 11.
 
 ## Before you do anything
 
@@ -63,9 +64,9 @@ You answered the open items and reported one more problem. Your words are quoted
    - It goes next to OWNER-1 (the scan on every start), so that scan costs little: the app asks Drive only what changed since the changes token it stored.
    - The full scan stays the fallback when Drive rejects the stored token.
 2. **New problem, OWNER-2 (Phase 1, smoothness):** "one more thing the paragraph reading and narration, it works well and sync with audio but when i pause the audio it take time to play where in normal play , it dont take that much time".
-   - Read-along stays in sync, but pressing play after a pause takes noticeably long to start. Continuous play has no delay.
+   - Read-along stays in sync, but pressing play after a pause takes noticeably longer to start than normal play.
    - You saw it on Windows. Read-along doesn't play on Android yet (AUDIO-01).
-   - The cause is found in the code before the fix is planned, and nothing changes until you approve the plan. The Phase 1 plan records the evidence.
+   - The code is read before a fix is planned, and nothing changes until you approve it. What the reading found is under "On 2026-12-14" below.
 3. **Parked:**
    - Translations: "for now Translations are not important all my books are in English, can do this later."
    - Android Auto (FEAT-13): "also can wait."
@@ -75,7 +76,14 @@ You answered the open items and reported one more problem. Your words are quoted
    - The player touch targets (UI-19): "Player touch targets: this only be done after you make multiple UI change version and show them together how they will look after brainstorming with superpowers and UI skills, plugins and connectors."
    - Until that brainstorm and your pick, Phase 1 keeps the rule that the native player UI doesn't change without your OK.
    - Sound (Phase 2) also changes the player, so the brainstorm fits best before Phase 2 or together with it. You decide the timing.
-6. **Still undecided:** the in-app aligner (FEAT-21) and the HTTP limits (PLAT-25). You asked for explanations first, and both stay parked until you decide.
+6. **Still undecided:** the in-app aligner (FEAT-21) and the HTTP limits (PLAT-25). You asked for explanations first, and both stay parked until you decide. You chose the aligner's path on 2026-12-14 (below).
+
+### On 2026-12-14
+
+1. **The Phase 1 plan** (`docs/superpowers/plans/2026-12-13-phase1-stabilize.md`): you approved it, built by subagents. FEAT-19 and OWNER-2 were added to it afterwards, and each waits for your OK before it starts.
+2. **The pause delay (OWNER-2):** the code was read. On Windows the reader's own code adds no step between your Play press and the sound, so the wait comes from further down: the WebView's media player, the Drive download (through the app's small local relay), or the audio output. Which one isn't confirmed yet. Your stopwatch timings and a timing log decide which fix is built (plan Tasks 3.7 and 5.9), and the fix waits for your OK. You can do the timings now: the plan's Task 3.7, Step 1 lists them.
+3. **The aligner (FEAT-21):** you chose automatic aligning on the laptop, timing one book first. FEAT-21 becomes "align automatically on the laptop", and no code goes into the app for it. The research is in `D:\@Projects\AudioRead-notes\aligner-research-2026-12-13.md`, outside the repo. The timing run is done separately, with no app code.
+4. **Still undecided:** the HTTP limits (PLAT-25), which stay parked.
 
 ## 1. What you asked for
 
@@ -108,7 +116,7 @@ On 2026-12-12 you wrote:
 - **You chose "Keep the secret list (Recommended)".** Publish the Google app so sign-ins stop expiring. A member change means: edit the VAULT_ALLOWLIST secret, then run the release workflow.
 - Note from the review (PLAT-16): a new member also needs the Vault folder shared with them in Drive, because Drive sharing, not the list, controls access.
 - **You chose "AudioRead folder in Drive (Recommended)".** Small progress files go in My Drive > AudioRead. They are created with the limited drive.file access the app already has. drive.file is a Google permission that lets an app see only the files it created itself.
-- **Not decided yet:** what to park. Section 10 proposes a list, and the decision is yours.
+- **What to park:** you answered on 2026-12-13 and 2026-12-14, except PLAT-25 (section 10).
 
 ## 3. Approaches considered
 
@@ -1087,9 +1095,9 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
 | FEAT-18 | low | Time left at the current speed | 5 | S | yes |
 | FEAT-13 | low | Android Auto with Vault books | Parked | L | no |
 | FEAT-17 | low | Waveform and cover-colour player | Player UI makeover | M | yes |
-| FEAT-19 | low | Faster rescans with Drive's changes list | 1 | M | no |
+| FEAT-19 | high | Faster rescans with Drive's changes list | 1 | M | no |
 | FEAT-20 | low | Daily reading/listening goal | 5 | S-M | no |
-| FEAT-21 | low | Align books from inside AudioRead | Parked | L | no |
+| FEAT-21 | low | Align books automatically on the laptop | Laptop, no app code | S-M | no |
 
 **FEAT-02: Remember playback speed** (high value, confirmed; 1.x had this)
 - What's missing: the speed you pick in /player is never saved. Every Vault audiobook opens at 1.0x, and different narrators can't keep different speeds.
@@ -1205,20 +1213,26 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
 - Fix: draw the waveform from the effects chain's output, and tint from the cover's main colour. Switch both off for e-ink and reduced motion.
 - Depends on: Phase 2. Moved to the Player UI makeover (section 9) by your answer of 2026-12-13, effort M.
 
-**FEAT-19: Faster rescans with Drive's changes list** (low value, confirmed, known)
+**FEAT-19: Faster rescans with Drive's changes list** (high value, raised from low by your answer of 2026-12-13; confirmed, known)
 - What's missing: every rescan walks the whole Vault.
 - Where: `src/services/driveLibrary/driveApi.ts:122-139`.
-- Fix: store Drive's changes token, apply only what changed, and do a full scan when the token is rejected.
+- Fix (first idea): store Drive's changes token, apply only what changed, and do a full scan when the token is rejected. The plan does it more simply: see "How the plan does it" below.
 - In Phase 1 by your answer of 2026-12-13 ("Drive changes list: this is important"), next to OWNER-1, so the scan on every start costs little. Effort M.
+- How the plan does it (Task 3.6): before each automatic scan, the app asks Drive whether anything in the Vault changed. If nothing did, it skips the scan. If anything in the Vault changed, the full scan runs, as now, so the full scan stays the only code that changes your shelf. A full scan still runs at least once a day, and whenever you press Rescan. A member's device, and any device when the Vault is in a shared drive, still scans at every start, unless the member test in the plan (Task 3.6, Step 1) passes.
 
 **FEAT-20: Daily reading/listening goal** (low value, partly)
 - What's missing: streaks already exist (`src/services/statistics/readingStats.ts` getStreaks; `ReadingStatsDialog.tsx:325-328`). Only a minutes-per-day goal is missing.
 - Depends on: FEAT-10. In Phase 5 by your answer of 2026-12-13, effort S-M.
 
-**FEAT-21: Align books from inside AudioRead** (low value, partly)
-- What's missing: read-along exists only for books you aligned on the laptop. `apps/readest-app/docs/read-along-narration.md` already explains the Storyteller process. A real in-app aligner would need speech recognition and hours per book.
-- Cheap part: a "Not synced – how to add" hint in the narrator list.
-- Parked until you decide, effort L.
+**FEAT-21: Align books automatically on the laptop** (low value, partly)
+- What's missing: read-along exists only for books you aligned on the laptop. `apps/readest-app/docs/read-along-narration.md` already explains the Storyteller process. Aligning (forced alignment) is easier than speech recognition: the text is known, so the tool only finds where each sentence sits in the audio. The research estimates 20-60 minutes per 12-hour book on the laptop, not yet measured.
+- Cheap part: a "Not synced – how to add" hint in the narrator list. It is optional app code, so it needs your OK.
+- Decided on 2026-12-14: you chose automatic aligning on the laptop, timing one book first. No code goes into the app for it. The steps, from the aligner research (outside the repo):
+  1. Time one 10-15 hour book with your usual command, once on the laptop's GPU and once on its CPU, and note memory use and heat.
+  2. A scheduled task on the laptop finds Vault books without `Sync/` files, aligns them overnight at low priority, and saves the results into the Vault.
+  3. An "Align this book" button on Windows stays possible later, if you want one.
+- To confirm first, from the research: the exact stalign command you use, whether Google Drive for desktop syncs the Vault folder on the laptop, and whether the laptop can stay on overnight.
+- Effort S-M, on the laptop.
 
 ## 8. Removing AudioRead 1.x
 
@@ -1319,6 +1333,12 @@ The reviews suggested other phases for a few items; the changes are explained in
 - VAULT-16
 - VAULT-06
 
+**Library freshness** (added on 2026-12-13; it ships after step 1a)
+- OWNER-1
+- VAULT-19
+- FEAT-19 (waits for your OK)
+- OWNER-2, part 1: a timing log that helps find the cause (waits for your OK)
+
 **Step 1b: repo and release safety**
 - LEFT-01 + PLAT-24
 - PLAT-23
@@ -1339,6 +1359,7 @@ The reviews suggested other phases for a few items; the changes are explained in
 - AUDIO-05
 - AUDIO-06
 - AUDIO-12
+- OWNER-2, part 2: the fix that your timings and the log confirm (waits for your OK)
 
 **Device test, on Windows and the phone**
 - Google sign-in (a Custom Tab on Android).
@@ -1346,7 +1367,7 @@ The reviews suggested other phases for a few items; the changes are explained in
 - Download an EPUB and reopen it offline.
 - Stream an audiobook in /player.
 - Narrate a synced Drive copy in the reader.
-- Pause that narration for a minute, then press play: it starts about as quickly as continuous play does (OWNER-2).
+- If the OWNER-2 fix changed code: on Windows, with the speakers or headphones where the wait showed, pause that narration for 2 minutes, then press play. Time the wait to the first word with a phone stopwatch, and time a 5-second pause the same way. It passes if the 2-minute wait is within half a second of the 5-second one, or under the limit you set when you OK the fix.
 - With the screen off: pause, then resume from the headset and the lock screen.
 - Revoke access at myaccount.google.com/permissions, then recover with Reconnect, with nothing lost.
 - Update from the previous release, on both the Windows updater and the Android updater.
@@ -1382,6 +1403,7 @@ The reviews suggested other phases for a few items; the changes are explained in
 - The phone runs 2.x, and the device test passed on both devices.
 - The 1.x removal is done as far as you approved it.
 - The agent docs describe AudioRead.
+- If you OK them: a start with no Vault change shows no scan banner (FEAT-19); and, if the OWNER-2 fix changed code, narration resumes after a 2-minute pause within half a second of a 5-second pause, or under the limit you set (OWNER-2).
 
 ### Phase 2: Sound
 
@@ -1525,7 +1547,7 @@ You decide. Each line says what parking costs. Lines your answers of 2026-12-13 
 - **Waveform and cover-colour player (FEAT-17):** moved to the Player UI makeover (section 9).
 - **Drive changes list (FEAT-19):** moved into Phase 1.
 - **Daily goal (FEAT-20):** moved to Phase 5.
-- **In-app aligner (FEAT-21):** read-along only for books you align on the laptop. The cheap "how to add" hint can still ship. **Still undecided:** parked until you decide.
+- **In-app aligner (FEAT-21):** read-along only for books you align on the laptop. The "how to add" hint in the narrator list is optional app code and needs your OK. **Decided on 2026-12-14:** no in-app aligner; the laptop aligns new books automatically (see FEAT-21).
 - **Plain-HTTP limits on Android (PLAT-25):** http requests stay allowed, a small risk. **Still undecided:** parked until you decide.
 - **Player touch targets (UI-19):** moved to the Player UI makeover (section 9).
 - **Local M4B/MP3 library (FEAT-14), candidate:** audiobooks outside the Vault can only be attached to an EPUB.
@@ -1534,7 +1556,7 @@ You decide. Each line says what parking costs. Lines your answers of 2026-12-13 
 ## 11. Decisions needed from you
 
 1. **This design.** Approve it, or tell us what to change.
-2. **The park list** (section 10). Which items to park, and whether to park the two candidates. Answered on 2026-12-13, except FEAT-21 and PLAT-25.
+2. **The park list** (section 10). Which items to park, and whether to park the two candidates. Answered on 2026-12-13 and 2026-12-14, except PLAT-25.
 3. **1.x on GitHub.** Delete the 1.x GitHub releases and tags v1.0.0 to v1.5.1, keeping tag v1.5.2? This is public and can't be undone.
 4. **The phone.** Its current AudioRead version (1.5.2 or 2.0.x), and whether AudioRead Test is installed. This decides the phone cleanup in section 8.
 5. **Data on Disconnect and "not a member"** (VAULT-03, VAULT-M1, UI-07). Approve the rule "Drive data is never deleted without an explicit, confirmed action". Disconnect and "not a member" hide the Drive shelf and keep the data; Delete on a Vault book becomes "Hide from library".
