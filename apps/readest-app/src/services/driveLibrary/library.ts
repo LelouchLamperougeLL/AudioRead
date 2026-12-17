@@ -320,12 +320,17 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
     } catch (error) {
       signal.throwIfAborted();
       // The root or the token failed: the shelf is left exactly as it was.
-      // Log the diagnosis, show only the kind; a Drive body is for the log alone.
-      console.warn(
-        '[drive-library] scan failed',
-        error,
-        error instanceof DriveApiError ? error.detail : undefined,
-      );
+      // A Drive response body can name the Vault folder: log plain strings only, never
+      // the DriveApiError object (devtools expands its `detail`).
+      if (error instanceof DriveApiError) {
+        console.warn(
+          '[drive-library] scan failed',
+          error.message,
+          ...(error.rateLimited ? ['rateLimited'] : []),
+        );
+      } else {
+        console.warn('[drive-library] scan failed', error);
+      }
       return finish(await scanFailed(error));
     }
     const textStore = appTextStore(appService);

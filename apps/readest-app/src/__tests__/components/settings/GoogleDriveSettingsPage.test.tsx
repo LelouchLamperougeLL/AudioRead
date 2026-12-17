@@ -164,6 +164,16 @@ describe('Google Drive settings page', () => {
     expect(screen.getByText(/Scanning/).textContent).toContain('7');
   });
 
+  it('shows the generic line for a raw error text saved by an older build', () => {
+    setGoogleDrive({
+      accountLabel: 'reader@gmail.com',
+      library: { folderId: 'f1', folderName: 'Audiobooks', lastScanError: 'Quota exceeded' },
+    });
+    render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+    expect(screen.getByText('Google Drive scan failed. Try again later.')).toBeTruthy();
+    expect(screen.queryByText(/Quota exceeded/)).toBeNull();
+  });
+
   it('Disconnect forgets the Google connection and removes the Drive library', async () => {
     setGoogleDrive({
       enabled: true,

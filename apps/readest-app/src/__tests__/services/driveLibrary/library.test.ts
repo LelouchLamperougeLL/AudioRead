@@ -297,6 +297,23 @@ describe('Drive library service', () => {
     expect(libraryState()['lastScanError']).toBe('drive-error');
   });
 
+  test('the scan-failed log never carries the Drive response body or the error object', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      vi.mocked(scanDriveLibrary).mockRejectedValue(
+        new DriveApiError(404, 'Drive list failed (404)', {
+          detail: '{"error":{"code":404,"message":"File not found: SENTINEL_FOLDER_ID."}}',
+        }),
+      );
+      await syncDriveLibrary(fake.appService, { force: true });
+      expect(warn).toHaveBeenCalled();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('SENTINEL_FOLDER_ID');
+      expect(warn.mock.calls.flat().some((arg) => arg instanceof DriveApiError)).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test('a scan with failed folders saves "partial"', async () => {
     vi.mocked(scanDriveLibrary).mockResolvedValue({
       ...scanOf([coveredBook()]),
