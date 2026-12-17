@@ -10,6 +10,7 @@ import {
   setBookshelfWidgetCatalog,
   updateBookshelfWidget,
 } from '@/utils/bridge';
+import { isDriveRecord } from '@/utils/drive';
 import { joinScannedPath } from '@/utils/path';
 import { coalesceAsync } from '@/utils/coalesceAsync';
 import type {
@@ -198,7 +199,9 @@ const refreshBookshelfWidgetImpl = async (
   playback?: BookshelfWidgetPlayback,
 ): Promise<void> => {
   if (!appService.isMobileApp) return;
-  const library = useLibraryStore.getState().library;
+  const { library: fullLibrary, driveShelfHidden } = useLibraryStore.getState();
+  // A hidden Drive shelf hides its books and copies here too; the records stay in the library.
+  const library = driveShelfHidden ? fullLibrary.filter((b) => !isDriveRecord(b)) : fullLibrary;
   const { settings } = useSettingsStore.getState();
 
   let targets: BookshelfWidgetInstance[];

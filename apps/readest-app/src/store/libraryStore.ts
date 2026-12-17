@@ -4,7 +4,7 @@ import { EnvConfigType, isTauriAppPlatform } from '@/services/environment';
 import { BOOK_UNGROUPED_NAME } from '@/services/constants';
 import { md5Fingerprint } from '@/utils/md5';
 import { isMainAppWindow } from '@/utils/window';
-import { isOffShelfDriveRecord } from '@/utils/drive';
+import { isDriveRecord, isOffShelfDriveRecord } from '@/utils/drive';
 
 /** Shown on shelves and listers: not deleted, not a hidden Drive EPUB copy, not a Drive book on a hidden Drive shelf. */
 const isShelfVisible = (book: Book, driveShelfHidden: boolean): boolean =>
@@ -102,11 +102,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setIsPullingLibrary: (pulling: boolean) => set({ isPullingLibrary: pulling }),
   setSyncProgress: (progress: number) => set({ syncProgress: progress }),
   getVisibleLibrary: () => get().visibleLibrary,
-  setDriveShelfHidden: (hidden) =>
+  setDriveShelfHidden: (hidden) => {
     set((s) => ({
       driveShelfHidden: hidden,
       visibleLibrary: s.library.filter((b) => isShelfVisible(b, hidden)),
-    })),
+    }));
+    // Group names that only hidden Drive books carry leave the group list too.
+    get().refreshGroups();
+  },
   getBookByHash: (hash: string) => {
     const { library, hashIndex } = get();
     const idx = hashIndex.get(hash);
@@ -254,10 +257,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   refreshGroups: () => {
-    const { library } = get();
+    const { library, driveShelfHidden } = get();
     const groups: Record<string, string> = {};
 
     library.forEach((book) => {
+      if (driveShelfHidden && isDriveRecord(book)) return;
       if (book.groupName && book.groupName !== BOOK_UNGROUPED_NAME && !book.deletedAt) {
         groups[md5Fingerprint(book.groupName)] = book.groupName;
         let nextSlashIndex = book.groupName.indexOf('/', 0);

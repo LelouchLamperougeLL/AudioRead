@@ -33,13 +33,29 @@ describe('installDriveShelfSync', () => {
   });
 
   test('installing twice subscribes once', () => {
-    uninstall = installDriveShelfSync();
-    installDriveShelfSync();
-    const setter = vi.spyOn(useLibraryStore.getState(), 'setDriveShelfHidden');
+    // Zustand notifies synchronously and the second listener would find the flag already
+    // set, so the setter count cannot tell one subscription from two: count subscribe calls.
+    const subscribe = vi.spyOn(useSettingsStore, 'subscribe');
+    try {
+      uninstall = installDriveShelfSync();
+      installDriveShelfSync();
+      expect(subscribe).toHaveBeenCalledTimes(1);
 
-    useSettingsStore.getState().setSettings(withDrive({ libraryHidden: 'not-member' }));
+      useSettingsStore.getState().setSettings(withDrive({ libraryHidden: 'not-member' }));
+      expect(useLibraryStore.getState().driveShelfHidden).toBe(true);
+    } finally {
+      subscribe.mockRestore();
+    }
+  });
 
-    expect(setter).toHaveBeenCalledTimes(1);
-    expect(useLibraryStore.getState().driveShelfHidden).toBe(true);
+  test('the returned function unsubscribes, so a later install subscribes again', () => {
+    const subscribe = vi.spyOn(useSettingsStore, 'subscribe');
+    try {
+      installDriveShelfSync()();
+      uninstall = installDriveShelfSync();
+      expect(subscribe).toHaveBeenCalledTimes(2);
+    } finally {
+      subscribe.mockRestore();
+    }
   });
 });

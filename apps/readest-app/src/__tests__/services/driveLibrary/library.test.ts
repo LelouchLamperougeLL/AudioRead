@@ -656,6 +656,7 @@ describe('Drive library service', () => {
 
     expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1', stub('f0').hash]);
     expect(fake.saved).toHaveLength(saves);
+    expect([...fake.files.keys()]).toEqual([]);
     expect(libraryState()['lastScanAt']).toBeUndefined();
     expect(libraryState()['lastScanError']).toBeUndefined();
     expect(result).toEqual({ status: 'cancelled' });

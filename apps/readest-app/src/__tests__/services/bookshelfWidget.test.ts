@@ -24,6 +24,7 @@ import type { BookshelfWidgetInstance } from '@/utils/bridge';
 const state = vi.hoisted(() => ({
   library: [] as Book[],
   settings: {} as Partial<SystemSettings>,
+  driveShelfHidden: false,
 }));
 
 vi.mock('@/utils/bridge', () => ({
@@ -32,7 +33,9 @@ vi.mock('@/utils/bridge', () => ({
   setBookshelfWidgetCatalog: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@/store/libraryStore', () => ({
-  useLibraryStore: { getState: () => ({ library: state.library }) },
+  useLibraryStore: {
+    getState: () => ({ library: state.library, driveShelfHidden: state.driveShelfHidden }),
+  },
 }));
 vi.mock('@/store/settingsStore', () => ({
   useSettingsStore: { getState: () => ({ settings: state.settings }) },
@@ -237,6 +240,7 @@ describe('refreshBookshelfWidget', () => {
     base += 10;
     state.library = [reading('r1', 1), reading('r2', 2)];
     state.settings = settingsWith(sciFi);
+    state.driveShelfHidden = false;
     const bridge = await import('@/utils/bridge');
     vi.mocked(bridge.updateBookshelfWidget).mockClear();
     vi.mocked(bridge.getBookshelfWidgetInstances).mockClear();
@@ -290,6 +294,26 @@ describe('refreshBookshelfWidget', () => {
       [base + 1, RECENT_BOOKSHELF_ID, ['r1']],
       [base + 2, sciFi.id, ['s1']],
     ]);
+  });
+
+  it.each([
+    [false, ['copy', 'drive', 'r2']],
+    [true, ['r2', 'r1']],
+  ])('Android: with the Drive shelf hidden=%s, publishes %j', async (hidden, expected) => {
+    const bridge = await import('@/utils/bridge');
+    state.driveShelfHidden = hidden;
+    state.library = [
+      reading('r1', 1),
+      reading('r2', 2),
+      { ...reading('drive', 3), format: 'GDRIVE' } as Book,
+      { ...reading('copy', 4), driveBook: 'drive' } as Book,
+    ];
+    vi.mocked(bridge.getBookshelfWidgetInstances).mockResolvedValueOnce({
+      instances: [instance(1)],
+    });
+    await refreshBookshelfWidget(appService, _);
+    const request = vi.mocked(bridge.updateBookshelfWidget).mock.lastCall![0];
+    expect(hashesOf(request.items)).toEqual(expected);
   });
 
   it('Android: skips an unchanged snapshot, but retries one that had failed tiles', async () => {
