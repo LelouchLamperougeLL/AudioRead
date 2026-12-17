@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   setSecureItem: vi.fn(),
   clearSecureItem: vi.fn(),
   resetFileSyncProviderCache: vi.fn(),
+  hideDriveLibrary: vi.fn(async (_reason: string) => {}),
 }));
 
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: h.tauriFetch }));
@@ -43,6 +44,7 @@ vi.mock('@/store/settingsStore', () => ({
 vi.mock('@/services/sync/file/providerRegistry', () => ({
   resetFileSyncProviderCache: h.resetFileSyncProviderCache,
 }));
+vi.mock('@/services/driveLibrary/library', () => ({ hideDriveLibrary: h.hideDriveLibrary }));
 const desktop = vi.hoisted(() => ({ runOAuth: vi.fn(), runLoopback: vi.fn() }));
 vi.mock('@/services/sync/providers/oauth/oauthDesktop', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/sync/providers/oauth/oauthDesktop')>()),
@@ -118,7 +120,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /** Fake Drive + revoke endpoint. */
 const makeFetch = (
-  opts: { vaultStatus?: number; aboutEmail?: string; children?: DriveFile[] } = {},
+  opts: {
+    vaultStatus?: number;
+    aboutEmail?: string;
+    children?: DriveFile[];
+    /** The folder listing fails with this status and body. */
+    listFailure?: { status: number; body: unknown };
+  } = {},
 ) =>
   vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === REVOKE_URL) return new Response('', { status: 200 });
@@ -129,6 +137,7 @@ const makeFetch = (
         : json({ id: VAULT_ID, name: 'The Vault', mimeType: FOLDER });
     }
     if (pathname === '/drive/v3/files') {
+      if (opts.listFailure) return json(opts.listFailure.body, opts.listFailure.status);
       return json({ files: opts.children ?? [{ id: 'AB', name: 'Audiobooks', mimeType: FOLDER }] });
     }
     if (pathname === '/drive/v3/about') return json({ user: { emailAddress: opts.aboutEmail } });
@@ -1107,6 +1116,38 @@ describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
     expect(getGoogleAuth()).not.toBe(before);
     expect(h.settings.googleDrive['accountLabel']).toBeUndefined();
     expect(h.settings.googleDrive['library']).toBeUndefined();
+    expect(h.hideDriveLibrary).toHaveBeenCalledWith('disconnected');
+  });
+
+  test('a rate-limited Vault check keeps the stored grant and the shelf', async () => {
+    stored = { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE };
+    h.settings = {
+      googleDrive: {
+        enabled: true,
+        accountLabel: MEMBER,
+        library: { folderId: 'AB', folderName: 'Audiobooks' },
+      },
+    };
+    h.tauriFetch.mockImplementation(
+      makeFetch({
+        listFailure: {
+          status: 403,
+          body: {
+            error: { status: 'RESOURCE_EXHAUSTED', errors: [{ reason: 'rateLimitExceeded' }] },
+          },
+        },
+      }),
+    );
+    desktop.runOAuth.mockResolvedValueOnce(step1(MEMBER)).mockResolvedValueOnce(step2(MEMBER));
+
+    await expect(runGoogleConnect({ intent: 'library', email: MEMBER })).rejects.toMatchObject({
+      status: 403,
+      rateLimited: true,
+    });
+    expect(stored).toEqual({ refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE });
+    expect(h.settings.googleDrive['accountLabel']).toBe(MEMBER);
+    expect(h.settings.googleDrive['library']).toEqual({ folderId: 'AB', folderName: 'Audiobooks' });
+    expect(h.hideDriveLibrary).not.toHaveBeenCalled();
   });
 
   test('a refresh in flight on the old token source cannot write over a new connection', async () => {

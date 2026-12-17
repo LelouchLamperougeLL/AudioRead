@@ -106,6 +106,27 @@ describe('checkVaultAccess', () => {
     });
   });
 
+  test('a rate-limited 403 is rethrown, not reported as unreachable', async () => {
+    const limited = new DriveApiError(403, 'Drive list failed (403)', { rateLimited: true });
+    const api = {
+      getFile: vi.fn(async () => folder('VAULT', 'The Vault')),
+      listChildren: vi.fn(async () => {
+        throw limited;
+      }),
+    };
+    await expect(checkVaultAccess(api, 'VAULT')).rejects.toBe(limited);
+  });
+
+  test('a plain 403 is still unreachable', async () => {
+    const api = {
+      getFile: vi.fn(async () => folder('VAULT', 'The Vault')),
+      listChildren: vi.fn(async () => {
+        throw new DriveApiError(403, 'Drive list failed (403)', { rateLimited: false });
+      }),
+    };
+    expect(await checkVaultAccess(api, 'VAULT')).toEqual({ ok: false, reason: 'unreachable' });
+  });
+
   test.each([undefined, '', '   '])('vault id %j → not-configured, no Drive call', async (id) => {
     const api = fakeApi({}, {});
     expect(await checkVaultAccess(api, id)).toEqual({ ok: false, reason: 'not-configured' });

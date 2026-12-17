@@ -39,7 +39,8 @@ export const checkVaultAccess = async (
     if (!library) return { ok: false, reason: 'no-audiobooks' };
     return { ok: true, libraryRoot: { folderId: effectiveId(library), folderName: library.name } };
   } catch (e) {
-    if (e instanceof DriveApiError && (e.status === 403 || e.status === 404)) {
+    // A rate limit is temporary: rethrow it so the caller keeps the grant (VAULT-16).
+    if (e instanceof DriveApiError && !e.rateLimited && (e.status === 403 || e.status === 404)) {
       return { ok: false, reason: 'unreachable' };
     }
     throw e;

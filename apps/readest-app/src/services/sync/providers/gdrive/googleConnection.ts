@@ -551,6 +551,9 @@ export const runGoogleConnect = async (
     // A gate outcome revoked the grant, and the stored connection with it.
     await resetGoogleAuth();
     await saveGoogleDriveSettings({ accountLabel: undefined, library: undefined });
+    // Lazy: library.ts imports this module, so a static import would be a cycle.
+    const { hideDriveLibrary } = await import('@/services/driveLibrary/library');
+    await hideDriveLibrary('disconnected');
   }
   return result;
 };
