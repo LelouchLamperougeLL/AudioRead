@@ -4,6 +4,7 @@ import type { AppService } from '@/types/system';
 
 vi.mock('@/services/driveLibrary/library', () => ({ syncDriveLibrary: vi.fn() }));
 
+import { DriveApiError } from '@/services/driveLibrary/driveApi';
 import { syncDriveLibrary } from '@/services/driveLibrary/library';
 import {
   canScanDriveLibrary,
@@ -136,6 +137,26 @@ describe('runDriveLibrarySync', () => {
       ([, detail]) => (detail as { message: string }).message,
     );
     expect(messages).toEqual(['Scanning Google Drive…', OFFLINE_LINE]);
+  });
+
+  it('logs a rate-limited Drive error without its response body', async () => {
+    const SENTINEL = 'SENTINEL-VAULT-FOLDER-ID';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(syncDriveLibrary).mockRejectedValue(
+      new DriveApiError(403, 'Drive list failed (403)', {
+        detail: `{"error":"${SENTINEL}"}`,
+        rateLimited: true,
+      }),
+    );
+    vi.spyOn(eventDispatcher, 'dispatch').mockResolvedValue(undefined);
+
+    await runDriveLibrarySync({} as AppService, identity);
+
+    expect(warn.mock.calls.length).toBeGreaterThan(0);
+    for (const args of warn.mock.calls) {
+      expect(JSON.stringify(args)).not.toContain(SENTINEL);
+      expect(args.some((arg) => arg instanceof DriveApiError)).toBe(false);
+    }
   });
 
   it('shows no outcome toast for a scan cancelled by a disconnect', async () => {

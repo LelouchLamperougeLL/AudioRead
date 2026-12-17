@@ -3,6 +3,7 @@
  * the edition picker, the account prompt and the Google Drive settings page).
  */
 import type { TranslationFunc } from '@/hooks/useTranslation';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { classifyDriveError, driveScanErrorMessage } from '@/services/driveLibrary/errors';
 import { syncDriveLibrary, type DriveSyncOutcome } from '@/services/driveLibrary/library';
 import type { GoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
@@ -127,7 +128,7 @@ export const runDriveLibrarySync = async (
   try {
     outcome = await syncDriveLibrary(appService, { force: true });
   } catch (e) {
-    console.warn('[drive-library] scan failed', e);
+    console.warn('[drive-library] scan failed', loggableError(e));
     outcome = { status: 'error', kind: classifyDriveError(e) };
   }
   const line = describeDriveSyncOutcome(_, outcome);

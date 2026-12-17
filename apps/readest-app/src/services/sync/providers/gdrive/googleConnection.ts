@@ -23,7 +23,7 @@ import {
   isEmailAllowlisted,
   type VaultAllowlist,
 } from '@/services/driveLibrary/allowlist';
-import { DriveApi } from '@/services/driveLibrary/driveApi';
+import { DriveApi, loggableError } from '@/services/driveLibrary/driveApi';
 import {
   checkVaultAccess,
   getDefaultVaultFolderId,
@@ -552,8 +552,13 @@ export const runGoogleConnect = async (
     await resetGoogleAuth();
     await saveGoogleDriveSettings({ accountLabel: undefined, library: undefined });
     // Lazy: library.ts imports this module, so a static import would be a cycle.
-    const { hideDriveLibrary } = await import('@/services/driveLibrary/library');
-    await hideDriveLibrary('disconnected');
+    // The gate's outcome stands even when hiding fails (for example a TTS stop throws).
+    try {
+      const { hideDriveLibrary } = await import('@/services/driveLibrary/library');
+      await hideDriveLibrary('disconnected');
+    } catch (e) {
+      console.warn('[gdrive] could not hide the Drive library', loggableError(e));
+    }
   }
   return result;
 };

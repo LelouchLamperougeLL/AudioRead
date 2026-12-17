@@ -31,6 +31,16 @@ export class DriveApiError extends Error {
   }
 }
 
+/**
+ * What to pass to console.* for a caught error. A DriveApiError carries up to 300
+ * characters of the Drive response body in `detail`, which devtools and logcat
+ * expand and which can name the Vault folder: log its message only.
+ */
+export const loggableError = (error: unknown): unknown =>
+  error instanceof DriveApiError
+    ? `${error.message}${error.rateLimited ? ' (rate limited)' : ''}`
+    : error;
+
 const DEFAULT_BASE_URL = 'https://www.googleapis.com';
 const FILE_FIELDS =
   'id,name,mimeType,size,modifiedTime,md5Checksum,parents,shortcutDetails,thumbnailLink';

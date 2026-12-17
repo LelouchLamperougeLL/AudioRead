@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { DriveApi, DriveApiError, parseFolderIdFromInput } from '@/services/driveLibrary/driveApi';
+import {
+  DriveApi,
+  DriveApiError,
+  loggableError,
+  parseFolderIdFromInput,
+} from '@/services/driveLibrary/driveApi';
 import { effectiveId, isDriveFolder } from '@/services/driveLibrary/types';
 
 type Call = { url: string; init: RequestInit };
@@ -195,6 +200,28 @@ describe('DriveApi.listChildren', () => {
     const plain403 = await run([forbidden]);
     expect(plain403.status).toBe(403);
     expect(plain403.rateLimited).toBe(false);
+  });
+});
+
+describe('loggableError', () => {
+  it('reduces a DriveApiError to its message, marking a rate limit, and drops the body', () => {
+    const detail = '{"error":"SENTINEL-FOLDER-ID"}';
+    expect(loggableError(new DriveApiError(403, 'Drive list failed (403)', { detail }))).toBe(
+      'Drive list failed (403)',
+    );
+    const limited = new DriveApiError(403, 'Drive list failed (403)', {
+      detail,
+      rateLimited: true,
+    });
+    expect(loggableError(limited)).toBe('Drive list failed (403) (rate limited)');
+    expect(String(loggableError(limited))).not.toContain('SENTINEL');
+  });
+
+  it('passes any other value through unchanged', () => {
+    const other = new Error('boom');
+    expect(loggableError(other)).toBe(other);
+    expect(loggableError('text')).toBe('text');
+    expect(loggableError(undefined)).toBeUndefined();
   });
 });
 

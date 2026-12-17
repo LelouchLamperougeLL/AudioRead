@@ -20,6 +20,7 @@ import {
   type DriveEpubOption,
   type DrivePickerModel,
 } from '@/services/driveLibrary/editions';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { openDriveEpub } from '@/services/driveLibrary/openDriveEpub';
 import { setLastEdition } from '@/services/driveLibrary/state';
 import { getGoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
@@ -174,7 +175,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
       navigateToReader(router, [copy.hash]);
     } catch (e) {
       if (controller.signal.aborted) return;
-      console.warn('[drive-library] EPUB download failed', e);
+      console.warn('[drive-library] EPUB download failed', loggableError(e));
       setRowError(option.key);
       setDownload(null);
       abortRef.current = null;

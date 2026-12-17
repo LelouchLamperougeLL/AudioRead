@@ -27,6 +27,7 @@ import type { LibrarySearchTarget } from '@/types/book';
 import { navigateToLibrary, navigateToReader } from '@/utils/nav';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
 import { isDriveBook, isOffShelfDriveRecord } from '@/utils/drive';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { hideVaultBook } from '@/services/driveLibrary/hiddenBooks';
 import { listFormater, markBookDeleted } from '@/utils/book';
 import { getImportErrorMessage } from '@/services/errors';
@@ -406,12 +407,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         const state = await getGoogleConnectionState();
         if (cancelled || !state.connected || !state.driveReadonly) return;
         await mirrorDriveProgress(appService).catch((e) =>
-          console.warn('[drive-library] progress mirror failed', e),
+          console.warn('[drive-library] progress mirror failed', loggableError(e)),
         );
         if (cancelled) return;
         await syncDriveLibrary(appService);
       } catch (e) {
-        console.warn('[drive-library] automatic scan failed', e);
+        console.warn('[drive-library] automatic scan failed', loggableError(e));
       }
     })();
     return () => {

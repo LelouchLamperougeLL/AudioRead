@@ -29,7 +29,7 @@ import {
 } from '@/utils/drive';
 import { md5Fingerprint } from '@/utils/md5';
 import { createDriveApi } from './client';
-import { DriveApiError, type DriveApi } from './driveApi';
+import { loggableError, type DriveApi } from './driveApi';
 import { classifyDriveError, type DriveErrorKind } from './errors';
 import { displayName } from './metadata';
 import { extractCoverArt, looksLikeValidImage, upgradeDriveThumbnailUrl } from './mp4';
@@ -260,7 +260,7 @@ const fetchCovers = async (
           coverImageUrl: await appService.generateCoverImageUrl(stub),
         });
       } catch (error) {
-        console.warn('[DriveLibrary] cover fetch failed', error);
+        console.warn('[DriveLibrary] cover fetch failed', loggableError(error));
       }
     }
   };
@@ -324,17 +324,7 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
     } catch (error) {
       signal.throwIfAborted();
       // The root or the token failed: the shelf is left exactly as it was.
-      // A Drive response body can name the Vault folder: log plain strings only, never
-      // the DriveApiError object (devtools expands its `detail`).
-      if (error instanceof DriveApiError) {
-        console.warn(
-          '[drive-library] scan failed',
-          error.message,
-          ...(error.rateLimited ? ['rateLimited'] : []),
-        );
-      } else {
-        console.warn('[drive-library] scan failed', error);
-      }
+      console.warn('[drive-library] scan failed', loggableError(error));
       return finish(await scanFailed(error));
     }
     const textStore = appTextStore(appService);

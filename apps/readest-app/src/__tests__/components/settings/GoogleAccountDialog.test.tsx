@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SystemSettings } from '@/types/settings';
+import { DriveApiError } from '@/services/driveLibrary/driveApi';
 import { useSettingsStore } from '@/store/settingsStore';
 
 const runGoogleConnect = vi.hoisted(() => vi.fn());
@@ -154,6 +155,30 @@ describe('GoogleAccountDialog', () => {
     const note = await screen.findByRole('status');
     expect(note.textContent).toContain('See and download all your Google Drive files');
     expect(note.textContent).not.toContain('Sync with Google Drive was kept');
+  });
+
+  it('logs a rate-limited Drive error without its response body', async () => {
+    const SENTINEL = 'SENTINEL-VAULT-FOLDER-ID';
+    runGoogleConnect.mockRejectedValue(
+      new DriveApiError(403, 'Drive list failed (403)', {
+        detail: `{"error":"${SENTINEL}"}`,
+        rateLimited: true,
+      }),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      renderDialog('library');
+      typeEmailAndContinue();
+
+      await waitFor(() => expect(warn).toHaveBeenCalled());
+      expect(warn.mock.calls.length).toBeGreaterThan(0);
+      for (const args of warn.mock.calls) {
+        expect(JSON.stringify(args)).not.toContain(SENTINEL);
+        expect(args.some((arg) => arg instanceof DriveApiError)).toBe(false);
+      }
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('closes and scans the library after connected', async () => {

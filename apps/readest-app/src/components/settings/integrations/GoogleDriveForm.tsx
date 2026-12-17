@@ -25,7 +25,7 @@ import Alert from '@/components/Alert';
 import ModalPortal from '@/components/ModalPortal';
 import { useLibraryStore } from '@/store/libraryStore';
 import { createDriveApi } from '@/services/driveLibrary/client';
-import { parseFolderIdFromInput } from '@/services/driveLibrary/driveApi';
+import { loggableError, parseFolderIdFromInput } from '@/services/driveLibrary/driveApi';
 import { effectiveId, isDriveFolder } from '@/services/driveLibrary/types';
 import { BoxedList, NavigationRow, SettingsRow, SettingsSwitchRow } from '../primitives';
 import SettingsInput from '../primitives/SettingsInput';
@@ -163,7 +163,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
       );
       eventDispatcher.dispatch('toast', { type: 'info', message: _('Connected') });
     } catch (e) {
-      console.warn('[gdrive] connect failed', e);
+      console.warn('[gdrive] connect failed', loggableError(e));
       eventDispatcher.dispatch('toast', { type: 'error', message: _('Failed to connect') });
     } finally {
       setIsConnecting(false);
@@ -253,7 +253,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
         message: _('Library folder set to {{folder}}', { folder: file.name }),
       });
     } catch (e) {
-      console.warn('[drive-library] could not read the folder', e);
+      console.warn('[drive-library] could not read the folder', loggableError(e));
       eventDispatcher.dispatch('toast', {
         type: 'error',
         message: _('Could not open that folder with this Google account'),

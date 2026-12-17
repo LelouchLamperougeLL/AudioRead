@@ -23,6 +23,7 @@ import { eventDispatcher } from '@/utils/event';
 import { stubTranslation as _, uniqueId } from '@/utils/misc';
 import { parseChapterTxt } from './chapterTxt';
 import { createDriveApi } from './client';
+import { loggableError } from './driveApi';
 import { DriveAudioClock } from './driveAudioClock';
 import { classifyDriveError } from './errors';
 import { displayName, stripExtension } from './metadata';
@@ -239,7 +240,7 @@ const openSession = async (
         ms = await readMp4Duration(reader(file.fileId));
       } catch (error) {
         // A failed range read falls back to the proxy probe; nothing is cached for it.
-        console.warn('[Drive] could not read the MP4 duration:', error);
+        console.warn('[Drive] could not read the MP4 duration:', loggableError(error));
         readFailed = true;
       }
     }
@@ -288,7 +289,7 @@ const openSession = async (
         remember(m4b, { chapters });
       } catch (error) {
         // One chapter per track below; nothing is cached for a failed read.
-        console.warn('[Drive] could not read the MP4 chapters:', error);
+        console.warn('[Drive] could not read the MP4 chapters:', loggableError(error));
       }
     }
   }
@@ -377,7 +378,7 @@ export const openDriveAudiobookSession = async (input: {
   } catch (error) {
     // Signed out, offline, or Drive refused a read: the player route has no
     // handler for a rejection, so say so here and let it return to the library.
-    console.warn('[Drive] could not open the audiobook:', error);
+    console.warn('[Drive] could not open the audiobook:', loggableError(error));
     toast(
       classifyDriveError(error) === 'needs-reconnect'
         ? _('Google sign-in expired. Reconnect Google Drive.')

@@ -35,6 +35,7 @@ import { getTextSubRange, rangeTextExcludingInert } from '@/services/tts/wordHig
 import { releaseUnblockAudio, ttsMediaBridge, unblockAudio } from '@/services/tts/ttsMediaBridge';
 import { ttsDownloadManager } from '@/services/tts/ttsDownloadManager';
 import { isNarrationVoiceId } from '@/services/tts/driveNarration';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import {
   asTTSController,
   getBookHashFromKey,
@@ -1093,7 +1094,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
               viewSettings.ttsVoice,
             );
           } catch (err) {
-            console.warn('[TTS] Drive narration lookup failed', err);
+            console.warn('[TTS] Drive narration lookup failed', loggableError(err));
           }
         }
         ttsControllerRef.current = ttsController;

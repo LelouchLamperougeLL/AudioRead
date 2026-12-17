@@ -27,6 +27,7 @@ import type { Book, PairedAudiobook, PairedAudiobookDriveSource } from '@/types/
 import type { AppService } from '@/types/system';
 import { driveCopyHash } from '@/utils/drive';
 import { createDriveApi } from './client';
+import { loggableError } from './driveApi';
 import { appTextStore, loadScanCache } from './scanCache';
 import type { DriveBook, DriveMediaFile } from './types';
 
@@ -157,7 +158,10 @@ const manifestFor = (book: DriveBook): Promise<StalignManifest | null> => {
       .downloadText(file.fileId)
       .then(parseStalignManifest)
       .catch((error: unknown) => {
-        console.warn('[DriveNarration] manifest unreadable; using Sync file names', error);
+        console.warn(
+          '[DriveNarration] manifest unreadable; using Sync file names',
+          loggableError(error),
+        );
         return null;
       });
     manifests.set(book.folderId, pending);
@@ -235,7 +239,10 @@ export const loadDriveSync = (
       return true;
     } catch (error) {
       markDriveSyncFailed(folderId, editionKey);
-      console.warn('[DriveNarration] sync data failed to load; this edition is unsynced', error);
+      console.warn(
+        '[DriveNarration] sync data failed to load; this edition is unsynced',
+        loggableError(error),
+      );
       return false;
     } finally {
       inflight.delete(key);

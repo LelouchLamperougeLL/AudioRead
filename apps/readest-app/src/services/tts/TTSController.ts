@@ -65,6 +65,7 @@ import {
   sentenceIdAtMark,
   withDriveEdition,
 } from './driveNarration';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { displayName as driveDisplayName } from '@/services/driveLibrary/metadata';
 import {
   adjacentAudioChapter,
@@ -729,7 +730,7 @@ export class TTSController extends EventTarget {
       const { loadDriveSync } = await import('@/services/driveLibrary/narration');
       loaded = await loadDriveSync(source.folderId, source.editionKey);
     } catch (err) {
-      console.warn('[TTS] Drive narration unavailable', err);
+      console.warn('[TTS] Drive narration unavailable', loggableError(err));
     }
     if (!loaded) markDriveSyncFailed(source.folderId, source.editionKey);
   }
@@ -747,7 +748,7 @@ export class TTSController extends EventTarget {
       .then(({ startNarrationRegrantTimer }) => {
         if (!cancelled) stop = startNarrationRegrantTimer();
       })
-      .catch((err) => console.warn('[TTS] Drive regrant timer unavailable', err));
+      .catch((err) => console.warn('[TTS] Drive regrant timer unavailable', loggableError(err)));
   }
 
   #stopDriveRegrantTimer(): void {

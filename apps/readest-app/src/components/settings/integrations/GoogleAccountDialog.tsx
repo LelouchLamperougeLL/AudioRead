@@ -5,6 +5,7 @@ import Dialog from '@/components/Dialog';
 import ModalPortal from '@/components/ModalPortal';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { persistCloudProviderEnabled } from '@/services/sync/cloudSyncActivation';
 import {
   DRIVE_READONLY,
@@ -108,7 +109,7 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
       });
     } catch (e) {
       // A cancelled browser sign-in or an OAuth error: quiet, and retryable.
-      console.warn('[gdrive] sign-in did not finish', e);
+      console.warn('[gdrive] sign-in did not finish', loggableError(e));
       if (attemptRef.current !== attempt) return;
       setNotice({ kind: 'failed' });
       setBusy(false);
@@ -118,7 +119,9 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
     setBusy(false);
     switch (result.status) {
       case 'connected':
-        await handleConnected(result).catch((e) => console.warn('[gdrive] after connect', e));
+        await handleConnected(result).catch((e) =>
+          console.warn('[gdrive] after connect', loggableError(e)),
+        );
         return;
       case 'own-client':
         onClose();

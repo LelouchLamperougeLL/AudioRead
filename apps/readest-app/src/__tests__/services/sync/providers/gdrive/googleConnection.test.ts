@@ -1119,6 +1119,34 @@ describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
     expect(h.hideDriveLibrary).toHaveBeenCalledWith('disconnected');
   });
 
+  test('a failing hideDriveLibrary does not turn a cleared-grant outcome into a failure', async () => {
+    stored = { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE };
+    h.settings = {
+      googleDrive: {
+        enabled: true,
+        accountLabel: MEMBER,
+        library: { folderId: 'AB', folderName: 'Audiobooks' },
+      },
+    };
+    h.tauriFetch.mockImplementation(makeFetch({ vaultStatus: 404 }));
+    desktop.runOAuth.mockResolvedValueOnce(step1(MEMBER)).mockResolvedValueOnce(step2(MEMBER));
+    h.hideDriveLibrary.mockRejectedValueOnce(new Error('TTS stop failed'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await runGoogleConnect({ intent: 'library', email: MEMBER })).toEqual({
+        status: 'own-client',
+      });
+      expect(stored).toBeNull();
+      expect(h.hideDriveLibrary).toHaveBeenCalledWith('disconnected');
+      expect(warn).toHaveBeenCalledWith(
+        '[gdrive] could not hide the Drive library',
+        expect.any(Error),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test('a rate-limited Vault check keeps the stored grant and the shelf', async () => {
     stored = { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE };
     h.settings = {
