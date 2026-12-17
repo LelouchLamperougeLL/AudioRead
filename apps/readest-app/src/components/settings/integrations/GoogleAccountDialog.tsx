@@ -23,6 +23,8 @@ interface GoogleAccountDialogProps {
   onClose: () => void;
   /** Called after the dialog closed on a successful connection. */
   onConnected?: (result: ConnectedResult) => void;
+  /** Seeds the address field when it contains `@`; an account label can be a display name. */
+  initialEmail?: string;
 }
 
 type Notice =
@@ -43,13 +45,18 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
   intent,
   onClose,
   onConnected,
+  initialEmail,
 }) => {
   const _ = useTranslation();
   const { envConfig, appService } = useEnv();
   const customClientId = useSettingsStore((s) => s.settings.googleDrive?.customClientId);
   const accountLabel = useSettingsStore((s) => s.settings.googleDrive?.accountLabel);
   const isCustomClient = !!customClientId;
-  const [email, setEmail] = useState('');
+  const seedEmail = () => {
+    const seed = initialEmail ?? accountLabel;
+    return seed?.includes('@') ? seed : '';
+  };
+  const [email, setEmail] = useState(seedEmail);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   // Bumped by Cancel: the sign-in it abandoned may still finish, and is then ignored.
@@ -57,7 +64,7 @@ const GoogleAccountDialog: React.FC<GoogleAccountDialogProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setEmail(accountLabel && EMAIL_PATTERN.test(accountLabel) ? accountLabel : '');
+    setEmail(seedEmail());
     setBusy(false);
     setNotice(null);
     // Reset only when the dialog (re)opens.

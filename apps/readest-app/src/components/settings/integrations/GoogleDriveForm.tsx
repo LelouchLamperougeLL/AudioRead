@@ -30,7 +30,7 @@ import SettingsInput from '../primitives/SettingsInput';
 import FileSyncForm from './FileSyncForm';
 import GoogleAccountDialog from './GoogleAccountDialog';
 import { persistCloudProviderEnabled } from './cloudSync';
-import { runDriveLibrarySync } from './driveLibraryActions';
+import { googleAccountRow, runDriveLibrarySync } from './driveLibraryActions';
 
 const disconnectButtonClass = clsx(
   'eink-bordered shrink-0',
@@ -111,12 +111,14 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
   // (see useFileSync), not a hint here.
   const sessionExpired = isActive && isWeb && !hasValidWebDriveToken();
 
-  // Re-read on connect and disconnect, which change the account label.
+  // Re-read on connect and disconnect, which change the account label, and when
+  // the account dialog closes: a Reconnect keeps the label but renews the grant.
   useEffect(() => {
+    if (showAccountDialog) return;
     void getGoogleConnectionState()
       .then(setConnection)
       .catch(() => setConnection(null));
-  }, [stored?.accountLabel]);
+  }, [stored?.accountLabel, showAccountDialog]);
 
   const persistGDrive = async (patch: Partial<typeof stored>) => {
     const latest = useSettingsStore.getState().settings;
@@ -244,6 +246,20 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
     'Deletes downloaded Vault books with their highlights and notes, and every audiobook position on this device. Your files in Google Drive are not touched.',
   );
 
+  const row = googleAccountRow({
+    accountLabel: stored?.accountLabel,
+    libraryHidden: stored?.libraryHidden,
+    connection: isWeb ? null : connection,
+    webSessionExpired: sessionExpired,
+  });
+  const reconnectDescription = {
+    expired: _('Google sign-in expired. Reconnect Google Drive.'),
+    'not-member': _(
+      "This account is not on this build's Vault list. Your Drive books are hidden, not deleted.",
+    ),
+    'no-grant': _('Sign in again to use Google Drive on this device.'),
+  };
+
   const connectButton = (
     <button
       type='button'
@@ -256,7 +272,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
           <span className='loading loading-spinner loading-sm' />
           {_('Waiting for sign-in…')}
         </>
-      ) : sessionExpired ? (
+      ) : row.kind === 'reconnect' ? (
         _('Reconnect')
       ) : (
         _('Connect')
@@ -270,14 +286,16 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
         <SettingsRow
           label={isConnected ? stored.accountLabel : _('Not connected')}
           description={
-            isConnected
-              ? isCustomClient
-                ? _('Signed in with your own client')
-                : _('Signed in with Google')
-              : _('Sign-in opens in your browser')
+            row.kind === 'reconnect'
+              ? reconnectDescription[row.reason]
+              : isConnected
+                ? isCustomClient
+                  ? _('Signed in with your own client')
+                  : _('Signed in with Google')
+                : _('Sign-in opens in your browser')
           }
         >
-          {!isConnected || sessionExpired ? (
+          {row.kind !== 'connected' ? (
             connectButton
           ) : (
             <button
@@ -399,6 +417,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
       <GoogleAccountDialog
         isOpen={showAccountDialog}
         intent='sync'
+        initialEmail={stored?.accountLabel}
         onClose={() => setShowAccountDialog(false)}
       />
     </div>

@@ -7,6 +7,7 @@ import { classifyDriveError, driveScanErrorMessage } from '@/services/driveLibra
 import { syncDriveLibrary, type DriveSyncOutcome } from '@/services/driveLibrary/library';
 import type { GoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
 import { useSettingsStore } from '@/store/settingsStore';
+import type { GoogleDriveSettings } from '@/types/settings';
 import type { AppService } from '@/types/system';
 import { eventDispatcher } from '@/utils/event';
 
@@ -33,8 +34,37 @@ export const openGoogleDriveSettings = (): void => {
  * (a missing folder is routed to Settings by the scan); otherwise it asks for the account first.
  */
 export const canScanDriveLibrary = (
-  state: Pick<GoogleConnectionState, 'connected' | 'driveReadonly'> | null,
-): boolean => !!state?.connected && state.driveReadonly;
+  state: Pick<GoogleConnectionState, 'connected' | 'driveReadonly' | 'needsReconnect'> | null,
+): boolean => !!state?.connected && state.driveReadonly && !state.needsReconnect;
+
+export type GoogleAccountRow =
+  | { kind: 'connect' }
+  | { kind: 'reconnect'; reason: 'expired' | 'not-member' | 'no-grant' }
+  | { kind: 'connected' };
+
+/** What the Settings account row offers, from the stored account and the live grant. */
+export const googleAccountRow = (p: {
+  accountLabel?: string;
+  libraryHidden?: GoogleDriveSettings['libraryHidden'];
+  /** null on the web build and while loading */
+  connection: Pick<GoogleConnectionState, 'connected' | 'needsReconnect'> | null;
+  webSessionExpired: boolean;
+}): GoogleAccountRow => {
+  if (!p.accountLabel) return { kind: 'connect' };
+  if (p.webSessionExpired) return { kind: 'reconnect', reason: 'expired' };
+  if (p.connection && !p.connection.connected) return { kind: 'reconnect', reason: 'no-grant' };
+  if (p.connection?.needsReconnect) return { kind: 'reconnect', reason: 'expired' };
+  if (p.libraryHidden === 'not-member') return { kind: 'reconnect', reason: 'not-member' };
+  return { kind: 'connected' };
+};
+
+/** The connect row of the edition picker: none while the grant is live. */
+export const drivePickerConnectRow = (
+  state: Pick<GoogleConnectionState, 'connected' | 'needsReconnect'> | null,
+): 'none' | 'connect' | 'reconnect' => {
+  if (!state?.connected) return 'connect';
+  return state.needsReconnect ? 'reconnect' : 'none';
+};
 
 const toast = (type: 'info' | 'success' | 'warning' | 'error', message: string) =>
   eventDispatcher.dispatch('toast', { type, message, timeout: 4000 });

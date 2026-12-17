@@ -6,7 +6,10 @@ import { PiGoogleDriveLogo } from 'react-icons/pi';
 import { MdRefresh } from 'react-icons/md';
 import Dialog from '@/components/Dialog';
 import { BoxedList } from '@/components/settings/primitives';
-import { runDriveLibrarySync } from '@/components/settings/integrations/driveLibraryActions';
+import {
+  drivePickerConnectRow,
+  runDriveLibrarySync,
+} from '@/components/settings/integrations/driveLibraryActions';
 import { useEnv } from '@/context/EnvContext';
 import { useAppRouter } from '@/hooks/useAppRouter';
 import { useTranslation, type TranslationFunc } from '@/hooks/useTranslation';
@@ -93,7 +96,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
   const book = useDrivePickerStore((s) => s.book);
   const closePicker = useDrivePickerStore((s) => s.close);
   const [model, setModel] = useState<DrivePickerModel | null>(null);
-  const [connected, setConnected] = useState(true);
+  const [connectRow, setConnectRow] = useState<'none' | 'connect' | 'reconnect'>('none');
   const [loadError, setLoadError] = useState(false);
   const [download, setDownload] = useState<DownloadState | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
@@ -111,7 +114,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
         ]);
         if (useDrivePickerStore.getState().book?.hash !== stub.hash) return;
         setModel(next);
-        setConnected(!!state?.connected);
+        setConnectRow(drivePickerConnectRow(state));
       } catch (e) {
         console.warn('[drive-library] picker model failed', e);
         setLoadError(true);
@@ -269,16 +272,20 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
             />
           </BoxedList>
         )}
-        {model && (!connected || !model.available) && (
+        {model && (connectRow !== 'none' || !model.available) && (
           <BoxedList>
-            {!connected && (
+            {connectRow !== 'none' && (
               <button
                 type='button'
                 onClick={connect}
                 className='flex min-h-14 w-full items-center gap-3 pe-4 text-start focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset'
               >
                 <PiGoogleDriveLogo className='h-5 w-5 shrink-0' aria-hidden='true' />
-                <span className='flex-1'>{_('Connect Google Drive')}</span>
+                <span className='flex-1'>
+                  {connectRow === 'reconnect'
+                    ? _('Reconnect Google Drive')
+                    : _('Connect Google Drive')}
+                </span>
               </button>
             )}
             {!model.available && (

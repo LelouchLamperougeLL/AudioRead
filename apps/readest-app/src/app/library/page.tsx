@@ -2193,6 +2193,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       <GoogleAccountDialog
         isOpen={showGoogleAccount}
         intent='library'
+        initialEmail={settings.googleDrive?.accountLabel}
         onClose={() => setShowGoogleAccount(false)}
       />
       {showDetailsBook && (

@@ -60,11 +60,17 @@ const setSettings = (googleDrive: Partial<SystemSettings['googleDrive']>) =>
     isSettingsDialogOpen: false,
   } as never);
 
-const renderDialog = (intent: 'library' | 'sync' = 'library') => {
+const renderDialog = (intent: 'library' | 'sync' = 'library', initialEmail?: string) => {
   const onClose = vi.fn();
   const onConnected = vi.fn();
   render(
-    <GoogleAccountDialog isOpen intent={intent} onClose={onClose} onConnected={onConnected} />,
+    <GoogleAccountDialog
+      isOpen
+      intent={intent}
+      onClose={onClose}
+      onConnected={onConnected}
+      initialEmail={initialEmail}
+    />,
   );
   return { onClose, onConnected };
 };
@@ -103,6 +109,16 @@ describe('GoogleAccountDialog', () => {
         email: 'reader@gmail.com',
       }),
     );
+  });
+
+  it('initialEmail fills the address field', () => {
+    renderDialog('library', 'member@example.com');
+    expect(screen.getByDisplayValue('member@example.com')).toBeTruthy();
+  });
+
+  it('an initialEmail without an @ leaves the field empty', () => {
+    renderDialog('library', 'Member Name');
+    expect((screen.getByLabelText('Gmail address') as HTMLInputElement).value).toBe('');
   });
 
   it('routes own-client to the Google OAuth Client ID page without an error', async () => {

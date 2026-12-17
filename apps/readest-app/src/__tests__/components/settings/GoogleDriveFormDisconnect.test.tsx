@@ -48,6 +48,20 @@ vi.mock('@/services/sync/providers/gdrive/googleDriveConnect', () => ({
   runGoogleDriveDisconnect: vi.fn(async () => {}),
 }));
 
+const liveConnection = {
+  connected: true,
+  needsReconnect: false,
+  clientSource: 'built-in',
+  driveFile: true,
+  driveReadonly: true,
+};
+const connectionState = vi.hoisted(() => ({ get: vi.fn() }));
+
+vi.mock('@/services/sync/providers/gdrive/googleConnection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/sync/providers/gdrive/googleConnection')>()),
+  getGoogleConnectionState: connectionState.get,
+}));
+
 import GoogleDriveForm from '@/components/settings/integrations/GoogleDriveForm';
 import { runGoogleDriveDisconnect } from '@/services/sync/providers/gdrive/googleDriveConnect';
 import { hideDriveLibrary, removeDriveLibrary } from '@/services/driveLibrary/library';
@@ -67,6 +81,8 @@ const bothEnabled = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  connectionState.get.mockReset();
+  connectionState.get.mockResolvedValue(liveConnection);
   env.appService = null;
   useSettingsStore.setState({ settings: bothEnabled } as never);
   useLibraryStore.setState({ library: [], libraryLoaded: true } as never);
@@ -91,6 +107,25 @@ describe('GoogleDriveForm disconnect (#5062 regression)', () => {
     expect(useSettingsStore.getState().settings.webdav.enabled).toBe(true);
     // WebDAV's config must also survive untouched (only its own Disconnect tears it down).
     expect(useSettingsStore.getState().settings.webdav.serverUrl).toBe('https://dav.example.com');
+  });
+});
+
+describe('GoogleDriveForm account row (VAULT-02)', () => {
+  test('a grant that needs a reconnect offers Reconnect instead of Disconnect', async () => {
+    connectionState.get.mockResolvedValue({ ...liveConnection, needsReconnect: true });
+    render(<GoogleDriveForm />);
+
+    expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeTruthy();
+    expect(screen.getByText('Google sign-in expired. Reconnect Google Drive.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+  });
+
+  test('the row does not flash Reconnect while the connection state is loading', () => {
+    connectionState.get.mockReturnValue(new Promise(() => {}));
+    render(<GoogleDriveForm />);
+
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
   });
 });
 
