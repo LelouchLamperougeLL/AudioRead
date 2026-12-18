@@ -20,7 +20,7 @@
 - Task 3.7's Step 1, the owner's stopwatch timing, needs no OK and can be done now;
 - Task 5.9 also waits for the owner's OK of the fix that the evidence picks.
 
-Batch A, the overnight aligner (FEAT-21), was added on 2026-12-17. Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". So it needs no further OK to start. It touches nothing in this repo and publishes no release. Its owner gates are in Task A.11.
+Batch A, the overnight aligner (FEAT-21), was added on 2026-12-17. Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". It touches nothing in this repo and publishes no release. **On 2026-12-18 the owner dropped the night runner** (Tasks A.9 to A.11) and keeps aligning by hand. The engine's changes (Tasks A.1 to A.8) stay. Batch A's first note says what is left.
 
 ---
 
@@ -121,7 +121,7 @@ Seven failure modes the tests must catch, and an eighth if Task 3.6 is built. A 
 | R4 | Release pipeline and 1.x removal: PLAT-05 (if decision 6 says yes), LEFT-20, VAULT-17 + PLAT-04, PLAT-06, PLAT-07, PLAT-12, PLAT-01, LEFT-21, LEFT-25, PLAT-19 + LEFT-19 (if decision 7 says yes) | Independent of R1 to R3 |
 | R5 | Sign-in messages, narration and playback: VAULT-15, VAULT-05 + UI-02, AUDIO-02, AUDIO-03 + UI-12, AUDIO-04, AUDIO-05, AUDIO-06, AUDIO-12. Added on 2026-12-14, needing your OK: OWNER-2's fix. Then the device test on both devices | After R1 and R2. Task 5.9 also needs R3 shipped with Task 3.7, and device check 7 reported; otherwise R5 ships without it |
 | R6 | Smaller Drive fixes (step 1d; these may move to Phase 4): VAULT-08, VAULT-18, VAULT-04, VAULT-09, VAULT-12, VAULT-13, UI-08, UI-15 (if decision 8 says yes), PLAT-10 | After R5 |
-| A | The overnight aligner (FEAT-21, added 2026-12-17): the mixed-folder rule and night options in the owner's `align-library.mjs`, and a wrapper that runs it from 01:00 to 06:45 over `D:\Audiobooks\@ToAlign` and the Vault. Laptop only: nothing in this repo changes, so it publishes no release | After R1's push. It ends with a supervised night, not a push |
+| A | The aligner engine (FEAT-21, added 2026-12-17): the mixed-folder rule and new options in the owner's `align-library.mjs`, which the owner runs by hand. The night wrapper (01:00 to 06:45 over `D:\Audiobooks\@ToAlign` and the Vault) was dropped on 2026-12-18. Laptop only: nothing in this repo changes, so it publishes no release | After R1's push. It ends when engine 3.1, with the review's fixes, is installed |
 
 The order follows the roadmap's priorities:
 1. the data-loss fixes (R1);
@@ -3605,7 +3605,17 @@ Task 5.3 already added the stall timeout.
 
 ---
 
-## Batch A: The overnight aligner (FEAT-21; laptop only, no release)
+## Batch A: The overnight aligner (FEAT-21; laptop only, no release; the night runner was dropped on 2026-12-18)
+
+**Changed on 2026-12-18: the night runner is dropped.** Told what the runner would do, the owner answered "dont run it, i like doing it by hand after i edit audiobook and epubs". Asked "Drop the overnight runner from Phase 1?", they answered "Drop it". So:
+- **Built, and kept:** Tasks A.1 to A.8. Engine 3.1 is installed at `D:\align-library.mjs`, and the owner runs it by hand through `D:\Align sync files.cmd`. The wrapper's module (Task A.8) stays in the wrapper repo, unused.
+- **Dropped:** Tasks A.9 to A.11: the night runner, the morning note, the controls, the scheduled tasks, the `D:\Audiobooks\@ToAlign` queue folder and the supervised night. Their text stays below as a record. Don't build them, register nothing, and change no power or Windows Update setting.
+- **Left to do:**
+  - fix the whole-batch review's confirmed engine findings, with tests, and reinstall the engine by Task A.7 Step 4;
+  - commit Task A.9's unfinished files in the wrapper repo, marked as dropped, then delete its `.test\` scratch folder;
+  - replace the Vault's real path with `<Vault>` in the 2 old lines of `D:\align-library.log`, as the owner OK'd on 2026-12-18;
+  - finish the guide to manual runs, `D:\@Projects\AudioRead-notes\engine-3.1-manual-runs.md`.
+- **Done when** those four are done.
 
 **Added on 2026-12-17.** Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". So this batch needs no further OK to start. Its owner gates are in Task A.11.
 
@@ -4101,7 +4111,9 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
   The exit code must be 0.
 - [ ] **Step 4:** Commit: "Add the wrapper's module and its tests".
 
-### Task A.9: The night runner, `run.ps1`, tested on a fake Vault
+### Task A.9: The night runner, `run.ps1`, tested on a fake Vault (dropped on 2026-12-18)
+
+**Dropped on 2026-12-18** with the night runner; see Batch A's first note. Don't build it.
 
 **Files:** Create `run.ps1`, `tests\integration\Run-Integration.ps1` and `tests\integration\seed.mjs`.
 
@@ -4187,7 +4199,9 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
   10. **Privacy.** After every scenario, no file in its state folder, `wrapper.log` or its `engine.log` holds `FAKEVAULTID` or `.shortcut-targets-by-id`.
 - [ ] **Step 4:** Commit: "Add the night runner and its integration tests".
 
-### Task A.10: The morning note, the controls, install and uninstall
+### Task A.10: The morning note, the controls, install and uninstall (dropped on 2026-12-18)
+
+**Dropped on 2026-12-18** with the night runner; see Batch A's first note. Don't build it.
 
 **Files:** Create `notify.ps1`, `control.ps1`, `Pause.cmd`, `Resume.cmd`, `Stop-Now.cmd`, `Uninstall.cmd`, `install.ps1`, `uninstall.ps1`, `tasks\night.xml`, `tasks\report.xml` and `README.md`. Extend `tests\Overnight.Tests.ps1`.
 
@@ -4242,7 +4256,9 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
   - `notify.ps1 -Print` while `status.json` shows a live run (the test's own PowerShell PID and start time) with `-WaitMinutes 0.1`: it prints no note and `report.unread` is kept.
   - Commit: "Add the morning note, the controls, install and uninstall".
 
-### Task A.11: Owner gates and the supervised night
+### Task A.11: Owner gates and the supervised night (dropped on 2026-12-18)
+
+**Dropped on 2026-12-18.** The owner answered Step 1's questions that day: "Not yet" to registering and the first night, "Leave them as they are" to Windows Update's active hours, "Yes, replace it" to the log fix (still to do; see Batch A's first note) and "OK" to the differences. Then they dropped the night runner, so Steps 2 to 4 never run.
 
 - [ ] **Step 1: Ask the owner** (gate), through the session that started you. Wait for a clear yes to each part:
   1. **Registering:** what `install.ps1` registers (a task at 01:00 and one at logon and unlock), what they run, that nothing wakes the laptop, and the queue folder it creates.
@@ -4274,7 +4290,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 - Added on 2026-12-14, if the owner OKs them:
   - a start with no Vault change shows no scan banner (Task 3.6);
   - if Task 5.9 built a code branch: narration resumes after a 2-minute pause within 0.5 s of a 5-second pause, or under the owner's limit (device test item 9).
-- Added on 2026-12-17: the overnight aligner's tests pass, and the owner checked the morning report of one supervised night (Batch A, Task A.11).
+- Added on 2026-12-17, changed on 2026-12-18 when the owner dropped the night runner: Batch A's left-to-do items are done (see its first note). Engine 3.1 is installed with the review's fixes, and its tests pass.
 
 ## Coverage: every Phase 1 item
 
@@ -4298,7 +4314,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 | UI-13 | Task 3.2 |
 | FEAT-19 (added 2026-12-14) | Task 3.6 |
 | OWNER-2 (added 2026-12-14) | Tasks 3.7 (measuring) and 5.9 (the fix); device test items 9 and 10 |
-| FEAT-21 (added 2026-12-17) | Batch A, Tasks A.1 to A.11: the laptop aligner. The optional "Not synced – how to add" hint isn't built; it needs the owner's OK |
+| FEAT-21 (added 2026-12-17) | Batch A, Tasks A.1 to A.8: the aligner engine, which the owner runs by hand. The night runner (Tasks A.9 to A.11) was dropped on 2026-12-18. The optional "Not synced – how to add" hint isn't built; it needs the owner's OK |
 | PLAT-05 | Task 4.0 (decision 6) |
 | LEFT-20 + PLAT-20 | Task 4.1 |
 | VAULT-17 + PLAT-04 | Task 4.2; decision 12 |
@@ -4354,6 +4370,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
     - A kept speech-recognition cache must hold every track (Task A.5 Step 3). stalign writes one emissions file per audio file, and version 3.0 reuses a folder that holds no `.partial`, so a stop between two tracks would leave an incomplete set that is reused. Nightly stops make a stop between two tracks of a multi-track book likely, so `completeEmissions` now also requires one emissions file for every audio file.
     - The count: the review's prototype rule (`rule.mjs`) lacks the design's "When a file name gives no title, the EPUB's own title is used". With it, one more `D:\Audiobooks` folder passes: 26 pass and 17 need sorting, not 25 and 18. The Vault stays at 135 and 0.
     - The rule also runs before the completeness check, so that a dry run judges every folder.
+    - After the night runner was dropped on 2026-12-18, all four changes stay in the engine. The free-space check and the skip file are options that a manual run can leave out.
 
 ## Self-review (2026-12-13)
 
@@ -4385,6 +4402,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
   - every `align-library.mjs` line cited was read in version 3.0 on 2026-12-17;
   - the operations facts come from that day's review (`review-journal.jsonl`). That day the Vault shortcut was resolved on this laptop without printing its target, and Windows PowerShell's toast AppID was read from `Get-StartApps`;
   - the expected 26 and 17 on `D:\Audiobooks` are `table.md`'s counts plus one folder checked by hand.
+- **Changed on 2026-12-18** (Batch A): the owner dropped the night runner. The Status note, the batch table, Batch A's first note, Tasks A.9 to A.11, the exit criteria, the coverage row, deviation 15 and the Execution section say so. No other batch depends on Batch A.
 
 ## Execution
 
@@ -4395,6 +4413,6 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 
 Either way, a batch ships only through its ship task, and each push publishes a release that the owner installs.
 
-Batch A is the exception. It works in its own local repository (`D:\@Projects\AudioRead-tools\overnight-align\`, no remote) and on `D:\align-library.mjs`. It ships through a supervised night, not a push, and never triggers a release.
+Batch A is the exception. It works in its own local repository (`D:\@Projects\AudioRead-tools\overnight-align\`, no remote) and on `D:\align-library.mjs`. It ships by installing the engine (Task A.7 Step 4), not by a push, and never triggers a release. The supervised night was dropped on 2026-12-18 with the night runner.
 
 **Work on main, with no worktree and no branch.** Both execution skills set up an isolated worktree, and ask for explicit consent before implementation starts on main. The owner's standing rule is that consent: "don't create any extra branches; remove all branches except main. We will edit the main, commit and push." So skip the worktree step. Run every command in the main checkout, `D:\@Projects\AudioRead`, by absolute path, and start any session for this plan there, not in a worktree. A session whose folder is a worktree can't use the Edit and Write tools on the main checkout: the app's worktree guard blocks them.
