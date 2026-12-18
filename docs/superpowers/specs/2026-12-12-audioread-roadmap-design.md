@@ -1240,7 +1240,7 @@ FEAT-12 (chapter-by-chapter narration, high value) has its full entry with AUDIO
   The design is `D:\@Projects\AudioRead-notes\vault-aligner-design-2026-12-17.md`, outside the repo.
 - **Dropped on 2026-12-18:** told what the nightly wrapper would do, you answered "dont run it, i like doing it by hand after i edit audiobook and epubs", then "Drop it". So nothing aligns on its own:
   - your script's new version, 3.1, stays. It skips a folder that mixes books, cleans up after a stopped run, and writes `<Vault>` in its log in place of the Vault's real path;
-  - you run it by hand after editing a book, for example by dragging the book's folder onto `D:\Align sync files.cmd`;
+  - you run it by hand after editing a book, for example by dragging the book's folder onto `Align sync files.cmd`. At your request, the script and everything it writes move into its own folder, `D:\@Projects\align-library\`. The exception is each book's `Sync` folder, which stays in the book folder because the app reads it there;
   - the nightly wrapper, its morning note, the `@ToAlign` queue folder and the scheduled tasks are dropped, and step 2 above with them.
 
 ## 8. Removing AudioRead 1.x

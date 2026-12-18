@@ -121,7 +121,7 @@ Seven failure modes the tests must catch, and an eighth if Task 3.6 is built. A 
 | R4 | Release pipeline and 1.x removal: PLAT-05 (if decision 6 says yes), LEFT-20, VAULT-17 + PLAT-04, PLAT-06, PLAT-07, PLAT-12, PLAT-01, LEFT-21, LEFT-25, PLAT-19 + LEFT-19 (if decision 7 says yes) | Independent of R1 to R3 |
 | R5 | Sign-in messages, narration and playback: VAULT-15, VAULT-05 + UI-02, AUDIO-02, AUDIO-03 + UI-12, AUDIO-04, AUDIO-05, AUDIO-06, AUDIO-12. Added on 2026-12-14, needing your OK: OWNER-2's fix. Then the device test on both devices | After R1 and R2. Task 5.9 also needs R3 shipped with Task 3.7, and device check 7 reported; otherwise R5 ships without it |
 | R6 | Smaller Drive fixes (step 1d; these may move to Phase 4): VAULT-08, VAULT-18, VAULT-04, VAULT-09, VAULT-12, VAULT-13, UI-08, UI-15 (if decision 8 says yes), PLAT-10 | After R5 |
-| A | The aligner engine (FEAT-21, added 2026-12-17): the mixed-folder rule and new options in the owner's `align-library.mjs`, which the owner runs by hand. The night wrapper (01:00 to 06:45 over `D:\Audiobooks\@ToAlign` and the Vault) was dropped on 2026-12-18. Laptop only: nothing in this repo changes, so it publishes no release | After R1's push. It ends when engine 3.1, with the review's fixes, is installed |
+| A | The aligner engine (FEAT-21, added 2026-12-17): the mixed-folder rule and new options in the owner's `align-library.mjs`, which the owner runs by hand. The night wrapper (01:00 to 06:45 over `D:\Audiobooks\@ToAlign` and the Vault) was dropped on 2026-12-18. Laptop only: nothing in this repo changes, so it publishes no release | After R1's push. It ends when the engine, with the review's fixes, runs from its own folder, `D:\@Projects\align-library\` |
 
 The order follows the roadmap's priorities:
 1. the data-loss fixes (R1);
@@ -3608,14 +3608,24 @@ Task 5.3 already added the stall timeout.
 ## Batch A: The overnight aligner (FEAT-21; laptop only, no release; the night runner was dropped on 2026-12-18)
 
 **Changed on 2026-12-18: the night runner is dropped.** Told what the runner would do, the owner answered "dont run it, i like doing it by hand after i edit audiobook and epubs". Asked "Drop the overnight runner from Phase 1?", they answered "Drop it". So:
-- **Built, and kept:** Tasks A.1 to A.8. Engine 3.1 is installed at `D:\align-library.mjs`, and the owner runs it by hand through `D:\Align sync files.cmd`. The wrapper's module (Task A.8) stays in the wrapper repo, unused.
+- **Built, and kept:** Tasks A.1 to A.8. Engine 3.1 was installed at `D:\align-library.mjs`, and the owner runs it by hand through `D:\Align sync files.cmd`. The wrapper's module (Task A.8) stays in the wrapper repo, unused.
 - **Dropped:** Tasks A.9 to A.11: the night runner, the morning note, the controls, the scheduled tasks, the `D:\Audiobooks\@ToAlign` queue folder and the supervised night. Their text stays below as a record. Don't build them, register nothing, and change no power or Windows Update setting.
+- **Its own folder (asked on 2026-12-18).** The owner asked: "Can you make a folder for `D:\align-library.mjs` in D:\@Projects that contains all its files, and all the files it will generate should be present in the folder?" They chose one folder that also holds the history and tests ("Yes, one folder"). They OK'd deleting the old copies once a dry run passes from the new folder ("Yes, delete them"). `D:\@Projects\align-library\` holds:
+  - `align-library.mjs`, the engine; `Align sync files.cmd`, the launcher; `align-library.log`, the log; `README.md`, the guide to manual runs;
+  - `work\`, the engine's work folder with its lock, moved from `%LOCALAPPDATA%\AudioRead\align-work` (an engine change);
+  - `old-versions\`, the 3.0 and 1.x copies from `D:\`;
+  - `dev\`, the wrapper repo from `D:\@Projects\AudioRead-tools\overnight-align\`, and `dev-notes\`, the batch's working notes from `D:\@Projects\AudioRead-tools\sdd-batch-a\`.
+
+  Each book's `Sync` folder stays in the book folder, because the app reads it there. stalign stays where npm installed it.
 - **Left to do:**
-  - fix the whole-batch review's confirmed engine findings, with tests, and reinstall the engine by Task A.7 Step 4;
-  - commit Task A.9's unfinished files in the wrapper repo, marked as dropped, then delete its `.test\` scratch folder;
+  - fix the whole-batch review's confirmed engine findings, with tests (version 3.2);
+  - make the engine's work folder default to `work\` next to the script, with tests;
+  - commit Task A.9's unfinished files in the wrapper repo, marked as dropped (done: `42e6f0c`), then delete its `.test\` scratch folder;
   - replace the Vault's real path with `<Vault>` in the 2 old lines of `D:\align-library.log`, as the owner OK'd on 2026-12-18;
-  - finish the guide to manual runs, `D:\@Projects\AudioRead-notes\engine-3.1-manual-runs.md`.
-- **Done when** those four are done.
+  - build the folder above, install the engine there with Task A.7 Step 4's hash check, and dry-run from it;
+  - then delete what the owner OK'd: the old aligner files at the root of `D:\`, `%LOCALAPPDATA%\AudioRead`, and any `.stalign_cache` folders that older versions left in book folders;
+  - finish the guide as the folder's `README.md`.
+- **Done when** those are done.
 
 **Added on 2026-12-17.** Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". So this batch needs no further OK to start. Its owner gates are in Task A.11.
 
@@ -4290,7 +4300,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 - Added on 2026-12-14, if the owner OKs them:
   - a start with no Vault change shows no scan banner (Task 3.6);
   - if Task 5.9 built a code branch: narration resumes after a 2-minute pause within 0.5 s of a 5-second pause, or under the owner's limit (device test item 9).
-- Added on 2026-12-17, changed on 2026-12-18 when the owner dropped the night runner: Batch A's left-to-do items are done (see its first note). Engine 3.1 is installed with the review's fixes, and its tests pass.
+- Added on 2026-12-17, changed on 2026-12-18 when the owner dropped the night runner: Batch A's left-to-do items are done (see its first note): the engine runs from `D:\@Projects\align-library\` with the review's fixes, and its tests pass.
 
 ## Coverage: every Phase 1 item
 
@@ -4402,7 +4412,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
   - every `align-library.mjs` line cited was read in version 3.0 on 2026-12-17;
   - the operations facts come from that day's review (`review-journal.jsonl`). That day the Vault shortcut was resolved on this laptop without printing its target, and Windows PowerShell's toast AppID was read from `Get-StartApps`;
   - the expected 26 and 17 on `D:\Audiobooks` are `table.md`'s counts plus one folder checked by hand.
-- **Changed on 2026-12-18** (Batch A): the owner dropped the night runner. The Status note, the batch table, Batch A's first note, Tasks A.9 to A.11, the exit criteria, the coverage row, deviation 15 and the Execution section say so. No other batch depends on Batch A.
+- **Changed on 2026-12-18** (Batch A): the owner dropped the night runner. The Status note, the batch table, Batch A's first note, Tasks A.9 to A.11, the exit criteria, the coverage row, deviation 15 and the Execution section say so. No other batch depends on Batch A. The same day the owner asked for the aligner's own folder; Batch A's first note gives the layout.
 
 ## Execution
 
@@ -4413,6 +4423,6 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 
 Either way, a batch ships only through its ship task, and each push publishes a release that the owner installs.
 
-Batch A is the exception. It works in its own local repository (`D:\@Projects\AudioRead-tools\overnight-align\`, no remote) and on `D:\align-library.mjs`. It ships by installing the engine (Task A.7 Step 4), not by a push, and never triggers a release. The supervised night was dropped on 2026-12-18 with the night runner.
+Batch A is the exception. It works in its own local repository (`D:\@Projects\AudioRead-tools\overnight-align\`, no remote) and on `D:\align-library.mjs`; both move to `D:\@Projects\align-library\` (see Batch A's first note). It ships by installing the engine (Task A.7 Step 4), not by a push, and never triggers a release. The supervised night was dropped on 2026-12-18 with the night runner.
 
 **Work on main, with no worktree and no branch.** Both execution skills set up an isolated worktree, and ask for explicit consent before implementation starts on main. The owner's standing rule is that consent: "don't create any extra branches; remove all branches except main. We will edit the main, commit and push." So skip the worktree step. Run every command in the main checkout, `D:\@Projects\AudioRead`, by absolute path, and start any session for this plan there, not in a worktree. A session whose folder is a worktree can't use the Edit and Write tools on the main checkout: the app's worktree guard blocks them.
