@@ -70,7 +70,16 @@ export interface ApplyDriveScanResult {
   scanTombstones: string[];
 }
 
-const AUTO_RESCAN_MS = 12 * 60 * 60 * 1000;
+// Automatic scans: one at every app start, then at most every 30 minutes (OWNER-1).
+const AUTO_RESCAN_MS = 30 * 60 * 1000;
+let launchScanDone = false;
+/** When the last scan started, whatever came of it. Kept in memory only. */
+let lastAttemptAt = 0;
+/** Tests only. */
+export const _resetDriveLaunchScan = (): void => {
+  launchScanDone = false;
+  lastAttemptAt = 0;
+};
 const COVER_SIZE_PX = 800;
 const COVER_CONCURRENCY = 4;
 
@@ -285,7 +294,11 @@ const scanFailed = async (error: unknown): Promise<DriveSyncOutcome> => {
  */
 let generation = new AbortController();
 
-const runDriveSync = async (appService: AppService, force: boolean): Promise<DriveSyncOutcome> => {
+const runDriveSync = async (
+  appService: AppService,
+  force: boolean,
+  launch: boolean,
+): Promise<DriveSyncOutcome> => {
   const { signal } = generation;
   const status = useDriveLibraryStore.getState();
   const finish = (outcome: DriveSyncOutcome): DriveSyncOutcome => {
@@ -305,12 +318,18 @@ const runDriveSync = async (appService: AppService, force: boolean): Promise<Dri
   await showDriveLibrary();
   const folder = useSettingsStore.getState().settings.googleDrive?.library;
   if (!folder?.folderId) return finish({ status: 'no-folder' });
-  if (!force && folder.lastScanAt && Date.now() - folder.lastScanAt < AUTO_RESCAN_MS) {
+  // An attempt counts too, so a cancelled or failed scan isn't retried at every return.
+  const lastRunAt = Math.max(folder.lastScanAt ?? 0, lastAttemptAt);
+  const launchScan = launch && !launchScanDone;
+  if (!force && !launchScan && Date.now() - lastRunAt < AUTO_RESCAN_MS) {
     const books = useLibraryStore
       .getState()
       .library.filter((b) => isDriveBook(b) && !b.deletedAt).length;
-    return finish({ status: 'ok', books, hadErrors: !!folder.lastScanError });
+    // Not through finish: a throttled run must not replace the last real outcome.
+    return { status: 'ok', books, hadErrors: !!folder.lastScanError };
   }
+  if (launch) launchScanDone = true;
+  lastAttemptAt = Date.now();
 
   status.setScanning(true);
   try {
@@ -368,13 +387,13 @@ let inflight: Promise<DriveSyncOutcome> | null = null;
 /**
  * Scan the library folder and update the shelf, covers and scan cache.
  * Single-flight; updates useDriveLibraryStore while it runs. `force` skips the
- * auto-rescan throttle.
+ * auto-rescan throttle, and so does the first `launch` call of an app run.
  */
 export const syncDriveLibrary = (
   appService: AppService,
-  opts?: { force?: boolean },
+  opts?: { force?: boolean; launch?: boolean },
 ): Promise<DriveSyncOutcome> => {
-  inflight ??= runDriveSync(appService, !!opts?.force).finally(() => {
+  inflight ??= runDriveSync(appService, !!opts?.force, !!opts?.launch).finally(() => {
     inflight = null;
   });
   return inflight;

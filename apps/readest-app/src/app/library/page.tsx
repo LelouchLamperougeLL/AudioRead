@@ -27,7 +27,6 @@ import type { LibrarySearchTarget } from '@/types/book';
 import { navigateToLibrary, navigateToReader } from '@/utils/nav';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
 import { isDriveBook, isOffShelfDriveRecord } from '@/utils/drive';
-import { loggableError } from '@/services/driveLibrary/driveApi';
 import { hideVaultBook } from '@/services/driveLibrary/hiddenBooks';
 import { listFormater, markBookDeleted } from '@/utils/book';
 import { getImportErrorMessage } from '@/services/errors';
@@ -65,6 +64,7 @@ import { useLibraryFileSync } from './hooks/useLibraryFileSync';
 import { useBookTransferActions } from './hooks/useBookTransferActions';
 import { useAbsOfflineDownload } from './hooks/useAbsOfflineDownload';
 import { useAutoImportFolders } from './hooks/useAutoImportFolders';
+import { useDriveLibraryAutoScan } from './hooks/useDriveLibraryAutoScan';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useTransferStore } from '@/store/transferStore';
 import { useBackgroundTexture } from '@/hooks/useBackgroundTexture';
@@ -150,7 +150,6 @@ import {
   canScanDriveLibrary,
   runDriveLibrarySync,
 } from '@/components/settings/integrations/driveLibraryActions';
-import { mirrorDriveProgress, syncDriveLibrary } from '@/services/driveLibrary/library';
 import { getGoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
@@ -396,29 +395,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   useWebBrowserDownloads();
   useTransferQueue(libraryLoaded);
 
-  // The Drive library: mirror each Drive book's last-used edition onto its stub,
-  // then rescan (syncDriveLibrary throttles automatic scans itself). Only with a
-  // Google token that can read Drive; never fatal to the page.
-  useEffect(() => {
-    if (!appService || !libraryLoaded || !isTauriAppPlatform()) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const state = await getGoogleConnectionState();
-        if (cancelled || !state.connected || !state.driveReadonly) return;
-        await mirrorDriveProgress(appService).catch((e) =>
-          console.warn('[drive-library] progress mirror failed', loggableError(e)),
-        );
-        if (cancelled) return;
-        await syncDriveLibrary(appService);
-      } catch (e) {
-        console.warn('[drive-library] automatic scan failed', loggableError(e));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [appService, libraryLoaded]);
+  useDriveLibraryAutoScan(appService, libraryLoaded);
 
   const { pullLibrary, pushLibrary } = useBooksSync();
   // Library-scoped auto-sync for the active third-party cloud provider (WebDAV /

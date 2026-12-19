@@ -58,6 +58,7 @@ import {
   removeDriveLibrary,
   showDriveLibrary,
   syncDriveLibrary,
+  _resetDriveLaunchScan,
 } from '@/services/driveLibrary/library';
 import {
   appTextStore,
@@ -245,6 +246,7 @@ describe('Drive library service', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    _resetDriveLaunchScan();
     fake = createFakeAppService();
     useLibraryStore.getState().setDriveShelfHidden(false);
     useLibraryStore.getState().setLibrary([]);
@@ -431,19 +433,78 @@ describe('Drive library service', () => {
     });
   });
 
-  test('throttles automatic rescans for 12 hours unless forced', async () => {
+  const MINUTE = 60_000;
+  const scannedAgo = (ms: number) => {
+    h.state.settings = {
+      googleDrive: {
+        library: { folderId: 'root', folderName: 'Audiobooks', lastScanAt: Date.now() - ms },
+      },
+    };
+  };
+
+  test('throttles automatic rescans for 30 minutes unless forced', async () => {
     vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([]));
-    const lib = { folderId: 'root', folderName: 'Audiobooks' };
-    h.state.settings = { googleDrive: { library: { ...lib, lastScanAt: Date.now() - 3_600_000 } } };
+    scannedAgo(29 * MINUTE);
     expect(await syncDriveLibrary(fake.appService)).toMatchObject({ status: 'ok' });
     expect(scanDriveLibrary).not.toHaveBeenCalled();
     await syncDriveLibrary(fake.appService, { force: true });
     expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
-    h.state.settings = {
-      googleDrive: { library: { ...lib, lastScanAt: Date.now() - 13 * 3_600_000 } },
-    };
+  });
+
+  test('an automatic scan runs again after 30 minutes', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([]));
+    scannedAgo(29 * MINUTE);
     await syncDriveLibrary(fake.appService);
-    expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+    expect(scanDriveLibrary).not.toHaveBeenCalled();
+    scannedAgo(31 * MINUTE);
+    await syncDriveLibrary(fake.appService);
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  test('the launch scan skips the throttle once', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([]));
+    scannedAgo(MINUTE);
+    await syncDriveLibrary(fake.appService, { launch: true });
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    expect(await syncDriveLibrary(fake.appService, { launch: true })).toMatchObject({
+      status: 'ok',
+    });
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  test('a launch call that stops at a gate does not use up the launch scan', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([]));
+    scannedAgo(MINUTE);
+    vi.mocked(getGoogleConnectionState).mockResolvedValueOnce({ ...CONNECTED, connected: false });
+    expect(await syncDriveLibrary(fake.appService, { launch: true })).toEqual({
+      status: 'not-connected',
+    });
+    await syncDriveLibrary(fake.appService, { launch: true });
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  test('a throttled run leaves the last outcome alone', async () => {
+    const failure = { status: 'error', kind: 'unknown' } as const;
+    useDriveLibraryStore.getState().setLastOutcome(failure);
+    scannedAgo(MINUTE);
+    expect(await syncDriveLibrary(fake.appService)).toMatchObject({ status: 'ok' });
+    expect(useDriveLibraryStore.getState().lastOutcome).toBe(failure);
+  });
+
+  test('an automatic run waits 30 minutes after a failed scan', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.mocked(scanDriveLibrary).mockRejectedValue(new Error('Drive root unreachable'));
+      await syncDriveLibrary(fake.appService);
+      expect(libraryState()['lastScanAt']).toBeUndefined();
+      await syncDriveLibrary(fake.appService);
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 31 * MINUTE);
+      await syncDriveLibrary(fake.appService);
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('is single-flight', async () => {
