@@ -252,10 +252,11 @@ export const scanDriveLibrary = async (
   let foldersVisited = 0;
 
   // Only Drive refusing this one folder is a per-folder failure. A sign-in
-  // failure, a 401, a lost connection or an abort stops the whole scan.
+  // failure, a 401, a lost connection or an abort stops the whole scan, and so
+  // does the root, which has no healthy remainder to keep.
   const recordFolderFailure = (e: unknown, id: string, name: string) => {
     signal?.throwIfAborted();
-    if (!(e instanceof DriveApiError) || e.status === 401) throw e;
+    if (id === resolvedRootId || !(e instanceof DriveApiError) || e.status === 401) throw e;
     failedFolderIds.push(id);
     errorMessages.push(e.message || `Failed to list folder ${name}`);
   };
@@ -271,8 +272,6 @@ export const scanDriveLibrary = async (
     try {
       children = await list(id);
     } catch (e) {
-      // The root has no healthy remainder to keep.
-      if (ancestors.length === 0 && id === resolvedRootId) throw e;
       recordFolderFailure(e, id, name);
       return;
     }
