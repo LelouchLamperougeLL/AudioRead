@@ -66,6 +66,8 @@ describe('DriveScanBanner', () => {
   const record = (outcome: DriveSyncOutcome) =>
     act(() => useDriveLibraryStore.getState().setLastOutcome(outcome));
   const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  // The failure line is also in the hidden live region; this finds the visible one.
+  const shown = (line: string) => screen.queryByText(line, { ignore: '[role="status"]' });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -113,11 +115,11 @@ describe('DriveScanBanner', () => {
     renderBanner();
     record({ status: 'error', kind: 'offline' });
     press('Dismiss');
-    expect(screen.queryByText(OFFLINE_LINE)).toBeNull();
+    expect(shown(OFFLINE_LINE)).toBeNull();
 
     record({ status: 'error', kind: 'offline' });
 
-    expect(screen.queryByText(OFFLINE_LINE)).toBeNull();
+    expect(shown(OFFLINE_LINE)).toBeNull();
   });
 
   it('stays dismissed when the library page mounts again', () => {
@@ -127,10 +129,10 @@ describe('DriveScanBanner', () => {
     first.unmount();
 
     renderBanner();
-    expect(screen.queryByText(EXPIRED_LINE)).toBeNull();
+    expect(shown(EXPIRED_LINE)).toBeNull();
 
     record({ status: 'error', kind: 'offline' });
-    expect(screen.getByText(OFFLINE_LINE)).toBeTruthy();
+    expect(shown(OFFLINE_LINE)).toBeTruthy();
   });
 
   it('ends a dismissal for another outcome recorded while the page is away', () => {
@@ -143,18 +145,27 @@ describe('DriveScanBanner', () => {
     record({ status: 'needs-reconnect' });
     renderBanner();
 
-    expect(screen.getByText(EXPIRED_LINE)).toBeTruthy();
+    expect(shown(EXPIRED_LINE)).toBeTruthy();
   });
 
-  it('announces a failure but not the changing folder count', () => {
-    useDriveLibraryStore.setState({ scanning: true, foldersVisited: 7 });
+  it('announces a failure through a live region that was there before it', () => {
     renderBanner();
-    expect(screen.queryByRole('status')).toBeNull();
+    const live = screen.getByRole('status');
+    expect(live.textContent).toBe('');
+
+    // The folder count changes at every folder, so a scan announces nothing.
+    act(() => useDriveLibraryStore.getState().setScanning(true));
+    act(() => useDriveLibraryStore.getState().setFoldersVisited(7));
+    expect(live.textContent).toBe('');
 
     record({ status: 'needs-reconnect' });
     act(() => useDriveLibraryStore.getState().setScanning(false));
+    // getByRole also fails if the visible text has a live role of its own.
+    expect(screen.getByRole('status')).toBe(live);
+    expect(live.textContent).toBe(EXPIRED_LINE);
 
-    expect(screen.getByRole('status').textContent).toBe(EXPIRED_LINE);
+    press('Dismiss');
+    expect(live.textContent).toBe('');
   });
 
   it('shows again for an outcome with another key', () => {
@@ -163,11 +174,11 @@ describe('DriveScanBanner', () => {
     press('Dismiss');
 
     record({ status: 'error', kind: 'rate-limited' });
-    expect(screen.getByText(BUSY_LINE)).toBeTruthy();
+    expect(shown(BUSY_LINE)).toBeTruthy();
 
     // The other outcome ended the dismissal, so the first failure shows too.
     record({ status: 'error', kind: 'offline' });
-    expect(screen.getByText(OFFLINE_LINE)).toBeTruthy();
+    expect(shown(OFFLINE_LINE)).toBeTruthy();
   });
 
   it('shows a scan after a dismissal, and keeps the same failure hidden after it', () => {
@@ -180,6 +191,6 @@ describe('DriveScanBanner', () => {
 
     record({ status: 'needs-reconnect' });
     act(() => useDriveLibraryStore.getState().setScanning(false));
-    expect(screen.queryByText(EXPIRED_LINE)).toBeNull();
+    expect(shown(EXPIRED_LINE)).toBeNull();
   });
 });
