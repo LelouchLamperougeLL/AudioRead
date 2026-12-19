@@ -74,12 +74,12 @@ export interface ApplyDriveScanResult {
 // Automatic scans: one at every app start, then at most every 30 minutes (OWNER-1).
 const AUTO_RESCAN_MS = 30 * 60 * 1000;
 let launchScanDone = false;
-/** When the last scan started, whatever came of it. Kept in memory only. */
-let lastAttemptAt = 0;
+/** When the last scan of a folder started, whatever came of it. Kept in memory only. */
+let lastAttempt: { folderId: string; at: number } | null = null;
 /** Tests only. */
 export const _resetDriveLaunchScan = (): void => {
   launchScanDone = false;
-  lastAttemptAt = 0;
+  lastAttempt = null;
 };
 const COVER_SIZE_PX = 800;
 const COVER_CONCURRENCY = 4;
@@ -357,14 +357,18 @@ const runDriveSync = async (
   if (!(await isVaultMembershipCurrent())) {
     // Never delete on a membership change: a release whose list misses an
     // address must not cost that person their Drive data (VAULT-M1).
-    await hideDriveLibrary('not-member');
+    // Once is enough: every return to the app comes through here.
+    if (useSettingsStore.getState().settings.googleDrive?.libraryHidden !== 'not-member') {
+      await hideDriveLibrary('not-member');
+    }
     return finish({ status: 'not-member' });
   }
   await showDriveLibrary();
   const folder = useSettingsStore.getState().settings.googleDrive?.library;
   if (!folder?.folderId) return finish({ status: 'no-folder' });
   // An attempt counts too, so a cancelled or failed scan isn't retried at every return.
-  const lastRunAt = Math.max(folder.lastScanAt ?? 0, lastAttemptAt);
+  const attemptedAt = lastAttempt?.folderId === folder.folderId ? lastAttempt.at : 0;
+  const lastRunAt = Math.max(folder.lastScanAt ?? 0, attemptedAt);
   const launchScan = launch && !launchScanDone;
   if (!force && !launchScan && Date.now() - lastRunAt < AUTO_RESCAN_MS) {
     const books = useLibraryStore
@@ -374,7 +378,7 @@ const runDriveSync = async (
     return { status: 'ok', books, hadErrors: !!folder.lastScanError };
   }
   if (launch) launchScanDone = true;
-  lastAttemptAt = Date.now();
+  lastAttempt = { folderId: folder.folderId, at: Date.now() };
 
   status.setScanning(true);
   try {

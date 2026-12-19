@@ -45,6 +45,7 @@ vi.mock('@/services/driveLibrary/mp4', async (importOriginal) => ({
 import {
   getGoogleConnectionState,
   isVaultMembershipCurrent,
+  saveGoogleDriveSettings,
 } from '@/services/sync/providers/gdrive/googleConnection';
 import { createDriveApi } from '@/services/driveLibrary/client';
 import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
@@ -581,6 +582,40 @@ describe('Drive library service', () => {
     });
     await syncDriveLibrary(fake.appService, { launch: true });
     expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  test('a launch call that finds no folder does not use up the launch scan', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([]));
+    h.state.settings = { googleDrive: {} };
+    expect(await syncDriveLibrary(fake.appService, { launch: true })).toEqual({
+      status: 'no-folder',
+    });
+    scannedAgo(MINUTE);
+    await syncDriveLibrary(fake.appService, { launch: true });
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  test('a new library folder is scanned at once after an attempt on the old one', async () => {
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([]));
+    await syncDriveLibrary(fake.appService);
+    h.state.settings = { googleDrive: { library: { folderId: 'other', folderName: 'Other' } } };
+    await syncDriveLibrary(fake.appService);
+    expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(scanDriveLibrary).mock.calls[1]![1]).toBe('other');
+  });
+
+  test('a second run for a removed member saves no settings and aborts nothing', async () => {
+    vi.mocked(isVaultMembershipCurrent).mockResolvedValue(false);
+    await syncDriveLibrary(fake.appService);
+    vi.mocked(saveGoogleDriveSettings).mockClear();
+    const abort = vi.spyOn(AbortController.prototype, 'abort');
+    try {
+      expect(await syncDriveLibrary(fake.appService)).toEqual({ status: 'not-member' });
+      expect(saveGoogleDriveSettings).not.toHaveBeenCalled();
+      expect(abort).not.toHaveBeenCalled();
+    } finally {
+      abort.mockRestore();
+    }
   });
 
   test('a throttled run leaves the last outcome alone', async () => {
