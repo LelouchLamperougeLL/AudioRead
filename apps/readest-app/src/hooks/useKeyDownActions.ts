@@ -68,7 +68,11 @@ export const useKeyDownActions = ({
         if (event.key === 'Escape') {
           onCancelRef.current?.();
         } else if (event.key === 'Enter') {
-          onConfirmRef.current?.();
+          // Enter on a button also clicks it, so confirming here as well would
+          // confirm from Cancel. A held key must not confirm what it opened.
+          const onButton =
+            event.target instanceof Element && event.target.closest('button, [role="button"]');
+          if (!onButton && !event.repeat) onConfirmRef.current?.();
         }
         event.stopPropagation();
       }

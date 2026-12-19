@@ -5,7 +5,9 @@ import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library
 
 vi.mock('@/context/EnvContext', () => ({ useEnv: () => ({ appService: null }) }));
 vi.mock('@/store/deviceStore', () => ({ useDeviceControlStore: () => ({}) }));
+vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => (key: string) => key }));
 
+import Alert from '@/components/Alert';
 import { useKeyDownActions } from '@/hooks/useKeyDownActions';
 
 afterEach(cleanup);
@@ -45,6 +47,74 @@ describe('useKeyDownActions', () => {
 
     expect(onConfirm).not.toHaveBeenCalled();
     expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  // Enter on a focused button also clicks it (the browser's default action), so
+  // the hook must leave that Enter to the button: otherwise Enter on Cancel
+  // confirms first, and Enter on the confirm button confirms twice.
+  describe('Enter in an Alert', () => {
+    // fireEvent doesn't run default actions: click as the browser would.
+    const pressEnter = (element: Element) => {
+      if (fireEvent.keyDown(element, { key: 'Enter' })) fireEvent.click(element);
+    };
+    const renderAlert = () => {
+      const onCancel = vi.fn();
+      const onConfirm = vi.fn();
+      render(
+        <Alert title='Remove?' message='Body text' onCancel={onCancel} onConfirm={onConfirm} />,
+      );
+      return { onCancel, onConfirm };
+    };
+
+    it('only cancels on a focused Cancel', () => {
+      const { onCancel, onConfirm } = renderAlert();
+
+      pressEnter(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(onConfirm).not.toHaveBeenCalled();
+      expect(onCancel).toHaveBeenCalledOnce();
+    });
+
+    it('confirms exactly once on a focused confirm button', () => {
+      const { onConfirm } = renderAlert();
+
+      pressEnter(screen.getByRole('button', { name: 'Confirm' }));
+
+      expect(onConfirm).toHaveBeenCalledOnce();
+    });
+
+    // A held Enter that opened the dialog must not go on to confirm it.
+    it('does not confirm on a repeated Enter', () => {
+      const { onConfirm } = renderAlert();
+
+      fireEvent.keyDown(screen.getByText('Body text'), { key: 'Enter', repeat: true });
+      fireEvent.keyDown(window, { key: 'Enter', repeat: true });
+
+      expect(onConfirm).not.toHaveBeenCalled();
+    });
+
+    it('still confirms on the dialog body', () => {
+      const { onConfirm } = renderAlert();
+
+      fireEvent.keyDown(screen.getByText('Body text'), { key: 'Enter' });
+
+      expect(onConfirm).toHaveBeenCalledOnce();
+    });
+  });
+
+  // A shelf item is a `div role="button"` that keeps focus under a dialog.
+  it('leaves Enter inside an element with the button role to that element', () => {
+    const onConfirm = vi.fn();
+    renderHook(() => useKeyDownActions({ onConfirm }));
+    render(
+      <div role='button' tabIndex={0}>
+        <span>Item</span>
+      </div>,
+    );
+
+    fireEvent.keyDown(screen.getByText('Item'), { key: 'Enter' });
+
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   // Popup and Menu pass their container as elementRef. Each time the effect
