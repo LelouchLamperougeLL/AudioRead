@@ -8,6 +8,7 @@ import { createDriveApi } from '@/services/driveLibrary/client';
 import { openDriveEpub } from '@/services/driveLibrary/openDriveEpub';
 import { appTextStore, saveScanCache } from '@/services/driveLibrary/scanCache';
 import { getCopyStamp, getLastEdition } from '@/services/driveLibrary/state';
+import { type BookData, useBookDataStore } from '@/store/bookDataStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { getLocalBookFilename } from '@/utils/book';
 import { driveBookHash, driveCopyHash } from '@/utils/drive';
@@ -105,8 +106,11 @@ describe('openDriveEpub', () => {
     await writeCache('t2', 'm2');
     download.mockClear();
     download.mockResolvedValue(new Uint8Array([9]));
+    // The reader left the old parsed book under the hash the new file reuses.
+    useBookDataStore.setState({ booksData: { [first.hash]: {} as BookData } });
     const again = await openDriveEpub(fake.appService, stub, 'e1');
 
+    expect(useBookDataStore.getState().getBookData(first.hash)).toBeNull();
     expect(download).toHaveBeenCalledTimes(1);
     expect(again.hash).toBe(first.hash);
     expect(fileBytes(again)).toEqual([9]);

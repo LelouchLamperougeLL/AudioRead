@@ -27,6 +27,7 @@ import {
 import { hasDriveCopies, removeDriveCopies } from '@/app/library/utils/driveCopies';
 import Alert, { destructiveConfirmClass } from '@/components/Alert';
 import ModalPortal from '@/components/ModalPortal';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
 import BookItem from './BookItem';
@@ -167,7 +168,11 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
     try {
       await removeDriveCopies(appService, book);
     } catch (e) {
-      console.warn('[drive-library] could not remove the offline copies', e);
+      console.warn('[drive-library] could not remove the offline copies', loggableError(e));
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _('Failed to remove the offline copies'),
+      });
     }
   };
 
@@ -471,6 +476,8 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
   });
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // The item keeps focus under its confirm: its keys must not open the book.
+    if (confirmRemoveCopies) return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       handleOpenItem();

@@ -1,5 +1,6 @@
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
+import { useBookDataStore } from '@/store/bookDataStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { clearCopyStamps } from '@/services/driveLibrary/state';
 
@@ -24,7 +25,11 @@ export const purgeDriveCopies = async (appService: AppService, stub: Book): Prom
   const { library, setLibrary } = useLibraryStore.getState();
   const copies = library.filter((book) => book.driveBook === stub.hash);
   if (copies.length === 0) return;
-  for (const copy of copies) await appService.deleteBook(copy, 'purge');
+  for (const copy of copies) {
+    await appService.deleteBook(copy, 'purge');
+    // A re-download gets the same hash: drop the parsed book and config.
+    useBookDataStore.getState().clearBookData(copy.hash);
+  }
   const remaining = useLibraryStore
     .getState()
     .library.filter((book) => book.driveBook !== stub.hash);

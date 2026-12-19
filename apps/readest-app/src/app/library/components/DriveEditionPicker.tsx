@@ -32,6 +32,7 @@ import { hasDriveCopies, removeDriveCopies } from '@/app/library/utils/driveCopi
 import type { Book } from '@/types/book';
 import { formatBytes } from '@/utils/book';
 import { formatDuration } from '@/utils/duration';
+import { eventDispatcher } from '@/utils/event';
 import { navigateToReader } from '@/utils/nav';
 
 interface DriveEditionPickerProps {
@@ -107,6 +108,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
   const [rowError, setRowError] = useState<string | null>(null);
   const [rescanning, setRescanning] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const hasCopies = useLibraryStore((s) => !!book && hasDriveCopies(s.library, book.hash));
   const abortRef = useRef<AbortController | null>(null);
 
@@ -207,12 +209,18 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
   const removeCopies = async () => {
     setConfirmRemove(false);
     if (!book || !appService) return;
+    setRemoving(true);
     try {
       await removeDriveCopies(appService, book);
     } catch (e) {
-      console.warn('[drive-library] could not remove the offline copies', e);
+      console.warn('[drive-library] could not remove the offline copies', loggableError(e));
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _('Failed to remove the offline copies'),
+      });
     }
     await load(book);
+    setRemoving(false);
   };
 
   const connect = () => {
@@ -231,6 +239,9 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
     return option ? { kind: 'audio' as const, option } : null;
   })();
 
+  // No edition opens while a download or a removal runs.
+  const busy = !!download || removing;
+
   const epubRow = (option: DriveEpubOption) => {
     const active = download?.key === option.key;
     const percent =
@@ -247,7 +258,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
               : formatBytes(option.size)
         }
         badge={option.offline ? _('Offline') : undefined}
-        disabled={!!download && !active}
+        disabled={busy && !active}
         onClick={() => void openEpub(option)}
       >
         {active && (
@@ -345,7 +356,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
                         edition: continueOption.option.label || _('Audiobook'),
                       })
                 }
-                disabled={!!download}
+                disabled={busy}
                 onClick={() =>
                   continueOption.kind === 'epub'
                     ? void openEpub(continueOption.option)
@@ -360,7 +371,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
               {hasCopies && (
                 <EditionRow
                   title={_('Remove offline copies')}
-                  disabled={!!download}
+                  disabled={busy}
                   onClick={() => setConfirmRemove(true)}
                 />
               )}
@@ -373,7 +384,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
                   key={option.key}
                   title={option.label || _('Audiobook')}
                   detail={audioDetail(_, option)}
-                  disabled={!!download}
+                  disabled={busy}
                   onClick={() => void openAudio(option)}
                 />
               ))}

@@ -3,6 +3,7 @@
  * hidden copy record (format EPUB, driveBook = the stub's hash), and return it
  * for the reader (`navigateToReader(router, [copy.hash])`).
  */
+import { useBookDataStore } from '@/store/bookDataStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
@@ -64,6 +65,8 @@ export const openDriveEpub = async (
     });
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     await appService.writeFile(getLocalBookFilename(record), 'Books', buffer as ArrayBuffer);
+    // An overwritten copy keeps its hash: the old parsed book must not serve it.
+    useBookDataStore.getState().clearBookData(hash);
     await copyStubCover(appService, stub, record);
     await setCopyStamp(appService, stub.hash, epubKey, {
       modifiedTime: edition.file.modifiedTime,

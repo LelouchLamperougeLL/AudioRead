@@ -9,6 +9,7 @@ import {
   saveAudioPosition,
   setCopyStamp,
 } from '@/services/driveLibrary/state';
+import { type BookData, useBookDataStore } from '@/store/bookDataStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { createFakeAppService } from '../../services/driveLibrary/driveTestUtils';
 
@@ -45,5 +46,24 @@ describe('removeDriveCopies', () => {
       durationSec: 100,
     });
     expect(await getCopyStamp(appService, 'stub', 'epub-1')).toBeNull();
+  });
+
+  // A re-download gets the same hash, so a parsed book left in the store would
+  // serve the new file.
+  it('drops the cached book data of each purged copy', async () => {
+    const appService = {
+      ...createFakeAppService().appService,
+      deleteBook: vi.fn(async () => {}),
+    } as unknown as AppService;
+    // No dash in the hash: the store keys on what comes before one.
+    useLibraryStore.getState().setLibrary([stub, make('cached', { driveBook: 'stub' })]);
+    useBookDataStore.setState({
+      booksData: { cached: {} as BookData, other: {} as BookData },
+    });
+
+    await removeDriveCopies(appService, stub);
+
+    expect(useBookDataStore.getState().getBookData('cached')).toBeNull();
+    expect(useBookDataStore.getState().getBookData('other')).not.toBeNull();
   });
 });

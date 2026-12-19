@@ -6,6 +6,7 @@ import type { Book } from '@/types/book';
 import type { DrivePickerModel } from '@/services/driveLibrary/editions';
 import { useDrivePickerStore } from '@/store/drivePickerStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import { eventDispatcher } from '@/utils/event';
 
 const loadDrivePickerModel = vi.hoisted(() => vi.fn());
 const openDriveEpub = vi.hoisted(() => vi.fn());
@@ -247,6 +248,53 @@ describe('DriveEditionPicker', () => {
     expect(clearCopyStamps).toHaveBeenCalledWith(appService, 'stub-hash');
     expect(screen.queryByText('Remove offline copies?')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove offline copies' })).toBeNull();
+  });
+
+  const confirmRemoval = async () => {
+    useLibraryStore.getState().setLibrary([stub, copy]);
+    await openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove offline copies' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  };
+
+  it('shows an error toast when the removal fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
+    deleteBook.mockRejectedValueOnce(new Error('disk'));
+
+    await confirmRemoval();
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith('toast', {
+        type: 'error',
+        message: 'Failed to remove the offline copies',
+      }),
+    );
+    warn.mockRestore();
+    dispatch.mockRestore();
+  });
+
+  it('disables the edition rows and the Remove row while the removal runs', async () => {
+    let finish = () => {};
+    deleteBook.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await confirmRemoval();
+
+    const rows = [/Continue/, /^Standard/, /Illustrated/, /Full cast/, /Remove offline copies/];
+    const disabled = () =>
+      rows.map((name) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled);
+    expect(disabled()).toEqual([true, true, true, true, true]);
+
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Remove offline copies' })).toBeNull(),
+    );
+    const standard = screen.getByRole('button', { name: /^Standard/ }) as HTMLButtonElement;
+    await waitFor(() => expect(standard.disabled).toBe(false));
   });
 
   it('offers removal for a copy whose EPUB is no longer in the scan', async () => {
