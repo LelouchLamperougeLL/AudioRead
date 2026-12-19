@@ -115,15 +115,14 @@ export const describeDriveSyncOutcome = (
 };
 
 /**
- * A user-started scan: says it started, then reports the outcome. Never throws
- * (an unfinished service reports as a failed scan).
+ * A user-started scan: reports the outcome (the library banner shows its
+ * progress). Never throws (an unfinished service reports as a failed scan).
  */
 export const runDriveLibrarySync = async (
   appService: AppService | null | undefined,
   _: TranslationFunc,
 ): Promise<DriveSyncOutcome | null> => {
   if (!appService) return null;
-  toast('info', _('Scanning Google Drive…'));
   let outcome: DriveSyncOutcome;
   try {
     outcome = await syncDriveLibrary(appService, { force: true });

@@ -54,7 +54,7 @@ export type DriveSyncOutcome =
   | { status: 'not-member' }
   /** Connected, but no library folder is set (custom client without a reachable Vault). */
   | { status: 'no-folder' }
-  /** removeDriveLibrary (disconnect) stopped the scan; nothing to report. */
+  /** The user cancelled, or the library was hidden or removed, mid-scan; nothing to report. */
   | { status: 'cancelled' }
   /** The Google grant is dead; the user has to reconnect. */
   | { status: 'needs-reconnect' }
@@ -289,8 +289,8 @@ const scanFailed = async (error: unknown): Promise<DriveSyncOutcome> => {
 };
 
 /**
- * The generation of the Drive library: removeDriveLibrary aborts and replaces
- * it, so a scan that was running then stops and writes nothing afterwards.
+ * The generation of the Drive library: a cancel, hide or remove aborts and
+ * replaces it, so a scan that was running then stops and writes nothing afterwards.
  */
 let generation = new AbortController();
 
@@ -374,7 +374,7 @@ const runDriveSync = async (
     });
     return finish({ status: 'ok', books: scan.books.length, hadErrors });
   } catch (error) {
-    // The Drive library was removed (disconnect) while this scan ran.
+    // Cancelled, or the Drive library was hidden or removed, while this scan ran.
     if (signal.aborted) return finish({ status: 'cancelled' });
     return finish({ status: 'error', kind: classifyDriveError(error) });
   } finally {
@@ -441,6 +441,15 @@ export const mirrorDriveProgress = async (appService: AppService): Promise<void>
     return { ...book, ...mirrored };
   });
   if (changed) await saveLibrary(appService, books);
+};
+
+/**
+ * Stop the running scan and hide nothing. It ends as `cancelled` at its next
+ * checkpoint, after any request already in flight.
+ */
+export const cancelDriveScan = (): void => {
+  generation.abort();
+  generation = new AbortController();
 };
 
 /** Hide the Drive shelf on this device; every record and file stays. */

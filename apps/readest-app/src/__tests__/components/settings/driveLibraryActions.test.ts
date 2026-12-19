@@ -136,7 +136,7 @@ describe('runDriveLibrarySync', () => {
     const messages = dispatch.mock.calls.map(
       ([, detail]) => (detail as { message: string }).message,
     );
-    expect(messages).toEqual(['Scanning Google Drive…', OFFLINE_LINE]);
+    expect(messages).toEqual([OFFLINE_LINE]);
   });
 
   it('logs a rate-limited Drive error without its response body', async () => {
@@ -170,6 +170,6 @@ describe('runDriveLibrarySync', () => {
     const messages = dispatch.mock.calls.map(
       ([, detail]) => (detail as { message: string }).message,
     );
-    expect(messages).toEqual(['Scanning Google Drive…']);
+    expect(messages).toEqual([]);
   });
 });

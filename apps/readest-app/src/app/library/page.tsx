@@ -145,6 +145,7 @@ import SettingsDialog from '@/components/settings/SettingsDialog';
 import ModalPortal from '@/components/ModalPortal';
 import TransferQueuePanel from './components/TransferQueuePanel';
 import DriveEditionPicker from './components/DriveEditionPicker';
+import DriveScanBanner from './components/DriveScanBanner';
 import GoogleAccountDialog from '@/components/settings/integrations/GoogleAccountDialog';
 import {
   canScanDriveLibrary,
@@ -2063,6 +2064,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           max='100'
         />
       </div>
+      {isTauriAppPlatform() && (
+        <DriveScanBanner
+          onReconnect={() => setShowGoogleAccount(true)}
+          onRetry={() => void runDriveLibrarySync(appService, _)}
+        />
+      )}
       {(loading || isSyncing || isPullingLibrary) && (
         <div
           className={clsx(
