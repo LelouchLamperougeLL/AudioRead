@@ -412,7 +412,40 @@ const runDriveSync = async (
     scan = keepPreviousSyncFiles(scan, prev);
     const now = Date.now();
     const applied = applyDriveScan(scan, useLibraryStore.getState().library, now, prev);
+    // Stamps stay for the folders in the scan and for live stubs it couldn't reach. A cover
+    // that isn't in `written` keeps its old one, so the next scan tries again.
+    const stampedFolders = [
+      ...scan.books.map((b) => b.folderId),
+      ...applied.books
+        .filter((b) => isDriveBook(b) && !b.deletedAt)
+        .map((b) => parseDriveBookFilePath(b.filePath)),
+    ];
+    const saveCache = async (written: Map<string, string | null>): Promise<void> => {
+      const coverStamps: Record<string, string> = {};
+      for (const folderId of stampedFolders) {
+        if (!folderId) continue;
+        const stamp = written.has(folderId) ? written.get(folderId) : prev?.coverStamps?.[folderId];
+        if (stamp) coverStamps[folderId] = stamp;
+      }
+      // Reload: the player may have cached MP4 facts since the last load.
+      signal.throwIfAborted();
+      const latest = await loadScanCache(textStore);
+      signal.throwIfAborted();
+      await saveScanCache(textStore, {
+        version: 1,
+        scannedAt: now,
+        scan,
+        appliedGroups: applied.appliedGroups,
+        scanTombstones: applied.scanTombstones,
+        mp4: { ...prev?.mp4, ...latest?.mp4 },
+        coverStamps,
+      });
+      signal.throwIfAborted();
+    };
     await saveLibrary(appService, applied.books);
+    // Before the covers, which can take minutes: a cancel or the app closing meanwhile must
+    // not leave the cache behind the shelf (lost scanTombstones, unknown new books).
+    await saveCache(new Map());
     const written = await fetchCovers(
       appService,
       api,
@@ -421,34 +454,7 @@ const runDriveSync = async (
       prev?.coverStamps ?? {},
       signal,
     );
-    // Stamps stay for the folders in the scan and for live stubs it couldn't reach. A cover
-    // that failed to fetch keeps its old one, so the next scan tries again.
-    const stampedFolders = [
-      ...scan.books.map((b) => b.folderId),
-      ...applied.books
-        .filter((b) => isDriveBook(b) && !b.deletedAt)
-        .map((b) => parseDriveBookFilePath(b.filePath)),
-    ];
-    const coverStamps: Record<string, string> = {};
-    for (const folderId of stampedFolders) {
-      if (!folderId) continue;
-      const stamp = written.has(folderId) ? written.get(folderId) : prev?.coverStamps?.[folderId];
-      if (stamp) coverStamps[folderId] = stamp;
-    }
-    // Reload: the player may have cached MP4 facts while the covers downloaded.
-    signal.throwIfAborted();
-    const latest = await loadScanCache(textStore);
-    signal.throwIfAborted();
-    await saveScanCache(textStore, {
-      version: 1,
-      scannedAt: now,
-      scan,
-      appliedGroups: applied.appliedGroups,
-      scanTombstones: applied.scanTombstones,
-      mp4: { ...prev?.mp4, ...latest?.mp4 },
-      coverStamps,
-    });
-    signal.throwIfAborted();
+    await saveCache(written);
     const hadErrors = scan.failedFolderIds.length > 0;
     await saveLibrarySettings({
       lastScanAt: now,

@@ -54,6 +54,7 @@ import { scanDriveLibrary } from '@/services/driveLibrary/scanner';
 import { extractCoverArt } from '@/services/driveLibrary/mp4';
 import {
   applyDriveScan,
+  cancelDriveScan,
   mirrorDriveProgress,
   hideDriveLibrary,
   keepPreviousSyncFiles,
@@ -731,6 +732,61 @@ describe('Drive library service', () => {
     expect(result).toEqual({ status: 'cancelled' });
   });
 
+  test('a hide during the covers writes nothing afterwards', async () => {
+    const release = holdThumbnails();
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([coveredBook()]));
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    await hideDriveLibrary('disconnected');
+    const saves = fake.saved.length;
+    const files = [...fake.files];
+    release();
+
+    expect(await outcome).toEqual({ status: 'cancelled' });
+    expect(fake.saved).toHaveLength(saves);
+    expect([...fake.files]).toEqual(files);
+    expect(libraryState()['lastScanAt']).toBeUndefined();
+  });
+
+  test('a hide while the shelf is being saved writes no scan cache', async () => {
+    fake.appService.saveLibraryBooks = () => hideDriveLibrary('disconnected');
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([coveredBook()]));
+
+    expect(await syncDriveLibrary(fake.appService, { force: true })).toEqual({
+      status: 'cancelled',
+    });
+
+    expect([...fake.files.keys()]).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test('a cancel during the covers keeps the cache in step with the shelf', async () => {
+    const store = appTextStore(fake.appService);
+    const vanished = driveBook('f0', 'Gone');
+    useLibraryStore.getState().setLibrary([stub('f0')]);
+    await saveScanCache(store, cacheOf(scanOf([vanished])));
+    const release = holdThumbnails();
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([coveredBook()]));
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    cancelDriveScan();
+    release();
+
+    expect(await outcome).toEqual({ status: 'cancelled' });
+    expect(find(useLibraryStore.getState().library, 'f0').deletedAt).toBeTruthy();
+    const cache = (await loadScanCache(store))!;
+    expect(cache.scanTombstones).toEqual([driveBookHash('f0')]);
+    expect(cache.scan.books.map((b) => b.folderId)).toEqual(['f1']);
+    expect(libraryState()['lastScanAt']).toBeUndefined();
+
+    // The vanished book's folder returns: the next scan brings the book back.
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([vanished]));
+    await syncDriveLibrary(fake.appService, { force: true });
+    expect(find(useLibraryStore.getState().library, 'f0').deletedAt).toBeNull();
+  });
+
   const OLD_STAMP = 'cover:c1|2026-01-01T00:00:00Z|md5-old';
   const NEW_STAMP = 'cover:c1|2026-02-02T00:00:00Z|md5-new';
   const NEW_PNG = new Uint8Array([...PNG, 1]);
@@ -805,6 +861,31 @@ describe('Drive library service', () => {
 
     expect(coverBytes()).toEqual(new Uint8Array([1, 2, 3]));
     expect(await savedStamp()).toBe(OLD_STAMP);
+  });
+
+  test('a cancel during the covers keeps the old stamp, so the next scan fetches the cover', async () => {
+    await seedReplacedCover({ f1: OLD_STAMP });
+    let release = () => {};
+    api.download.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = () => resolve(NEW_PNG);
+      }),
+    );
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(api.download).toHaveBeenCalled());
+
+    cancelDriveScan();
+    release();
+
+    expect(await outcome).toEqual({ status: 'cancelled' });
+    const cache = await loadScanCache(appTextStore(fake.appService));
+    expect(cache?.scan.books.map((b) => b.folderId)).toEqual(['f1']);
+    expect(cache?.coverStamps).toEqual({ f1: OLD_STAMP });
+
+    api.download.mockResolvedValue(NEW_PNG);
+    await syncDriveLibrary(fake.appService, { force: true });
+    expect(coverBytes()).toEqual(NEW_PNG);
+    expect(await savedStamp()).toBe(NEW_STAMP);
   });
 
   test('M4B art never takes the place of a cover the stub already has', async () => {
@@ -908,6 +989,28 @@ describe('Drive library service', () => {
     expect(cache.scan.books.map((b) => b.folderId)).toEqual(['f1']);
     expect(cachedMp4Facts(cache, early)).toEqual({ durationMs: 1000 });
     expect(cachedMp4Facts(cache, late)).toEqual({ durationMs: 2000 });
+  });
+
+  test('a cancel during the covers keeps the MP4 facts cached while the shelf was saved', async () => {
+    const store = appTextStore(fake.appService);
+    const file = media('m1', 'A.m4b');
+    await saveScanCache(store, cacheOf(scanOf([])));
+    fake.appService.saveLibraryBooks = async () => {
+      const current = (await loadScanCache(store))!;
+      await saveScanCache(store, withMp4Facts(current, file, { durationMs: 2000 }));
+    };
+    const release = holdThumbnails();
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([coveredBook()]));
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    cancelDriveScan();
+    release();
+    await outcome;
+
+    const cache = (await loadScanCache(store))!;
+    expect(cache.scan.books.map((b) => b.folderId)).toEqual(['f1']);
+    expect(cachedMp4Facts(cache, file)).toEqual({ durationMs: 2000 });
   });
 
   test('a scan with a failed Sync listing keeps the narration files in the saved cache', async () => {
