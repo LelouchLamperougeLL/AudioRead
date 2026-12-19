@@ -80,8 +80,8 @@ You answered the open items and reported one more problem. Your words are quoted
 
 ### On 2026-12-14
 
-1. **The Phase 1 plan** (`docs/superpowers/plans/2026-12-13-phase1-stabilize.md`): you approved it, built by subagents. FEAT-19 and OWNER-2 were added to it afterwards, and each waits for your OK before it starts.
-2. **The pause delay (OWNER-2):** the code was read. On Windows the reader's own code adds no step between your Play press and the sound, so the wait comes from further down: the WebView's media player, the Drive download (through the app's small local relay), or the audio output. Which one isn't confirmed yet. Your stopwatch timings and a timing log decide which fix is built (plan Tasks 3.7 and 5.9), and the fix waits for your OK. You can do the timings now: the plan's Task 3.7, Step 1 lists them.
+1. **The Phase 1 plan** (`docs/superpowers/plans/2026-12-13-phase1-stabilize.md`): you approved it, built by subagents. FEAT-19 and OWNER-2 were added to it afterwards, and each waits for your OK before it starts. You OK'd FEAT-19 on 2026-12-19 and withdrew OWNER-2 on 2026-12-20.
+2. **The pause delay (OWNER-2):** the code was read. On Windows the reader's own code adds no step between your Play press and the sound, so the wait comes from further down: the WebView's media player, the Drive download (through the app's small local relay), or the audio output. Which one isn't confirmed yet. Your stopwatch timings and a timing log decide which fix is built (plan Tasks 3.7 and 5.9), and the fix waits for your OK. You can do the timings now: the plan's Task 3.7, Step 1 lists them. **Withdrawn on 2026-12-20:** you wrote "It was my mistake. There is no lag, no need to do 3.7", so the timing log and the fix are dropped.
 3. **The aligner (FEAT-21):** you chose automatic aligning on the laptop, timing one book first. FEAT-21 becomes "align automatically on the laptop", and no code goes into the app for it. The research is in `D:\@Projects\AudioRead-notes\aligner-research-2026-12-13.md`, outside the repo. The timing run is done separately, with no app code. **Later, on 2026-12-17:** the timing run is done, and your own aligner script turned out to do the work already. Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", you answered "include this in phase one". It is Batch A of the Phase 1 plan. **Later, on 2026-12-18:** told what the night runner would do, you answered "dont run it, i like doing it by hand after i edit audiobook and epubs", then "Drop it". The runner is dropped. Your script's new version, 3.1, stays, and you run it by hand.
 4. **Still undecided:** the HTTP limits (PLAT-25), which stay parked.
 
@@ -1346,8 +1346,8 @@ The reviews suggested other phases for a few items; the changes are explained in
 **Library freshness** (added on 2026-12-13; it ships after step 1a)
 - OWNER-1
 - VAULT-19
-- FEAT-19 (waits for your OK)
-- OWNER-2, part 1: a timing log that helps find the cause (waits for your OK)
+- FEAT-19 (you OK'd it on 2026-12-19)
+- OWNER-2, part 1: a timing log that helps find the cause (dropped on 2026-12-20: there is no lag)
 
 **Step 1b: repo and release safety**
 - LEFT-01 + PLAT-24
@@ -1369,7 +1369,7 @@ The reviews suggested other phases for a few items; the changes are explained in
 - AUDIO-05
 - AUDIO-06
 - AUDIO-12
-- OWNER-2, part 2: the fix that your timings and the log confirm (waits for your OK)
+- OWNER-2, part 2: the fix that your timings and the log confirm (dropped on 2026-12-20: there is no lag)
 
 **Device test, on Windows and the phone**
 - Google sign-in (a Custom Tab on Android).

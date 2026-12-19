@@ -19,7 +19,8 @@
 - each waits for the owner's OK before it starts, and a batch ships without any of them that has no OK yet;
 - Task 3.7's Step 1, the owner's stopwatch timing, needs no OK and can be done now;
 - Task 5.9 also waits for the owner's OK of the fix that the evidence picks;
-- on 2026-12-19, as R3 started, the owner OK'd Tasks 3.6 and 3.7, answering "Include it (Recommended)" for each. So both ship in R3. Task 5.9 still waits.
+- on 2026-12-19, as R3 started, the owner OK'd Tasks 3.6 and 3.7, answering "Include it (Recommended)" for each, so both were set to ship in R3;
+- on 2026-12-20 the owner withdrew OWNER-2: "It was my mistake. There is no lag, no need to do 3.7". So Tasks 3.7 and 5.9 are dropped, and their text stays below as a record. Task 3.6 still ships in R3.
 
 Batch A, the overnight aligner (FEAT-21), was added on 2026-12-17. Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". It touches nothing in this repo and publishes no release. **On 2026-12-18 the owner dropped the night runner** (Tasks A.9 to A.11) and keeps aligning by hand. The engine's changes (Tasks A.1 to A.8) stay. Batch A's first note says what is left.
 
@@ -118,9 +119,9 @@ Seven failure modes the tests must catch, and an eighth if Task 3.6 is built. A 
 | R0 | Owner actions, plus Task 0.1: the agent docs (Markdown only, no release) | Before any code |
 | R1 | Drive data safety and sign-in recovery (the doc's step 1a): VAULT-03, VAULT-M1, UI-07 (Hide from library), VAULT-01 + UI-01, VAULT-02, VAULT-10, VAULT-14, VAULT-16, VAULT-06, plus PLAT-23 | First, alone |
 | R2 | Synced narration on Android: AUDIO-01 | Alone, or in the same push as R1 if R1 hasn't been pushed yet |
-| R3 | Library freshness: OWNER-1, UI-13, VAULT-19, VAULT-11, and UI-07's "Remove offline copy". Added on 2026-12-14, each needing your OK: FEAT-19, and OWNER-2's timing log | After R1 |
+| R3 | Library freshness: OWNER-1, UI-13, VAULT-19, VAULT-11, and UI-07's "Remove offline copy". Added on 2026-12-14, each needing your OK: FEAT-19 (OK'd on 2026-12-19), and OWNER-2's timing log (dropped on 2026-12-20) | After R1 |
 | R4 | Release pipeline and 1.x removal: PLAT-05 (if decision 6 says yes), LEFT-20, VAULT-17 + PLAT-04, PLAT-06, PLAT-07, PLAT-12, PLAT-01, LEFT-21, LEFT-25, PLAT-19 + LEFT-19 (if decision 7 says yes) | Independent of R1 to R3 |
-| R5 | Sign-in messages, narration and playback: VAULT-15, VAULT-05 + UI-02, AUDIO-02, AUDIO-03 + UI-12, AUDIO-04, AUDIO-05, AUDIO-06, AUDIO-12. Added on 2026-12-14, needing your OK: OWNER-2's fix. Then the device test on both devices | After R1 and R2. Task 5.9 also needs R3 shipped with Task 3.7, and device check 7 reported; otherwise R5 ships without it |
+| R5 | Sign-in messages, narration and playback: VAULT-15, VAULT-05 + UI-02, AUDIO-02, AUDIO-03 + UI-12, AUDIO-04, AUDIO-05, AUDIO-06, AUDIO-12. Added on 2026-12-14: OWNER-2's fix, dropped on 2026-12-20. Then the device test on both devices | After R1 and R2 |
 | R6 | Smaller Drive fixes (step 1d; these may move to Phase 4): VAULT-08, VAULT-18, VAULT-04, VAULT-09, VAULT-12, VAULT-13, UI-08, UI-15 (if decision 8 says yes), PLAT-10 | After R5 |
 | A | The aligner engine (FEAT-21, added 2026-12-17): the mixed-folder rule and new options in the owner's `align-library.mjs`, which the owner runs by hand. The night wrapper (01:00 to 06:45 over `D:\Audiobooks\@ToAlign` and the Vault) was dropped on 2026-12-18. Laptop only: nothing in this repo changes, so it publishes no release | After R1's push. It ends when the engine, with the review's fixes, runs from its own folder, `D:\@Projects\align-library\`. Done on 2026-12-19 |
 
@@ -2442,7 +2443,9 @@ git add apps/readest-app/src/services/driveLibrary/driveApi.ts apps/readest-app/
 git commit -m "Check Drive's changes list before scanning at start" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-### Task 3.7: The media proxy logs each request's timing (OWNER-2, measuring)
+### Task 3.7: The media proxy logs each request's timing (OWNER-2, measuring; dropped on 2026-12-20)
+
+**Dropped on 2026-12-20.** The owner wrote: "It was my mistake. There is no lag, no need to do 3.7". Don't build it. Its text stays below as a record.
 
 **Added on 2026-12-14, after the plan was approved. It waited for the owner's OK, which came on 2026-12-19 ("Include it (Recommended)").** On 2026-12-13 the owner reported: "one more thing the paragraph reading and narration, it works well and sync with audio but when i pause the audio it take time to play where in normal play , it dont take that much time". This task only measures. Task 5.9 fixes whatever cause the measurements confirm. That follows systematic debugging: no fix without a confirmed root cause.
 
@@ -3358,7 +3361,9 @@ git add apps/readest-app/src/services/tts/TTSController.ts apps/readest-app/src/
 git commit -m "Serialize Drive narrator switches and undo a failed one" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-### Task 5.9: Narration resumes quickly after a pause (OWNER-2, the fix)
+### Task 5.9: Narration resumes quickly after a pause (OWNER-2, the fix; dropped on 2026-12-20)
+
+**Dropped on 2026-12-20,** with Task 3.7: the owner found that there is no lag. Don't build it, and skip the parts of Task 5.10 that apply only if this task built a code branch. Its text stays below as a record.
 
 **Added on 2026-12-14, after the plan was approved.** It waits for two things: the owner's OK, and Task 3.7's evidence (the owner's timings from its Step 1, and the log from R3's device check 7). The code evidence and hypotheses H1 to H4 are in Task 3.7.
 
@@ -4329,7 +4334,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 | VAULT-11 | Task 3.4 |
 | UI-13 | Task 3.2 |
 | FEAT-19 (added 2026-12-14) | Task 3.6 |
-| OWNER-2 (added 2026-12-14) | Tasks 3.7 (measuring) and 5.9 (the fix); device test items 9 and 10 |
+| OWNER-2 (added 2026-12-14; the owner withdrew it on 2026-12-20, as there is no lag) | None. Tasks 3.7 and 5.9, and device test items 9 and 10, are dropped |
 | FEAT-21 (added 2026-12-17) | Batch A, Tasks A.1 to A.8: the aligner engine, which the owner runs by hand. The night runner (Tasks A.9 to A.11) was dropped on 2026-12-18. The optional "Not synced – how to add" hint isn't built; it needs the owner's OK |
 | PLAT-05 | Task 4.0 (decision 6) |
 | LEFT-20 + PLAT-20 | Task 4.1 |
@@ -4378,7 +4383,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 11. **VAULT-13 doesn't stream to a temporary file**; the doc marks that optional.
 12. **UI-08 locks the title and author of Drive books**, rather than keeping an override field.
 13. **FEAT-19 uses the changes list only as a trigger.** The roadmap says "apply only what changed". Instead, the plan runs the full scan whenever something relevant changed, so the full scan stays the only code that builds the shelf. A start with no change costs one request; a start with a change costs one full scan, as before. Members check only if Task 3.6's Step 1 shows that Drive reports their changes.
-14. **OWNER-2 is measured before it is fixed.** The app's page code adds nothing between Play and sound on Windows. The leading cause lies below it, in WebView2's media pipeline and the Drive fetch, and was inferred from Chromium's source, not observed. Task 3.7 adds a timing log, and Task 5.9 builds only the fix the evidence confirms, once the owner OKs it.
+14. **OWNER-2 is measured before it is fixed.** The app's page code adds nothing between Play and sound on Windows. The leading cause lies below it, in WebView2's media pipeline and the Drive fetch, and was inferred from Chromium's source, not observed. Task 3.7 adds a timing log, and Task 5.9 builds only the fix the evidence confirms, once the owner OKs it. **Dropped on 2026-12-20:** the owner found no lag, so neither task is built.
 15. **FEAT-21's engine gets four changes the design doesn't list, and one count differs from the review's.** Each follows from the design or the owner's rules:
     - The log writes `<Vault>` in place of the Vault's real path. Version 3.0 logs that path (`align-library.mjs:975`, and in error messages), which the owner's privacy rule forbids.
     - A free-space check before each book (`--min-free-gb`). The design's "10 GB free plus 2.5 times the largest waiting audio file" needs each book's audio size, which only the engine knows.
@@ -4422,7 +4427,7 @@ A forced stop skips the `finally` that removes a stage folder (:546-548), the en
 
 ## Execution
 
-**The owner approves this plan first; no task starts before that.** The owner approved it on 2026-12-14 and chose subagent-driven execution. Tasks 3.6, 3.7 and 5.9 still wait for the owner's OK, as the Status line at the top says. The two options were (the owner chose 1):
+**The owner approves this plan first; no task starts before that.** The owner approved it on 2026-12-14 and chose subagent-driven execution. Tasks 3.6, 3.7 and 5.9 each waited for the owner's OK. As the Status line at the top says, Task 3.6 got it on 2026-12-19, and Tasks 3.7 and 5.9 were dropped on 2026-12-20. The two options were (the owner chose 1):
 
 1. **Subagent-driven (recommended).** One fresh subagent per task, with a review between tasks (superpowers:subagent-driven-development). Within a batch the tasks share files, so they run one after another, never in parallel.
 2. **Inline.** The tasks run in one session with checkpoints (superpowers:executing-plans).
