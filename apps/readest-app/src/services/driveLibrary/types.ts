@@ -107,6 +107,8 @@ export interface DriveBook {
   cover?: DriveCover;
   /** stalign files from the book's `Sync` folder; kept for a later phase. */
   syncFiles: DriveSyncFile[];
+  /** The `Sync` folder could not be listed; the saved scan keeps the previous `syncFiles`. */
+  syncListingFailed?: boolean;
 }
 
 export interface DriveScanResult {

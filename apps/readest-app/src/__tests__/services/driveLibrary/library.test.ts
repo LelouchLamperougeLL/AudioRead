@@ -55,11 +55,13 @@ import {
   applyDriveScan,
   mirrorDriveProgress,
   hideDriveLibrary,
+  keepPreviousSyncFiles,
   removeDriveLibrary,
   showDriveLibrary,
   syncDriveLibrary,
   _resetDriveLaunchScan,
 } from '@/services/driveLibrary/library';
+import type { DriveSyncFile } from '@/services/driveLibrary/types';
 import {
   appTextStore,
   cachedMp4Facts,
@@ -294,6 +296,38 @@ describe('applyDriveScan', () => {
       expect(find(back.books, 'f2').deletedAt).toBeNull();
       expect(back.scanTombstones).toEqual([]);
     });
+  });
+});
+
+const syncFile = (folderId: string): DriveSyncFile => ({
+  role: 'manifest',
+  label: 'manifest',
+  file: media(`${folderId}-manifest`, 'manifest.json'),
+});
+
+describe('keepPreviousSyncFiles', () => {
+  const failedBook = (folderId: string) =>
+    driveBook(folderId, folderId, { syncListingFailed: true });
+
+  test('copies the previous files only for flagged books', () => {
+    const prev = cacheOf(
+      scanOf([
+        driveBook('f1', 'f1', { syncFiles: [syncFile('f1')] }),
+        driveBook('f2', 'f2', { syncFiles: [syncFile('f2')] }),
+      ]),
+    );
+    const unflagged = driveBook('f2', 'f2');
+
+    const merged = keepPreviousSyncFiles(scanOf([failedBook('f1'), unflagged]), prev);
+
+    expect(merged.books[0]!.syncFiles).toEqual([syncFile('f1')]);
+    expect(merged.books[1]).toBe(unflagged);
+  });
+
+  test('gives a flagged book with no previous scan an empty list', () => {
+    const scan = scanOf([failedBook('f1')]);
+    expect(keepPreviousSyncFiles(scan, null).books[0]!.syncFiles).toEqual([]);
+    expect(keepPreviousSyncFiles(scan, cacheOf(scanOf([]))).books[0]!.syncFiles).toEqual([]);
   });
 });
 
@@ -728,6 +762,21 @@ describe('Drive library service', () => {
     expect(cache.scan.books.map((b) => b.folderId)).toEqual(['f1']);
     expect(cachedMp4Facts(cache, early)).toEqual({ durationMs: 1000 });
     expect(cachedMp4Facts(cache, late)).toEqual({ durationMs: 2000 });
+  });
+
+  test('a scan with a failed Sync listing keeps the narration files in the saved cache', async () => {
+    const store = appTextStore(fake.appService);
+    const syncFiles = [syncFile('f1')];
+    await saveScanCache(store, cacheOf(scanOf([driveBook('f1', 'One', { syncFiles })])));
+    vi.mocked(scanDriveLibrary).mockResolvedValue(
+      scanOf([driveBook('f1', 'One', { syncListingFailed: true })], {
+        failedFolderIds: ['sync-f1'],
+      }),
+    );
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect((await loadScanCache(store))!.scan.books[0]!.syncFiles).toEqual(syncFiles);
   });
 
   test('mirrorDriveProgress copies the last edition progress onto each stub', async () => {

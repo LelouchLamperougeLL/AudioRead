@@ -265,6 +265,33 @@ describe('scanDriveLibrary', () => {
     expect(api.listChildren.mock.calls.map(([id]) => id)).toEqual(['root', 'book', 'sync_dir']);
   });
 
+  const syncRoot = { root: folder('root', 'Audiobooks') };
+  const syncedChildren = {
+    root: [folder('book', '[A] Book')],
+    book: [file('ep', 'Book.epub'), folder('sync_dir', 'Sync')],
+  };
+
+  it('a failed Sync listing marks the book and records the folder', async () => {
+    const api = fakeApi(syncRoot, syncedChildren, {
+      failing: { sync_dir: new DriveApiError(503, 'Drive list failed (503)') },
+    });
+    const result = await scanDriveLibrary(api, 'root');
+    expect(result.books.map((b) => b.folderId)).toEqual(['book']);
+    expect(result.books[0]!.syncListingFailed).toBe(true);
+    expect(result.failedFolderIds).toEqual(['sync_dir']);
+    expect(result.errorMessages).toEqual(['Drive list failed (503)']);
+  });
+
+  it('a sign-in failure in a Sync listing stops the scan', async () => {
+    for (const failure of [
+      new FileSyncError('Google Drive sign-in expired; reconnect', 'AUTH_FAILED'),
+      new DriveApiError(401, 'Drive list failed (401)'),
+    ]) {
+      const api = fakeApi(syncRoot, syncedChildren, { failing: { sync_dir: failure } });
+      await expect(scanDriveLibrary(api, 'root')).rejects.toBe(failure);
+    }
+  });
+
   describe('sole-candidate companion', () => {
     const scanBook = async (names: string[]) => {
       const api = fakeApi(

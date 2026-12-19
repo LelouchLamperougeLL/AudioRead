@@ -251,6 +251,15 @@ export const scanDriveLibrary = async (
   const errorMessages: string[] = [];
   let foldersVisited = 0;
 
+  // Only Drive refusing this one folder is a per-folder failure. A sign-in
+  // failure, a 401, a lost connection or an abort stops the whole scan.
+  const recordFolderFailure = (e: unknown, id: string, name: string) => {
+    signal?.throwIfAborted();
+    if (!(e instanceof DriveApiError) || e.status === 401) throw e;
+    failedFolderIds.push(id);
+    errorMessages.push(e.message || `Failed to list folder ${name}`);
+  };
+
   const walk = async (id: string, name: string, ancestors: Ancestor[]): Promise<void> => {
     signal?.throwIfAborted();
     if (visited.has(id)) return;
@@ -262,13 +271,9 @@ export const scanDriveLibrary = async (
     try {
       children = await list(id);
     } catch (e) {
-      signal?.throwIfAborted();
-      const isRoot = ancestors.length === 0 && id === resolvedRootId;
-      // Only Drive refusing this one folder is a per-folder failure. A sign-in
-      // failure, a 401 or a lost connection stops the whole scan.
-      if (isRoot || !(e instanceof DriveApiError) || e.status === 401) throw e;
-      failedFolderIds.push(id);
-      errorMessages.push((e instanceof Error && e.message) || `Failed to list folder ${name}`);
+      // The root has no healthy remainder to keep.
+      if (ancestors.length === 0 && id === resolvedRootId) throw e;
+      recordFolderFailure(e, id, name);
       return;
     }
 
@@ -287,7 +292,13 @@ export const scanDriveLibrary = async (
     if (book) {
       const syncFolder = subFolders.find((f) => folderKey(f) === SYNC_FOLDER);
       if (syncFolder) {
-        book.syncFiles = toSyncFiles(await list(effectiveId(syncFolder)).catch(() => []));
+        const syncId = effectiveId(syncFolder);
+        try {
+          book.syncFiles = toSyncFiles(await list(syncId));
+        } catch (e) {
+          recordFolderFailure(e, syncId, syncFolder.name);
+          book.syncListingFailed = true;
+        }
       }
       books.push(book);
     }

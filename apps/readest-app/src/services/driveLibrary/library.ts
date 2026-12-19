@@ -104,6 +104,20 @@ const coverStampFor = (book: DriveBook): string | null => {
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** Pure: a book whose Sync folder couldn't be listed keeps the last scan's sync files. */
+export const keepPreviousSyncFiles = (
+  scan: DriveScanResult,
+  prev: DriveScanCache | null,
+): DriveScanResult => {
+  const previous = new Map(prev?.scan.books.map((b) => [b.folderId, b.syncFiles]));
+  return {
+    ...scan,
+    books: scan.books.map((b) =>
+      b.syncListingFailed ? { ...b, syncFiles: previous.get(b.folderId) ?? [] } : b,
+    ),
+  };
+};
+
 /**
  * Pure: apply a scan to the library rows (create, update, tombstone stubs).
  * `prev` is the last scan cache: its appliedGroups keep a manual regroup until
@@ -381,6 +395,7 @@ const runDriveSync = async (
     signal.throwIfAborted();
     const prev = await loadScanCache(textStore);
     signal.throwIfAborted();
+    scan = keepPreviousSyncFiles(scan, prev);
     const now = Date.now();
     const applied = applyDriveScan(scan, useLibraryStore.getState().library, now, prev);
     await saveLibrary(appService, applied.books);
