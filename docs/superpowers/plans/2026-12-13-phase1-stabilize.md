@@ -18,7 +18,8 @@
 **Status:** the owner approved this plan on 2026-12-14 and chose subagent-driven execution. Tasks 3.6, 3.7 and 5.9 (FEAT-19 and OWNER-2) were added after that, at the owner's request of 2026-12-13:
 - each waits for the owner's OK before it starts, and a batch ships without any of them that has no OK yet;
 - Task 3.7's Step 1, the owner's stopwatch timing, needs no OK and can be done now;
-- Task 5.9 also waits for the owner's OK of the fix that the evidence picks.
+- Task 5.9 also waits for the owner's OK of the fix that the evidence picks;
+- on 2026-12-19, as R3 started, the owner OK'd Tasks 3.6 and 3.7, answering "Include it (Recommended)" for each. So both ship in R3. Task 5.9 still waits.
 
 Batch A, the overnight aligner (FEAT-21), was added on 2026-12-17. Asked "Build the overnight runner, using an @ToAlign queue folder plus the Vault?", the owner answered "include this in phase one". It touches nothing in this repo and publishes no release. **On 2026-12-18 the owner dropped the night runner** (Tasks A.9 to A.11) and keeps aligning by hand. The engine's changes (Tasks A.1 to A.8) stay. Batch A's first note says what is left.
 
@@ -2107,7 +2108,7 @@ git commit -m "Add a confirmed Remove offline copies action for Drive books" -m 
 
 ### Task 3.6: A start with no Vault change skips the full scan (FEAT-19)
 
-**Added on 2026-12-14, after the plan was approved. It waits for the owner's OK before it starts.** On 2026-12-13 the owner moved FEAT-19 into Phase 1 ("Drive changes list: this is important"), next to OWNER-1, so that a scan on every start costs little. Build it after Task 3.5 and before Task 3.7. It builds on Tasks 3.1, 3.3 and 3.4, and on R1's Tasks 1.4, 1.5, 1.7 and 1.13.
+**Added on 2026-12-14, after the plan was approved. It waited for the owner's OK, which came on 2026-12-19 ("Include it (Recommended)").** On 2026-12-13 the owner moved FEAT-19 into Phase 1 ("Drive changes list: this is important"), next to OWNER-1, so that a scan on every start costs little. Build it after Task 3.5 and before Task 3.7. It builds on Tasks 3.1, 3.3 and 3.4, and on R1's Tasks 1.4, 1.5, 1.7 and 1.13.
 
 **What changes:** after Task 3.1, every start runs a full scan. A full scan lists every folder of the Vault, so it gets slower as the Vault grows. Drive's changes list answers in one request whether anything changed since the last full scan, so an automatic run asks it first:
 - If nothing relevant changed, no scan runs and no "Scanning Google Drive…" banner shows. The run ends `ok` with the shelf's book count, counted as the throttle's return counts it (`library.ts:297-300`), and `hadErrors: false`.
@@ -2443,7 +2444,7 @@ git commit -m "Check Drive's changes list before scanning at start" -m "Co-Autho
 
 ### Task 3.7: The media proxy logs each request's timing (OWNER-2, measuring)
 
-**Added on 2026-12-14, after the plan was approved. It waits for the owner's OK before it starts.** On 2026-12-13 the owner reported: "one more thing the paragraph reading and narration, it works well and sync with audio but when i pause the audio it take time to play where in normal play , it dont take that much time". This task only measures. Task 5.9 fixes whatever cause the measurements confirm. That follows systematic debugging: no fix without a confirmed root cause.
+**Added on 2026-12-14, after the plan was approved. It waited for the owner's OK, which came on 2026-12-19 ("Include it (Recommended)").** On 2026-12-13 the owner reported: "one more thing the paragraph reading and narration, it works well and sync with audio but when i pause the audio it take time to play where in normal play , it dont take that much time". This task only measures. Task 5.9 fixes whatever cause the measurements confirm. That follows systematic debugging: no fix without a confirmed root cause.
 
 **What the code shows.** Read at 3e1f269. Chromium's behaviour was read in its source online and has NOT been observed in the app.
 1. **Pause** goes through `handleTogglePlay` (`useTTSControl.ts:1315-1319`), then `TTSController.pause` (`TTSController.ts:2410-2417`), then `MediaOverlayClient.pause` (`MediaOverlayClient.ts:753-757`). That last step cancels the handover timer and calls `audio.pause()`. Nothing is released:
