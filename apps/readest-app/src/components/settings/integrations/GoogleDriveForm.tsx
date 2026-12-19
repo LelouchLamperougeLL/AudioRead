@@ -21,7 +21,7 @@ import { hideDriveLibrary, removeDriveLibrary } from '@/services/driveLibrary/li
 import { listHiddenVaultBooks, showVaultBook } from '@/services/driveLibrary/hiddenBooks';
 import { appTextStore, loadScanCache } from '@/services/driveLibrary/scanCache';
 import { isDriveBook, isDriveRecord } from '@/utils/drive';
-import Alert from '@/components/Alert';
+import Alert, { destructiveConfirmClass } from '@/components/Alert';
 import ModalPortal from '@/components/ModalPortal';
 import { useLibraryStore } from '@/store/libraryStore';
 import { createDriveApi } from '@/services/driveLibrary/client';
@@ -39,13 +39,6 @@ const disconnectButtonClass = clsx(
   'h-9 rounded-lg px-4 text-sm font-medium',
   'text-error hover:bg-error/10',
   'transition-colors duration-150',
-  'focus-visible:ring-error/40 focus-visible:outline-hidden focus-visible:ring-2',
-);
-
-// The destructive colours of disconnectButtonClass, without its row layout
-// (`h-9 shrink-0 px-4`), for the confirm button of a dialog.
-const destructiveConfirmClass = clsx(
-  'eink-bordered text-error hover:bg-error/10',
   'focus-visible:ring-error/40 focus-visible:outline-hidden focus-visible:ring-2',
 );
 

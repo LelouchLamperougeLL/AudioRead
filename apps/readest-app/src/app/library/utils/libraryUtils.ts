@@ -25,7 +25,7 @@ import { stubTranslation as _ } from '@/utils/misc';
 import { SIZE_PER_LOC, SIZE_PER_TIME_UNIT } from '@/services/constants';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
 import { isAbsOfflineCapable } from '@/utils/audiobook';
-import { isOffShelfDriveRecord, isRemoteStub } from '@/utils/drive';
+import { isDriveBook, isOffShelfDriveRecord, isRemoteStub } from '@/utils/drive';
 
 // Only these pick which view is shown; sort, view and search update it in place.
 const NAVIGATION_PARAMS = ['group', 'shelf', 'groupBy'];
@@ -1273,6 +1273,7 @@ export type BookContextMenuItemId =
   | 'sendNearby'
   | 'offlineDownload'
   | 'offlineRemove'
+  | 'removeOfflineCopies'
   | 'delete';
 
 /**
@@ -1386,7 +1387,7 @@ export const pickFresherMetadata = (
  */
 export const getBookContextMenuItemIds = (
   book: Book,
-  opts?: { localSend?: boolean; absOffline?: boolean },
+  opts?: { localSend?: boolean; absOffline?: boolean; driveCopies?: boolean },
 ): BookContextMenuItemId[] => {
   const ids: BookContextMenuItemId[] = ['select', 'group'];
   ids.push(book.readingStatus === 'finished' ? 'markUnread' : 'markFinished');
@@ -1414,6 +1415,7 @@ export const getBookContextMenuItemIds = (
   if (opts?.absOffline && isAbsOfflineCapable(book)) {
     ids.push(book.absDownloadedAt ? 'offlineRemove' : 'offlineDownload');
   }
+  if (isDriveBook(book) && opts?.driveCopies) ids.push('removeOfflineCopies');
   ids.push('delete');
   return ids;
 };

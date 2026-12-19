@@ -129,3 +129,7 @@ export const setCopyStamp = (
     ...s,
     copies: { ...s.copies, [epubKey]: stamp },
   }));
+
+/** Forget a book's copy stamps once its downloads are gone. */
+export const clearCopyStamps = (appService: AppService, stubHash: string): Promise<void> =>
+  updateBookState(appService, stubHash, (s) => ({ ...s, copies: undefined }));

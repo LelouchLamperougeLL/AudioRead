@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
 import type { DrivePickerModel } from '@/services/driveLibrary/editions';
 import { useDrivePickerStore } from '@/store/drivePickerStore';
+import { useLibraryStore } from '@/store/libraryStore';
 
 const loadDrivePickerModel = vi.hoisted(() => vi.fn());
 const openDriveEpub = vi.hoisted(() => vi.fn());
 const setLastEdition = vi.hoisted(() => vi.fn(async () => {}));
+const clearCopyStamps = vi.hoisted(() => vi.fn(async () => {}));
 const syncDriveLibrary = vi.hoisted(() => vi.fn());
 const getGoogleConnectionState = vi.hoisted(() => vi.fn());
 const navigateToReader = vi.hoisted(() => vi.fn());
@@ -16,7 +18,7 @@ const routerPush = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/driveLibrary/editions', () => ({ loadDrivePickerModel }));
 vi.mock('@/services/driveLibrary/openDriveEpub', () => ({ openDriveEpub }));
-vi.mock('@/services/driveLibrary/state', () => ({ setLastEdition }));
+vi.mock('@/services/driveLibrary/state', () => ({ setLastEdition, clearCopyStamps }));
 vi.mock('@/services/driveLibrary/library', () => ({ syncDriveLibrary }));
 vi.mock('@/services/sync/providers/gdrive/googleConnection', () => ({
   getGoogleConnectionState,
@@ -26,7 +28,9 @@ vi.mock('@/hooks/useAppRouter', () => ({
   useAppRouter: () => ({ push: routerPush, replace: vi.fn() }),
 }));
 
-const appService = { isAndroidApp: false };
+const deleteBook = vi.hoisted(() => vi.fn(async () => {}));
+
+const appService = { isAndroidApp: false, deleteBook, saveLibraryBooks: vi.fn(async () => {}) };
 vi.mock('@/context/EnvContext', () => ({
   useEnv: () => ({ envConfig: {}, appService }),
 }));
@@ -71,6 +75,8 @@ const stub: Book = {
   updatedAt: 1,
 };
 
+const copy: Book = { ...stub, hash: 'copy-hash', format: 'EPUB', driveBook: 'stub-hash' };
+
 const model = (over: Partial<DrivePickerModel> = {}): DrivePickerModel => ({
   title: 'The Way of Kings',
   author: 'Brandon Sanderson',
@@ -104,6 +110,7 @@ const openPicker = async (onConnect = vi.fn()) => {
 beforeEach(() => {
   vi.clearAllMocks();
   useDrivePickerStore.setState({ book: null });
+  useLibraryStore.getState().setLibrary([]);
   loadDrivePickerModel.mockResolvedValue(model());
   getGoogleConnectionState.mockResolvedValue({
     connected: true,
@@ -220,5 +227,33 @@ describe('DriveEditionPicker', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Connect Google Drive/ }));
     expect(onConnect).toHaveBeenCalledTimes(1);
     expect(useDrivePickerStore.getState().book).toBeNull();
+  });
+
+  it('removes the offline copies only after the confirm, then reloads', async () => {
+    useLibraryStore.getState().setLibrary([stub, copy]);
+    await openPicker();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove offline copies' }));
+    expect(screen.getByText('Remove offline copies?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Remove offline copies?')).toBeNull();
+    expect(deleteBook).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove offline copies' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(loadDrivePickerModel).toHaveBeenCalledTimes(2));
+    expect(deleteBook).toHaveBeenCalledWith(copy, 'purge');
+    expect(clearCopyStamps).toHaveBeenCalledWith(appService, 'stub-hash');
+    expect(screen.queryByText('Remove offline copies?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove offline copies' })).toBeNull();
+  });
+
+  it('offers removal for a copy whose EPUB is no longer in the scan', async () => {
+    useLibraryStore.getState().setLibrary([stub, copy]);
+    loadDrivePickerModel.mockResolvedValue(model({ epubs: [] }));
+    await openPicker();
+
+    expect(screen.getByRole('button', { name: 'Remove offline copies' })).toBeTruthy();
   });
 });

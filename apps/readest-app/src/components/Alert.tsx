@@ -3,6 +3,12 @@ import React from 'react';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useKeyDownActions } from '@/hooks/useKeyDownActions';
 
+/** `confirmButtonClassName` for a confirm that destroys something. */
+export const destructiveConfirmClass = clsx(
+  'eink-bordered text-error hover:bg-error/10',
+  'focus-visible:ring-error/40 focus-visible:outline-hidden focus-visible:ring-2',
+);
+
 const Alert: React.FC<{
   title: string;
   // Optional: a dialog whose children already carry the detail (e.g. the

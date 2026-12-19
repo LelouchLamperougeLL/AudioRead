@@ -3,6 +3,7 @@ import { useDndContext } from '@dnd-kit/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useLibraryStore } from '@/store/libraryStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useLongPress } from '@/hooks/useLongPress';
 import { Menu, MenuItem } from '@tauri-apps/api/menu';
@@ -13,7 +14,7 @@ import { openExternalUrl } from '@/utils/open';
 import { getBookGoodreadsQuery, getGoodreadsSearchUrl } from '@/utils/goodreads';
 import { getOSPlatform } from '@/utils/misc';
 import { getBookPageCount, getSeriesIndex } from '@/utils/book';
-import { isRemoteStub } from '@/utils/drive';
+import { isDriveBook, isRemoteStub } from '@/utils/drive';
 import { throttle } from '@/utils/throttle';
 import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
 import { FILE_REVEAL_LABELS, FILE_REVEAL_PLATFORMS } from '@/utils/os';
@@ -23,6 +24,9 @@ import {
   LIBRARY_TOUCH_LONG_PRESS_MOVE_THRESHOLD,
   type BookContextMenuItemId,
 } from '@/app/library/utils/libraryUtils';
+import { hasDriveCopies, removeDriveCopies } from '@/app/library/utils/driveCopies';
+import Alert, { destructiveConfirmClass } from '@/components/Alert';
+import ModalPortal from '@/components/ModalPortal';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
 import BookItem from './BookItem';
@@ -152,6 +156,20 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
   }, [dragActive]);
   const { settings } = useSettingsStore();
   const { openBook } = useOpenBook({ setLoading, handleBookDownload });
+  const hasCopies = useLibraryStore(
+    (s) => 'format' in item && isDriveBook(item) && hasDriveCopies(s.library, item.hash),
+  );
+  const [confirmRemoveCopies, setConfirmRemoveCopies] = useState(false);
+
+  const removeCopies = async (book: Book) => {
+    setConfirmRemoveCopies(false);
+    if (!appService) return;
+    try {
+      await removeDriveCopies(appService, book);
+    } catch (e) {
+      console.warn('[drive-library] could not remove the offline copies', e);
+    }
+  };
 
   const showBookDetailsModal = useCallback(async (book: Book) => {
     handleShowDetailsBook(book);
@@ -290,6 +308,12 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
           eventDispatcher.dispatch('localsend-send-books', { books: [book] });
         },
       },
+      removeOfflineCopies: {
+        text: _('Remove offline copies'),
+        action: async () => {
+          setConfirmRemoveCopies(true);
+        },
+      },
       delete: {
         text: _('Delete'),
         action: async () => {
@@ -300,6 +324,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
     return getBookContextMenuItemIds(book, {
       localSend: isTauriAppPlatform() && isLocalSendEnabled(),
       absOffline: isTauriAppPlatform(),
+      driveCopies: hasCopies,
     }).map((id) => itemOptions[id]);
   };
 
@@ -376,7 +401,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       cachedMenuRef.current = null;
       if (cached) releaseMenu(cached);
     };
-  }, [item, itemSelected, isSelectMode, settings.localBooksDir, _]);
+  }, [item, itemSelected, isSelectMode, settings.localBooksDir, hasCopies, _]);
 
   const handleSelectItem = useCallback(
     throttle(() => {
@@ -424,7 +449,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       // pass through unchanged.
       await trackPopup(menu.popup(new LogicalPosition(position.x, position.y)));
     }, 100),
-    [item, itemSelected, isSelectMode, settings.localBooksDir],
+    [item, itemSelected, isSelectMode, settings.localBooksDir, hasCopies],
   );
 
   const { pressing, handlers } = useLongPress({
@@ -564,6 +589,28 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
           items={buildMenuItems()}
           onClose={() => setInAppMenuPosition(null)}
         />
+      )}
+      {confirmRemoveCopies && 'format' in item && (
+        // A portal's events still bubble through React: without this, dragging
+        // over the confirm would drag the book underneath it.
+        <div
+          className='contents'
+          onMouseDown={(event) => event.stopPropagation()}
+          onTouchStart={(event) => event.stopPropagation()}
+        >
+          <ModalPortal>
+            <Alert
+              title={_('Remove offline copies?')}
+              message={_(
+                'Deletes the downloaded copies of this book, with their highlights and notes, from this device. The book stays in your library and in Google Drive.',
+              )}
+              confirmLabel={_('Remove')}
+              confirmButtonClassName={destructiveConfirmClass}
+              onCancel={() => setConfirmRemoveCopies(false)}
+              onConfirm={() => void removeCopies(item)}
+            />
+          </ModalPortal>
+        </div>
       )}
     </div>
   );

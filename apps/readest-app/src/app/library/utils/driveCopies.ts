@@ -1,6 +1,20 @@
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
 import { useLibraryStore } from '@/store/libraryStore';
+import { clearCopyStamps } from '@/services/driveLibrary/state';
+
+/** Whether any edition of a Drive library book is downloaded, current or stale. */
+export const hasDriveCopies = (library: Book[], stubHash: string): boolean =>
+  library.some((book) => book.driveBook === stubHash && !book.deletedAt);
+
+/**
+ * "Remove offline copies": purge a Drive book's downloads and forget their
+ * version stamps. The stub, its saved positions and the Drive files stay.
+ */
+export const removeDriveCopies = async (appService: AppService, stub: Book): Promise<void> => {
+  await purgeDriveCopies(appService, stub);
+  await clearCopyStamps(appService, stub.hash);
+};
 
 /**
  * Hard-remove every downloaded copy of a Drive library book: purge its files,

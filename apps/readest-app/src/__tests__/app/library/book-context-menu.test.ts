@@ -67,6 +67,20 @@ describe('getBookContextMenuItemIds', () => {
     }
   });
 
+  it('offers removeOfflineCopies for a Drive book that has downloaded copies', () => {
+    const driveStub = createBook({ format: 'GDRIVE', filePath: 'gdrive://folder' });
+    expect(getBookContextMenuItemIds(driveStub, { driveCopies: true })).toContain(
+      'removeOfflineCopies',
+    );
+    expect(getBookContextMenuItemIds(driveStub, { driveCopies: false })).not.toContain(
+      'removeOfflineCopies',
+    );
+    const local = createBook({ downloadedAt: 1 });
+    expect(getBookContextMenuItemIds(local, { driveCopies: true })).not.toContain(
+      'removeOfflineCopies',
+    );
+  });
+
   it('offers sendNearby for a local book only when LocalSend is enabled', () => {
     const local = createBook({ downloadedAt: 1 });
     expect(getBookContextMenuItemIds(local, { localSend: true })).toContain('sendNearby');

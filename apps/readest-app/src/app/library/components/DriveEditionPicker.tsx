@@ -4,7 +4,9 @@ import clsx from 'clsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PiGoogleDriveLogo } from 'react-icons/pi';
 import { MdRefresh } from 'react-icons/md';
+import Alert, { destructiveConfirmClass } from '@/components/Alert';
 import Dialog from '@/components/Dialog';
+import ModalPortal from '@/components/ModalPortal';
 import { BoxedList } from '@/components/settings/primitives';
 import {
   drivePickerConnectRow,
@@ -25,6 +27,8 @@ import { openDriveEpub } from '@/services/driveLibrary/openDriveEpub';
 import { setLastEdition } from '@/services/driveLibrary/state';
 import { getGoogleConnectionState } from '@/services/sync/providers/gdrive/googleConnection';
 import { useDrivePickerStore } from '@/store/drivePickerStore';
+import { useLibraryStore } from '@/store/libraryStore';
+import { hasDriveCopies, removeDriveCopies } from '@/app/library/utils/driveCopies';
 import type { Book } from '@/types/book';
 import { formatBytes } from '@/utils/book';
 import { formatDuration } from '@/utils/duration';
@@ -102,6 +106,8 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
   const [download, setDownload] = useState<DownloadState | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [rescanning, setRescanning] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const hasCopies = useLibraryStore((s) => !!book && hasDriveCopies(s.library, book.hash));
   const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(
@@ -128,6 +134,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
     setModel(null);
     setDownload(null);
     setRowError(null);
+    setConfirmRemove(false);
     if (book) void load(book);
   }, [book, load]);
 
@@ -197,6 +204,17 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
     await load(book);
   };
 
+  const removeCopies = async () => {
+    setConfirmRemove(false);
+    if (!book || !appService) return;
+    try {
+      await removeDriveCopies(appService, book);
+    } catch (e) {
+      console.warn('[drive-library] could not remove the offline copies', e);
+    }
+    await load(book);
+  };
+
   const connect = () => {
     close();
     onConnect();
@@ -247,113 +265,142 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
   const title = model?.title ?? book?.title ?? '';
   const author = model?.author ?? book?.author;
 
+  // The confirm is the Dialog's sibling: inside it, the portal's touches would
+  // still bubble to the sheet's swipe handlers.
   return (
-    <Dialog
-      isOpen={!!book}
-      onClose={close}
-      title={_('Choose an Edition')}
-      boxClassName='sm:w-[480px]! sm:max-w-[480px]! sm:h-auto! sm:max-h-[85vh]!'
-    >
-      <div className='flex flex-col gap-5 pb-6 pt-2'>
-        <div className='flex min-w-0 flex-col items-center gap-0.5 text-center'>
-          <h2 className='line-clamp-2 text-lg font-semibold'>{title}</h2>
-          {author && <span className='text-base-content/70 truncate text-[0.85em]'>{author}</span>}
-        </div>
-        {!model && !loadError && (
-          <div className='flex justify-center py-6'>
-            <span className='loading loading-spinner loading-md' aria-label={_('Loading')} />
+    <>
+      <Dialog
+        isOpen={!!book}
+        onClose={close}
+        title={_('Choose an Edition')}
+        boxClassName='sm:w-[480px]! sm:max-w-[480px]! sm:h-auto! sm:max-h-[85vh]!'
+      >
+        <div className='flex flex-col gap-5 pb-6 pt-2'>
+          <div className='flex min-w-0 flex-col items-center gap-0.5 text-center'>
+            <h2 className='line-clamp-2 text-lg font-semibold'>{title}</h2>
+            {author && (
+              <span className='text-base-content/70 truncate text-[0.85em]'>{author}</span>
+            )}
           </div>
-        )}
-        {loadError && (
-          <BoxedList>
-            <EditionRow
-              title={_('Could not load this book')}
-              detail={_('Tap to try again')}
-              onClick={() => book && void load(book)}
-            />
-          </BoxedList>
-        )}
-        {model && (connectRow !== 'none' || !model.available) && (
-          <BoxedList>
-            {connectRow !== 'none' && (
-              <button
-                type='button'
-                onClick={connect}
-                className='flex min-h-14 w-full items-center gap-3 pe-4 text-start focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset'
-              >
-                <PiGoogleDriveLogo className='h-5 w-5 shrink-0' aria-hidden='true' />
-                <span className='flex-1'>
-                  {connectRow === 'reconnect'
-                    ? _('Reconnect Google Drive')
-                    : _('Connect Google Drive')}
-                </span>
-              </button>
-            )}
-            {!model.available && (
-              <button
-                type='button'
-                onClick={() => void rescan()}
-                disabled={rescanning}
-                className='flex min-h-14 w-full items-center gap-3 pe-4 text-start focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset'
-              >
-                {rescanning ? (
-                  <span className='loading loading-spinner loading-xs' aria-hidden='true' />
-                ) : (
-                  <MdRefresh className='h-5 w-5 shrink-0' aria-hidden='true' />
-                )}
-                <span className='flex min-w-0 flex-1 flex-col'>
-                  <span>{_('Rescan')}</span>
-                  <span className='text-base-content/70 text-[0.85em]'>
-                    {_('This book is not in the last Google Drive scan')}
-                  </span>
-                </span>
-              </button>
-            )}
-          </BoxedList>
-        )}
-        {continueOption && (
-          <BoxedList>
-            <EditionRow
-              title={_('Continue')}
-              detail={
-                continueOption.kind === 'epub'
-                  ? _('Read: {{edition}}', { edition: continueOption.option.label || _('EPUB') })
-                  : _('Listen: {{edition}}', {
-                      edition: continueOption.option.label || _('Audiobook'),
-                    })
-              }
-              disabled={!!download}
-              onClick={() =>
-                continueOption.kind === 'epub'
-                  ? void openEpub(continueOption.option)
-                  : void openAudio(continueOption.option)
-              }
-            />
-          </BoxedList>
-        )}
-        {model && model.epubs.length > 0 && (
-          <BoxedList title={_('Read')}>{model.epubs.map(epubRow)}</BoxedList>
-        )}
-        {model && model.audio.length > 0 && (
-          <BoxedList title={_('Listen')}>
-            {model.audio.map((option) => (
+          {!model && !loadError && (
+            <div className='flex justify-center py-6'>
+              <span className='loading loading-spinner loading-md' aria-label={_('Loading')} />
+            </div>
+          )}
+          {loadError && (
+            <BoxedList>
               <EditionRow
-                key={option.key}
-                title={option.label || _('Audiobook')}
-                detail={audioDetail(_, option)}
-                disabled={!!download}
-                onClick={() => void openAudio(option)}
+                title={_('Could not load this book')}
+                detail={_('Tap to try again')}
+                onClick={() => book && void load(book)}
               />
-            ))}
-          </BoxedList>
-        )}
-        {model && model.available && model.epubs.length === 0 && model.audio.length === 0 && (
-          <p className='text-base-content/70 text-center text-sm'>
-            {_('No EPUB or audio files were found for this book')}
-          </p>
-        )}
-      </div>
-    </Dialog>
+            </BoxedList>
+          )}
+          {model && (connectRow !== 'none' || !model.available) && (
+            <BoxedList>
+              {connectRow !== 'none' && (
+                <button
+                  type='button'
+                  onClick={connect}
+                  className='flex min-h-14 w-full items-center gap-3 pe-4 text-start focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset'
+                >
+                  <PiGoogleDriveLogo className='h-5 w-5 shrink-0' aria-hidden='true' />
+                  <span className='flex-1'>
+                    {connectRow === 'reconnect'
+                      ? _('Reconnect Google Drive')
+                      : _('Connect Google Drive')}
+                  </span>
+                </button>
+              )}
+              {!model.available && (
+                <button
+                  type='button'
+                  onClick={() => void rescan()}
+                  disabled={rescanning}
+                  className='flex min-h-14 w-full items-center gap-3 pe-4 text-start focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset'
+                >
+                  {rescanning ? (
+                    <span className='loading loading-spinner loading-xs' aria-hidden='true' />
+                  ) : (
+                    <MdRefresh className='h-5 w-5 shrink-0' aria-hidden='true' />
+                  )}
+                  <span className='flex min-w-0 flex-1 flex-col'>
+                    <span>{_('Rescan')}</span>
+                    <span className='text-base-content/70 text-[0.85em]'>
+                      {_('This book is not in the last Google Drive scan')}
+                    </span>
+                  </span>
+                </button>
+              )}
+            </BoxedList>
+          )}
+          {continueOption && (
+            <BoxedList>
+              <EditionRow
+                title={_('Continue')}
+                detail={
+                  continueOption.kind === 'epub'
+                    ? _('Read: {{edition}}', { edition: continueOption.option.label || _('EPUB') })
+                    : _('Listen: {{edition}}', {
+                        edition: continueOption.option.label || _('Audiobook'),
+                      })
+                }
+                disabled={!!download}
+                onClick={() =>
+                  continueOption.kind === 'epub'
+                    ? void openEpub(continueOption.option)
+                    : void openAudio(continueOption.option)
+                }
+              />
+            </BoxedList>
+          )}
+          {model && (model.epubs.length > 0 || hasCopies) && (
+            <BoxedList title={_('Read')}>
+              {model.epubs.map(epubRow)}
+              {hasCopies && (
+                <EditionRow
+                  title={_('Remove offline copies')}
+                  disabled={!!download}
+                  onClick={() => setConfirmRemove(true)}
+                />
+              )}
+            </BoxedList>
+          )}
+          {model && model.audio.length > 0 && (
+            <BoxedList title={_('Listen')}>
+              {model.audio.map((option) => (
+                <EditionRow
+                  key={option.key}
+                  title={option.label || _('Audiobook')}
+                  detail={audioDetail(_, option)}
+                  disabled={!!download}
+                  onClick={() => void openAudio(option)}
+                />
+              ))}
+            </BoxedList>
+          )}
+          {model && model.available && model.epubs.length === 0 && model.audio.length === 0 && (
+            <p className='text-base-content/70 text-center text-sm'>
+              {_('No EPUB or audio files were found for this book')}
+            </p>
+          )}
+        </div>
+      </Dialog>
+      {confirmRemove && (
+        <ModalPortal>
+          <Alert
+            title={_('Remove offline copies?')}
+            message={_(
+              'Deletes the downloaded copies of this book, with their highlights and notes, from this device. The book stays in your library and in Google Drive.',
+            )}
+            confirmLabel={_('Remove')}
+            confirmButtonClassName={destructiveConfirmClass}
+            onCancel={() => setConfirmRemove(false)}
+            onConfirm={() => void removeCopies()}
+          />
+        </ModalPortal>
+      )}
+    </>
   );
 };
 
