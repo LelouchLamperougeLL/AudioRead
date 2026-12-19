@@ -72,6 +72,8 @@ const toMedia = (file: DriveFile): DriveMediaFile => ({
 const toCover = (file: DriveFile): DriveCover => ({
   fileId: effectiveId(file),
   thumbnailLink: file.thumbnailLink,
+  modifiedTime: file.modifiedTime,
+  md5Checksum: file.md5Checksum,
 });
 
 const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

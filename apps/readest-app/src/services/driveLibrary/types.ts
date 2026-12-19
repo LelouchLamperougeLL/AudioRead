@@ -51,6 +51,9 @@ export interface DriveMediaFile {
 export interface DriveCover {
   fileId: string;
   thumbnailLink?: string;
+  /** With md5Checksum, the image's version, so a replaced cover is fetched again. */
+  modifiedTime?: string;
+  md5Checksum?: string;
 }
 
 export interface DriveEpubEdition {
@@ -143,4 +146,6 @@ export interface DriveScanCache {
   mp4: Record<string, Mp4Facts & { stamp: string }>;
   /** Stub hashes the scan itself tombstoned; only these may be revived (a user's deletion sticks). */
   scanTombstones?: string[];
+  /** Per book folder id, the source version its cover.png was written from. */
+  coverStamps?: Record<string, string>;
 }

@@ -178,6 +178,72 @@ describe('applyDriveScan', () => {
     expect(moved.appliedGroups).toEqual({ f1: 'New' });
   });
 
+  describe('covers', () => {
+    const image = (modifiedTime: string) => ({
+      fileId: 'c1',
+      modifiedTime,
+      md5Checksum: 'md5-c1',
+    });
+    const withImage = (modifiedTime: string) =>
+      scanOf([driveBook('f1', 'A', { cover: image(modifiedTime) })]);
+    const m4bOnly = driveBook('f2', 'B', {
+      audio: [
+        {
+          key: 'm2',
+          type: 'single',
+          label: 'N',
+          tracks: [media('m2', 'B.m4b')],
+          totalSize: 100,
+        },
+      ],
+    });
+    const OLD = '2026-01-01T00:00:00Z';
+    const IMAGE_STAMP = `cover:c1|${OLD}|md5-c1`;
+    const M4B_STAMP = `m4b:m2|${OLD}|100|md5-m2`;
+    const covered = [stub('f1', { coverHash: 'h1' }), stub('f2', { coverHash: 'h2' })];
+    const stamped = (coverStamps: Record<string, string>) => cacheOf(scanOf([]), { coverStamps });
+
+    test('a replaced cover file is fetched again', () => {
+      const result = applyDriveScan(
+        withImage('2026-02-02T00:00:00Z'),
+        covered,
+        NOW,
+        stamped({ f1: IMAGE_STAMP }),
+      );
+      expect(result.coversNeeded).toEqual([driveBookHash('f1')]);
+    });
+
+    test('an unchanged cover is not fetched again', () => {
+      const result = applyDriveScan(
+        scanOf([...withImage(OLD).books, m4bOnly]),
+        covered,
+        NOW,
+        stamped({ f1: IMAGE_STAMP, f2: M4B_STAMP }),
+      );
+      expect(result.coversNeeded).toEqual([]);
+    });
+
+    test('the first scan after the update fetches every cover once', () => {
+      const result = applyDriveScan(
+        scanOf([...withImage(OLD).books, m4bOnly]),
+        covered,
+        NOW,
+        cacheOf(scanOf([])),
+      );
+      expect(result.coversNeeded).toEqual([driveBookHash('f1'), driveBookHash('f2')]);
+    });
+
+    test('a book whose cover moved from M4B art to an image file is fetched again', () => {
+      const result = applyDriveScan(
+        withImage(OLD),
+        covered,
+        NOW,
+        stamped({ f1: `m4b:m1|${OLD}|100|md5-m1` }),
+      );
+      expect(result.coversNeeded).toEqual([driveBookHash('f1')]);
+    });
+  });
+
   describe('tombstones', () => {
     const prevScan = scanOf([
       driveBook('f1', 'A'),
@@ -581,6 +647,65 @@ describe('Drive library service', () => {
     expect([...fake.files.keys()]).toEqual([]);
     expect(libraryState()['lastScanAt']).toBeUndefined();
     expect(result).toEqual({ status: 'cancelled' });
+  });
+
+  const OLD_STAMP = 'cover:c1|2026-01-01T00:00:00Z|md5-old';
+  const NEW_STAMP = 'cover:c1|2026-02-02T00:00:00Z|md5-new';
+  const NEW_PNG = new Uint8Array([...PNG, 1]);
+  const coverKey = () => fake.key(`${driveBookHash('f1')}/cover.png`, 'Books');
+  const coverBytes = () => new Uint8Array(fake.files.get(coverKey()) as ArrayBuffer);
+  const savedStamp = async () =>
+    (await loadScanCache(appTextStore(fake.appService)))?.coverStamps?.['f1'];
+
+  /** A shelf that already has the old cover, and a Drive cover file replaced since. */
+  const seedReplacedCover = async (coverStamps?: Record<string, string>) => {
+    useLibraryStore.getState().setLibrary([stub('f1', { coverHash: 'old' })]);
+    fake.files.set(coverKey(), new Uint8Array([1, 2, 3]).buffer);
+    await saveScanCache(appTextStore(fake.appService), cacheOf(scanOf([]), { coverStamps }));
+    vi.mocked(scanDriveLibrary).mockResolvedValue(
+      scanOf([
+        driveBook('f1', 'A', {
+          cover: {
+            fileId: 'c1',
+            thumbnailLink: 'https://lh3.x/a=s220',
+            modifiedTime: '2026-02-02T00:00:00Z',
+            md5Checksum: 'md5-new',
+          },
+        }),
+      ]),
+    );
+  };
+
+  test('a refetched cover overwrites cover.png and records its stamp', async () => {
+    await seedReplacedCover();
+    fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => NEW_PNG.slice().buffer });
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(coverBytes()).toEqual(NEW_PNG);
+    expect(await savedStamp()).toBe(NEW_STAMP);
+  });
+
+  test('a replaced cover is fetched from its file, not its thumbnail', async () => {
+    await seedReplacedCover({ f1: OLD_STAMP });
+    api.download.mockResolvedValue(NEW_PNG);
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(api.download).toHaveBeenCalledWith('c1');
+    expect(coverBytes()).toEqual(NEW_PNG);
+    expect(await savedStamp()).toBe(NEW_STAMP);
+  });
+
+  test('a failed cover fetch keeps the old stamp', async () => {
+    await seedReplacedCover({ f1: OLD_STAMP });
+    api.download.mockRejectedValue(new Error('offline'));
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(coverBytes()).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await savedStamp()).toBe(OLD_STAMP);
   });
 
   test('keeps the MP4 facts the player cached while the scan was running', async () => {

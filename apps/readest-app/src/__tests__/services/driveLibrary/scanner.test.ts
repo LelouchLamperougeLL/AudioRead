@@ -89,6 +89,20 @@ const vaultChildren: Record<string, DriveFile[]> = {
 };
 
 describe('scanDriveLibrary', () => {
+  it("carries the cover image's modifiedTime and md5Checksum on the book's cover", async () => {
+    const version = { modifiedTime: '2026-02-02T00:00:00Z', md5Checksum: 'md5-c' };
+    const api = fakeApi(
+      { root: folder('root', 'Audiobooks') },
+      {
+        root: [folder('b', 'Book')],
+        b: [file('e', 'Book.epub'), { ...file('c', 'Book.png'), ...version }],
+      },
+    );
+    const result = await scanDriveLibrary(api, 'root');
+
+    expect(byId(result.books, 'b').cover).toEqual({ fileId: 'c', ...version });
+  });
+
   it('scans nested series, skips auxiliary folders and pairs multi-editions', async () => {
     const api = fakeApi(vaultMetadata, vaultChildren);
     const result = await scanDriveLibrary(api, 'shortcut_root');
