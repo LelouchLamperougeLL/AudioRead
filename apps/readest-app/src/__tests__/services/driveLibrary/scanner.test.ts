@@ -292,6 +292,23 @@ describe('scanDriveLibrary', () => {
     }
   });
 
+  it.each([
+    ['the root', 'root'],
+    ["a book's Sync folder", 'sync_dir'],
+  ])('an abort wins over a failing listing of %s', async (_, failingId) => {
+    const controller = new AbortController();
+    const api = fakeApi(syncRoot, syncedChildren);
+    const list = api.listChildren.getMockImplementation()!;
+    api.listChildren.mockImplementation(async (id) => {
+      if (id !== failingId) return list(id);
+      controller.abort();
+      throw new DriveApiError(503, 'Drive list failed (503)');
+    });
+    await expect(
+      scanDriveLibrary(api, 'root', { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   describe('sole-candidate companion', () => {
     const scanBook = async (names: string[]) => {
       const api = fakeApi(

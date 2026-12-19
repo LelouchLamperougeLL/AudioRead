@@ -321,8 +321,12 @@ const syncFile = (folderId: string): DriveSyncFile => ({
 });
 
 describe('keepPreviousSyncFiles', () => {
+  // Non-empty files of its own, so keeping them can't pass for the previous list or for [].
   const failedBook = (folderId: string) =>
-    driveBook(folderId, folderId, { syncListingFailed: true });
+    driveBook(folderId, folderId, {
+      syncListingFailed: true,
+      syncFiles: [syncFile(`${folderId}-own`)],
+    });
 
   test('copies the previous files only for flagged books', () => {
     const prev = cacheOf(
