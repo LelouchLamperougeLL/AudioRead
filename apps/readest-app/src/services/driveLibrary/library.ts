@@ -186,7 +186,8 @@ export const applyDriveScan = (
       stub = existing;
     }
     next.set(hash, stub);
-    const stamp = coverStampFor(driveBook);
+    // A cover the user picked (only Book Details sets coverUpdatedAt) is never replaced.
+    const stamp = stub.coverUpdatedAt ? null : coverStampFor(driveBook);
     if (stamp && (!stub.coverHash || prev?.coverStamps?.[driveBook.folderId] !== stamp)) {
       coversNeeded.push(hash);
     }
@@ -256,33 +257,37 @@ const fetchThumbnail = async (url: string): Promise<Uint8Array | null> => {
 
 /**
  * The thumbnail, else the cover file, else the first M4B's embedded art. A replaced cover skips
- * the thumbnail: Drive may still serve the old one.
+ * the thumbnail: Drive may still serve the old one. For a book with a cover image the M4B art is
+ * only a stand-in, taken when the stub has no cover yet.
  */
 const loadCoverBytes = async (
   api: DriveApi,
   book: DriveBook,
   replaced: boolean,
-): Promise<Uint8Array | null> => {
+  hasCover: boolean,
+): Promise<{ bytes: Uint8Array; standIn: boolean } | null> => {
   const link = replaced ? undefined : book.cover?.thumbnailLink;
   const thumbnail = upgradeDriveThumbnailUrl(link, COVER_SIZE_PX);
   if (thumbnail) {
     const bytes = await fetchThumbnail(thumbnail).catch(() => null);
-    if (looksLikeValidImage(bytes)) return bytes;
+    if (bytes && looksLikeValidImage(bytes)) return { bytes, standIn: false };
   }
   if (book.cover) {
     const bytes = await api.download(book.cover.fileId).catch(() => null);
-    if (looksLikeValidImage(bytes)) return bytes;
+    if (bytes && looksLikeValidImage(bytes)) return { bytes, standIn: false };
+    if (hasCover) return null;
   }
   const m4b = coverTrack(book);
   if (!m4b) return null;
-  return extractCoverArt((offset, length) => api.readRange(m4b.fileId, offset, length)).catch(
-    () => null,
-  );
+  const bytes = await extractCoverArt((offset, length) =>
+    api.readRange(m4b.fileId, offset, length),
+  ).catch(() => null);
+  return bytes && { bytes, standIn: !!book.cover };
 };
 
 /**
  * Best effort: write each queued cover to Books/<hash>/cover.png and set its cover fields.
- * Returns the folder ids whose cover it wrote.
+ * Returns, per folder id it wrote, the stamp to save: none for a stand-in.
  */
 const fetchCovers = async (
   appService: AppService,
@@ -291,27 +296,30 @@ const fetchCovers = async (
   hashes: string[],
   previousStamps: Record<string, string>,
   signal: AbortSignal,
-): Promise<Set<string>> => {
+): Promise<Map<string, string | null>> => {
   const driveBooks = new Map(scan.books.map((b) => [driveBookHash(b.folderId), b]));
   const covers = new Map<string, Pick<Book, 'coverHash' | 'coverImageUrl'>>();
-  const written = new Set<string>();
+  const written = new Map<string, string | null>();
   const queue = [...hashes];
+  const findStub = (hash: string) =>
+    useLibraryStore.getState().library.find((b) => b.hash === hash);
   const worker = async () => {
     for (let hash = queue.shift(); hash && !signal.aborted; hash = queue.shift()) {
-      const stub = useLibraryStore.getState().library.find((b) => b.hash === hash);
+      const stub = findStub(hash);
       const driveBook = driveBooks.get(hash);
       if (!stub || !driveBook) continue;
       try {
         const previous = previousStamps[driveBook.folderId];
         const replaced = previous !== undefined && previous !== coverStampFor(driveBook);
-        const bytes = await loadCoverBytes(api, driveBook, replaced);
-        if (!bytes || signal.aborted) continue;
-        await appService.writeFile(getCoverFilename(stub), 'Books', toArrayBuffer(bytes));
+        const cover = await loadCoverBytes(api, driveBook, replaced, !!stub.coverHash);
+        // The user may have picked a cover while this one was queued or downloading.
+        if (!cover || signal.aborted || findStub(hash)?.coverUpdatedAt) continue;
+        await appService.writeFile(getCoverFilename(stub), 'Books', toArrayBuffer(cover.bytes));
         covers.set(hash, {
           coverHash: await appService.computeCoverHash(stub),
           coverImageUrl: await appService.generateCoverImageUrl(stub),
         });
-        written.add(driveBook.folderId);
+        written.set(driveBook.folderId, cover.standIn ? null : coverStampFor(driveBook));
       } catch (error) {
         console.warn('[DriveLibrary] cover fetch failed', loggableError(error));
       }
@@ -321,7 +329,9 @@ const fetchCovers = async (
   if (!covers.size || signal.aborted) return written;
   const books = useLibraryStore
     .getState()
-    .library.map((b) => (covers.has(b.hash) ? { ...b, ...covers.get(b.hash) } : b));
+    .library.map((b) =>
+      covers.has(b.hash) && !b.coverUpdatedAt ? { ...b, ...covers.get(b.hash) } : b,
+    );
   await saveLibrary(appService, books);
   return written;
 };
@@ -411,13 +421,18 @@ const runDriveSync = async (
       prev?.coverStamps ?? {},
       signal,
     );
-    // A cover that failed to fetch keeps its old stamp, so the next scan tries again.
+    // Stamps stay for the folders in the scan and for live stubs it couldn't reach. A cover
+    // that failed to fetch keeps its old one, so the next scan tries again.
+    const stampedFolders = [
+      ...scan.books.map((b) => b.folderId),
+      ...applied.books
+        .filter((b) => isDriveBook(b) && !b.deletedAt)
+        .map((b) => parseDriveBookFilePath(b.filePath)),
+    ];
     const coverStamps: Record<string, string> = {};
-    for (const driveBook of scan.books) {
-      const { folderId } = driveBook;
-      const stamp = written.has(folderId)
-        ? coverStampFor(driveBook)
-        : prev?.coverStamps?.[folderId];
+    for (const folderId of stampedFolders) {
+      if (!folderId) continue;
+      const stamp = written.has(folderId) ? written.get(folderId) : prev?.coverStamps?.[folderId];
       if (stamp) coverStamps[folderId] = stamp;
     }
     // Reload: the player may have cached MP4 facts while the covers downloaded.

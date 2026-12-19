@@ -245,6 +245,19 @@ describe('applyDriveScan', () => {
       );
       expect(result.coversNeeded).toEqual([driveBookHash('f1')]);
     });
+
+    test('a cover the user picked is never queued', () => {
+      const picked = [stub('f1', { coverHash: 'h1', coverUpdatedAt: 5 })];
+      const firstScan = applyDriveScan(withImage(OLD), picked, NOW, cacheOf(scanOf([])));
+      expect(firstScan.coversNeeded).toEqual([]);
+      const changed = applyDriveScan(
+        withImage('2026-02-02T00:00:00Z'),
+        picked,
+        NOW,
+        stamped({ f1: IMAGE_STAMP }),
+      );
+      expect(changed.coversNeeded).toEqual([]);
+    });
   });
 
   describe('tombstones', () => {
@@ -726,8 +739,24 @@ describe('Drive library service', () => {
   const savedStamp = async () =>
     (await loadScanCache(appTextStore(fake.appService)))?.coverStamps?.['f1'];
 
+  const M4B_ART = new Uint8Array([...PNG, 2]);
+  const withM4b = {
+    audio: [
+      {
+        key: 'm1',
+        type: 'single' as const,
+        label: 'N',
+        tracks: [media('m1', 'A.m4b')],
+        totalSize: 100,
+      },
+    ],
+  };
+
   /** A shelf that already has the old cover, and a Drive cover file replaced since. */
-  const seedReplacedCover = async (coverStamps?: Record<string, string>) => {
+  const seedReplacedCover = async (
+    coverStamps?: Record<string, string>,
+    extra: Parameters<typeof driveBook>[2] = {},
+  ) => {
     useLibraryStore.getState().setLibrary([stub('f1', { coverHash: 'old' })]);
     fake.files.set(coverKey(), new Uint8Array([1, 2, 3]).buffer);
     await saveScanCache(appTextStore(fake.appService), cacheOf(scanOf([]), { coverStamps }));
@@ -740,6 +769,7 @@ describe('Drive library service', () => {
             modifiedTime: '2026-02-02T00:00:00Z',
             md5Checksum: 'md5-new',
           },
+          ...extra,
         }),
       ]),
     );
@@ -775,6 +805,87 @@ describe('Drive library service', () => {
 
     expect(coverBytes()).toEqual(new Uint8Array([1, 2, 3]));
     expect(await savedStamp()).toBe(OLD_STAMP);
+  });
+
+  test('M4B art never takes the place of a cover the stub already has', async () => {
+    await seedReplacedCover({ f1: OLD_STAMP }, withM4b);
+    api.download.mockRejectedValue(new Error('offline'));
+    vi.mocked(extractCoverArt).mockResolvedValue(M4B_ART);
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(extractCoverArt).not.toHaveBeenCalled();
+    expect(coverBytes()).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await savedStamp()).toBe(OLD_STAMP);
+  });
+
+  test('M4B art stands in for a missing cover, unstamped, until the image can be fetched', async () => {
+    // A stamp left over from a cover the stub no longer has must not survive the stand-in.
+    await seedReplacedCover({ f1: NEW_STAMP }, withM4b);
+    useLibraryStore.getState().setLibrary([stub('f1')]);
+    fake.files.delete(coverKey());
+    fetchMock.mockRejectedValue(new Error('offline'));
+    api.download.mockRejectedValue(new Error('offline'));
+    vi.mocked(extractCoverArt).mockResolvedValue(M4B_ART);
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(coverBytes()).toEqual(M4B_ART);
+    expect(find(useLibraryStore.getState().library, 'f1').coverHash).toBeTruthy();
+    expect(await savedStamp()).toBeUndefined();
+
+    api.download.mockResolvedValue(NEW_PNG);
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(coverBytes()).toEqual(NEW_PNG);
+    expect(await savedStamp()).toBe(NEW_STAMP);
+  });
+
+  test('a cover picked while the covers download is not overwritten', async () => {
+    await seedReplacedCover();
+    const release = holdThumbnails();
+    const outcome = syncDriveLibrary(fake.appService, { force: true });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    // Book Details writes the picked image, then stamps the stub.
+    fake.files.set(coverKey(), new Uint8Array([9]).buffer);
+    useLibraryStore.getState().setLibrary([stub('f1', { coverHash: 'picked', coverUpdatedAt: 5 })]);
+    release();
+    await outcome;
+
+    expect(coverBytes()).toEqual(new Uint8Array([9]));
+    expect(find(useLibraryStore.getState().library, 'f1').coverHash).toBe('picked');
+  });
+
+  test('a cover picked after its fetch, before the save, keeps its cover fields', async () => {
+    await seedReplacedCover();
+    // Book Details saves a pick while other books' covers are still downloading.
+    fake.appService.generateCoverImageUrl = async () => {
+      useLibraryStore
+        .getState()
+        .setLibrary([stub('f1', { coverHash: 'picked', coverUpdatedAt: 5 })]);
+      return 'blob:fetched';
+    };
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(find(useLibraryStore.getState().library, 'f1').coverHash).toBe('picked');
+  });
+
+  test('a book in a folder that failed to list keeps its cover stamp', async () => {
+    useLibraryStore.getState().setLibrary([stub('f1'), stub('f2')]);
+    const both = scanOf([driveBook('f1', 'A'), driveBook('f2', 'B')]);
+    await saveScanCache(
+      appTextStore(fake.appService),
+      cacheOf(both, { coverStamps: { f1: OLD_STAMP, f2: 'cover:gone||' } }),
+    );
+    // f1 is out of reach; f2 has vanished.
+    vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([], { failedFolderIds: ['f1'] }));
+
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    const cache = await loadScanCache(appTextStore(fake.appService));
+    expect(cache?.coverStamps).toEqual({ f1: OLD_STAMP });
   });
 
   test('keeps the MP4 facts the player cached while the scan was running', async () => {
