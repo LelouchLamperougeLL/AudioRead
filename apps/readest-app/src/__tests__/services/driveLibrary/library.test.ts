@@ -926,6 +926,33 @@ describe('Drive library service', () => {
     expect(await savedStamp()).toBe(NEW_STAMP);
   });
 
+  test('a scan cancelled after saving a stand-in still lets the next scan fetch the image', async () => {
+    await seedReplacedCover({ f1: NEW_STAMP }, withM4b);
+    useLibraryStore.getState().setLibrary([stub('f1')]);
+    fake.files.delete(coverKey());
+    fetchMock.mockRejectedValue(new Error('offline'));
+    api.download.mockRejectedValue(new Error('offline'));
+    vi.mocked(extractCoverArt).mockResolvedValue(M4B_ART);
+    const { saveLibraryBooks } = fake.appService;
+    fake.appService.saveLibraryBooks = async (books) => {
+      // The save of the covers, not the shelf's: the scan stops before its second cache save.
+      if (find(books, 'f1').coverHash) cancelDriveScan();
+    };
+
+    expect(await syncDriveLibrary(fake.appService, { force: true })).toEqual({
+      status: 'cancelled',
+    });
+    expect(coverBytes()).toEqual(M4B_ART);
+    expect(find(useLibraryStore.getState().library, 'f1').coverHash).toBeTruthy();
+
+    fake.appService.saveLibraryBooks = saveLibraryBooks;
+    api.download.mockResolvedValue(NEW_PNG);
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(coverBytes()).toEqual(NEW_PNG);
+    expect(await savedStamp()).toBe(NEW_STAMP);
+  });
+
   test('a cover picked while the covers download is not overwritten', async () => {
     await seedReplacedCover();
     const release = holdThumbnails();

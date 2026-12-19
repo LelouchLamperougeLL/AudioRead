@@ -445,7 +445,11 @@ const runDriveSync = async (
     await saveLibrary(appService, applied.books);
     // Before the covers, which can take minutes: a cancel or the app closing meanwhile must
     // not leave the cache behind the shelf (lost scanTombstones, unknown new books).
-    await saveCache(new Map());
+    // A queued stub with no cover loses its stamp: it may get a stand-in, and a scan that stops
+    // before the second save must not leave that stand-in stamped as the current image.
+    const queued = new Set(applied.coversNeeded);
+    const coverless = applied.books.filter((b) => queued.has(b.hash) && !b.coverHash);
+    await saveCache(new Map(coverless.map((b) => [parseDriveBookFilePath(b.filePath)!, null])));
     const written = await fetchCovers(
       appService,
       api,
