@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { MdClose } from 'react-icons/md';
 
 import { useTranslation, type TranslationFunc } from '@/hooks/useTranslation';
 import { driveScanErrorMessage } from '@/services/driveLibrary/errors';
 import { cancelDriveScan, type DriveSyncOutcome } from '@/services/driveLibrary/library';
-import { useDriveLibraryStore } from '@/store/driveLibraryStore';
+import { outcomeKey, useDriveLibraryStore } from '@/store/driveLibraryStore';
 import { useThemeStore } from '@/store/themeStore';
 
 export type DriveScanBannerModel =
@@ -39,12 +39,6 @@ export const driveScanBanner = (
   }
 };
 
-/** Equal for the same failure recorded again, which every automatic scan does. */
-const outcomeKey = (outcome: DriveSyncOutcome | null): string | null => {
-  if (!outcome) return null;
-  return 'kind' in outcome ? `${outcome.status}:${outcome.kind}` : outcome.status;
-};
-
 interface DriveScanBannerProps {
   onReconnect: () => void;
   onRetry: () => void;
@@ -56,10 +50,9 @@ const DriveScanBanner: React.FC<DriveScanBannerProps> = ({ onReconnect, onRetry 
   const foldersVisited = useDriveLibraryStore((s) => s.foldersVisited);
   const lastOutcome = useDriveLibraryStore((s) => s.lastOutcome);
   const insets = useThemeStore((s) => s.safeAreaInsets);
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
-
+  const dismissedKey = useDriveLibraryStore((s) => s.dismissedOutcomeKey);
+  const setDismissedKey = useDriveLibraryStore((s) => s.setDismissedOutcomeKey);
   const key = outcomeKey(lastOutcome);
-  if (dismissedKey !== null && dismissedKey !== key) setDismissedKey(null);
 
   const banner = driveScanBanner({ scanning, foldersVisited, lastOutcome }, _);
   if (!banner || (banner.kind === 'failed' && dismissedKey === key)) return null;
@@ -72,7 +65,8 @@ const DriveScanBanner: React.FC<DriveScanBannerProps> = ({ onReconnect, onRetry 
         paddingRight: `${(insets?.right ?? 0) + 16}px`,
       }}
     >
-      <span role='status' className='min-w-0 grow'>
+      {/* The folder count changes at every folder: announcing each one would flood. */}
+      <span role={banner.kind === 'failed' ? 'status' : undefined} className='min-w-0 grow'>
         {banner.text}
       </span>
       {banner.kind === 'scanning' ? (

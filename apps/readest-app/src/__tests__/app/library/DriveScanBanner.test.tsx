@@ -48,6 +48,7 @@ describe('driveScanBanner', () => {
 
   it.each<DriveSyncOutcome | null>([
     { status: 'ok', books: 3, hadErrors: false },
+    { status: 'ok', books: 3, hadErrors: true },
     { status: 'cancelled' },
     { status: 'not-member' },
     { status: 'no-folder' },
@@ -68,7 +69,12 @@ describe('DriveScanBanner', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useDriveLibraryStore.setState({ scanning: false, foldersVisited: 0, lastOutcome: null });
+    useDriveLibraryStore.setState({
+      scanning: false,
+      foldersVisited: 0,
+      lastOutcome: null,
+      dismissedOutcomeKey: null,
+    });
   });
 
   afterEach(cleanup);
@@ -112,6 +118,43 @@ describe('DriveScanBanner', () => {
     record({ status: 'error', kind: 'offline' });
 
     expect(screen.queryByText(OFFLINE_LINE)).toBeNull();
+  });
+
+  it('stays dismissed when the library page mounts again', () => {
+    const first = renderBanner();
+    record({ status: 'needs-reconnect' });
+    press('Dismiss');
+    first.unmount();
+
+    renderBanner();
+    expect(screen.queryByText(EXPIRED_LINE)).toBeNull();
+
+    record({ status: 'error', kind: 'offline' });
+    expect(screen.getByText(OFFLINE_LINE)).toBeTruthy();
+  });
+
+  it('ends a dismissal for another outcome recorded while the page is away', () => {
+    const first = renderBanner();
+    record({ status: 'needs-reconnect' });
+    press('Dismiss');
+    first.unmount();
+
+    record({ status: 'ok', books: 3, hadErrors: false });
+    record({ status: 'needs-reconnect' });
+    renderBanner();
+
+    expect(screen.getByText(EXPIRED_LINE)).toBeTruthy();
+  });
+
+  it('announces a failure but not the changing folder count', () => {
+    useDriveLibraryStore.setState({ scanning: true, foldersVisited: 7 });
+    renderBanner();
+    expect(screen.queryByRole('status')).toBeNull();
+
+    record({ status: 'needs-reconnect' });
+    act(() => useDriveLibraryStore.getState().setScanning(false));
+
+    expect(screen.getByRole('status').textContent).toBe(EXPIRED_LINE);
   });
 
   it('shows again for an outcome with another key', () => {

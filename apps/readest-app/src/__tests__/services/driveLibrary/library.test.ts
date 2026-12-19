@@ -968,6 +968,17 @@ describe('Drive library service', () => {
     if (stops) expect(ttsSessionManager.stopActive).toHaveBeenCalledWith('deleted');
   });
 
+  test.each([
+    ['a disconnect', () => hideDriveLibrary('disconnected')],
+    ['removeDriveLibrary', () => removeDriveLibrary(fake.appService)],
+  ])('%s clears the last outcome, so no old failure stays on screen', async (_label, run) => {
+    useDriveLibraryStore.getState().setLastOutcome({ status: 'needs-reconnect' });
+
+    await run();
+
+    expect(useDriveLibraryStore.getState().lastOutcome).toBeNull();
+  });
+
   test('showDriveLibrary clears the hidden flag', async () => {
     useLibraryStore.getState().setLibrary([book('n1'), stub('f0')]);
     await hideDriveLibrary('not-member');

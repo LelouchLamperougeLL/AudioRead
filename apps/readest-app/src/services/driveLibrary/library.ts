@@ -523,6 +523,8 @@ export const cancelDriveScan = (): void => {
 export const hideDriveLibrary = async (reason: 'disconnected' | 'not-member'): Promise<void> => {
   generation.abort();
   generation = new AbortController();
+  // No scan follows a disconnect, so an old failure would stay on screen.
+  if (reason === 'disconnected') useDriveLibraryStore.getState().setLastOutcome(null);
   const active = ttsSessionManager.getActiveSession();
   const library = useLibraryStore.getState().library;
   if (active && library.some((b) => isDriveRecord(b) && b.hash === active.bookHash)) {
@@ -543,6 +545,7 @@ export const showDriveLibrary = async (): Promise<void> => {
 export const removeDriveLibrary = async (appService: AppService): Promise<void> => {
   generation.abort();
   generation = new AbortController();
+  useDriveLibraryStore.getState().setLastOutcome(null);
   const drive = useLibraryStore.getState().library.filter(isDriveRecord);
   // A Drive book still playing would stream from a library that is gone.
   const active = ttsSessionManager.getActiveSession();
