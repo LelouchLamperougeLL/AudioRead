@@ -366,7 +366,7 @@ const scanFailed = async (folderId: string, error: unknown): Promise<DriveSyncOu
  */
 let generation = new AbortController();
 
-/** The run in flight got past the changes check, so whoever joins it gets a full scan. */
+/** The executing run got past the changes check, so whoever joins it gets a full scan. */
 let fullScanRunning = false;
 
 const shelfCount = (): number =>
@@ -609,14 +609,22 @@ const runDriveSync = async (
   }
 };
 
-let inflight: { promise: Promise<DriveSyncOutcome>; forced: boolean } | null = null;
+interface DriveRun {
+  promise: Promise<DriveSyncOutcome>;
+  forced: boolean;
+  signal: AbortSignal;
+}
+/** Runs queue up, one at a time: the one that started last, and the last one in the queue. */
+let executing: DriveRun | null = null;
+let lastQueued: DriveRun | null = null;
 
 /**
  * Scan the library folder and update the shelf, covers and scan cache. An automatic run asks
  * Drive's changes list first and skips the scan when nothing changed; `force` always scans.
  * Single-flight; updates useDriveLibraryStore while it runs. `force` skips the
  * auto-rescan throttle, and so does the first `launch` call of an app run. Neither may join a
- * run that could end without its scan or check: they wait for that run, then start their own.
+ * run that could end without its scan or check, and no call joins a cancelled run: they wait
+ * for the queue, then start their own.
  */
 export const syncDriveLibrary = (
   appService: AppService,
@@ -625,16 +633,27 @@ export const syncDriveLibrary = (
   const force = !!opts?.force;
   const launch = !!opts?.launch;
   const needsOwnRun = force || (launch && !launchScanDone);
-  if (inflight && (!needsOwnRun || inflight.forced || fullScanRunning)) return inflight.promise;
+  if (lastQueued && !lastQueued.signal.aborted && (!needsOwnRun || lastQueued.forced)) {
+    return lastQueued.promise;
+  }
+  // The scan itself, not the last in the queue: a launch call waiting behind it may be throttled.
+  if (needsOwnRun && fullScanRunning && executing && !executing.signal.aborted) {
+    return executing.promise;
+  }
   // Taken now, not when a waiting run starts: a hide, remove or cancel meanwhile stops it too.
   const { signal } = generation;
-  const run = () => runDriveSync(appService, force, launch, signal);
-  const before = inflight?.promise.catch(() => undefined);
-  const promise = (before ? before.then(run) : run()).finally(() => {
-    // A run that waits behind this one has already replaced it.
-    if (inflight?.promise === promise) inflight = null;
-  });
-  inflight = { promise, forced: force };
+  const before = lastQueued?.promise.catch(() => undefined) ?? Promise.resolve();
+  const promise = before
+    .then(() => {
+      executing = run;
+      return runDriveSync(appService, force, launch, signal);
+    })
+    .finally(() => {
+      // A run that waits behind this one has already replaced it.
+      if (lastQueued === run) lastQueued = null;
+    });
+  const run: DriveRun = { promise, forced: force, signal };
+  lastQueued = run;
   return promise;
 };
 

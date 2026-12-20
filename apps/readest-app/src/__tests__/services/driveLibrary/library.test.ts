@@ -1560,6 +1560,81 @@ describe('Drive library service', () => {
       expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
     });
 
+    test('a Rescan joins the scan that is running, not a launch call waiting behind it', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await seedChanges();
+      api.listChanges.mockResolvedValue(RELEVANT);
+      const passGate = hold(vi.mocked(getGoogleConnectionState));
+      let failScan = () => {};
+      vi.mocked(scanDriveLibrary).mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          failScan = () => reject(new Error('Drive root unreachable'));
+        }),
+      );
+      const automatic = syncDriveLibrary(fake.appService);
+      const launch = syncDriveLibrary(fake.appService, { launch: true });
+      passGate(CONNECTED);
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+
+      const rescan = syncDriveLibrary(fake.appService, { force: true });
+      failScan();
+
+      const outcome = await rescan;
+      expect(outcome).toEqual({ status: 'error', kind: 'unknown' });
+      expect(outcome).toBe(await automatic);
+      await launch;
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    test('a Rescan right after Cancel runs a scan of its own', async () => {
+      await seedChanges();
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      const first = syncDriveLibrary(fake.appService, { force: true });
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+
+      cancelDriveScan();
+      const second = syncDriveLibrary(fake.appService, { force: true });
+      finishScan(scanOf([oldBook], { watch: watchOf(['root']) }));
+
+      expect(await first).toEqual({ status: 'cancelled' });
+      expect(await second).toEqual({ status: 'ok', books: 1, hadErrors: false });
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+    });
+
+    test('a Rescan after Cancel does not join a cancelled one still waiting behind a check', async () => {
+      await seedChanges();
+      const release = hold(api.listChanges);
+      const launch = syncDriveLibrary(fake.appService, { launch: true });
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalled());
+      const first = syncDriveLibrary(fake.appService, { force: true });
+
+      cancelDriveScan();
+      const second = syncDriveLibrary(fake.appService, { force: true });
+      release(NOTHING);
+
+      expect(await launch).toEqual({ status: 'cancelled' });
+      expect(await first).toEqual({ status: 'cancelled' });
+      expect(await second).toEqual({ status: 'ok', books: 1, hadErrors: false });
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    test('a second Rescan joins the first one while it waits behind a check', async () => {
+      await seedChanges();
+      const release = hold(api.listChanges);
+      const launch = syncDriveLibrary(fake.appService, { launch: true });
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalled());
+
+      const first = syncDriveLibrary(fake.appService, { force: true });
+      const second = syncDriveLibrary(fake.appService, { force: true });
+      release(NOTHING);
+
+      await launch;
+      const outcome = await first;
+      expect(outcome).toEqual({ status: 'ok', books: 1, hadErrors: false });
+      expect(await second).toBe(outcome);
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
     test('a Rescan waiting behind a check does not run after the library was removed', async () => {
       await seedChanges();
       const release = hold(api.listChanges);
