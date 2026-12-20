@@ -20,8 +20,13 @@ vi.mock('@/services/stalign', async (importOriginal) => {
   return { ...actual, parseGnp: stalign.parseGnp, readMarkedEpub: stalign.readMarkedEpub };
 });
 
+vi.mock('@/services/driveLibrary/openDriveAudiobook', () => ({
+  grantDriveMediaProxy: vi.fn(async () => null),
+}));
+
 import {
   driveNarrationSource,
+  driveNarrationUrl,
   loadDriveSync,
   pairedAudiobookForReader,
   planDriveNarration,
@@ -205,6 +210,19 @@ describe('the reader pairing', () => {
     );
     expect(result).toBeUndefined();
     expect(appService.readFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('driveNarrationUrl', () => {
+  test('an audio name that differs from the edition file is logged without the name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const book = makeBook({ audio: [single('A', 'Ann')] });
+    registerDriveNarrationPlan(planDriveNarration(book, 'E', null)!);
+    await driveNarrationUrl('F', 'A', 'Other Story.m4b');
+    expect(warn.mock.calls).toEqual([
+      ['[DriveNarration] audio name differs from the edition file'],
+    ]);
+    warn.mockRestore();
   });
 });
 

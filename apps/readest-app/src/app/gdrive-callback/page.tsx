@@ -6,6 +6,7 @@ import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { eventDispatcher } from '@/utils/event';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { WebDriveAuth } from '@/services/sync/providers/gdrive/WebDriveAuth';
 import type { FetchFn } from '@/services/sync/providers/gdrive/GoogleDriveProvider';
 import { saveWebDriveToken } from '@/services/sync/providers/gdrive/auth/webTokenStore';
@@ -62,7 +63,7 @@ export default function GDriveCallback() {
         }));
         eventDispatcher.dispatch('toast', { type: 'info', message: _('Connected') });
       } catch (e) {
-        console.warn('[gdrive] web callback failed', e);
+        console.warn('[gdrive] web callback failed', loggableError(e));
         eventDispatcher.dispatch('toast', { type: 'error', message: _('Failed to connect') });
       } finally {
         if (!cancelled) router.replace(returnPath);

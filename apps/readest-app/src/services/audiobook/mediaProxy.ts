@@ -18,6 +18,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { stat } from '@tauri-apps/plugin-fs';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { getInitializedAppService, isTauriAppPlatform } from '@/services/environment';
 import { useABSServerStore } from '@/store/absServerStore';
 import type { ABSServer } from '@/types/audiobookshelf';
@@ -127,7 +128,7 @@ export const getMediaProxyBase = async (grant?: MediaProxyGrant): Promise<string
       selfSigned,
     });
   } catch (error) {
-    console.warn('[ABS] media proxy unavailable, streaming tracks directly:', error);
+    console.warn('[ABS] media proxy unavailable, streaming tracks directly:', loggableError(error));
     return null;
   }
 };
@@ -152,7 +153,7 @@ export const getMediaFileUrl = async (
   try {
     return await invoke<string>('get_media_file_url', { path, start, end, contentType });
   } catch (error) {
-    console.warn('media proxy cannot serve the book file:', error);
+    console.warn('media proxy cannot serve the book file:', loggableError(error));
     return null;
   }
 };

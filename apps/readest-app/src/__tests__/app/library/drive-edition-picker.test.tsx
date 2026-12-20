@@ -274,6 +274,24 @@ describe('DriveEditionPicker', () => {
     dispatch.mockRestore();
   });
 
+  it('logs failures without the URL their errors name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failure = () => new Error('failed for url (https://a.example/SENTINEL-ID)');
+    setLastEdition.mockRejectedValueOnce(failure());
+    await openPicker();
+    fireEvent.click(screen.getByRole('button', { name: /Full cast/ }));
+    await waitFor(() => expect(routerPush).toHaveBeenCalled());
+
+    loadDrivePickerModel.mockRejectedValueOnce(failure());
+    act(() => useDrivePickerStore.getState().open(stub));
+    await waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+    expect(warn.mock.calls).toEqual([
+      ['[drive-library] could not save the last edition', 'Error: failed for url (<url>)'],
+      ['[drive-library] picker model failed', 'Error: failed for url (<url>)'],
+    ]);
+    warn.mockRestore();
+  });
+
   it('disables the edition rows and the Remove row while the removal runs', async () => {
     let finish = () => {};
     deleteBook.mockImplementationOnce(

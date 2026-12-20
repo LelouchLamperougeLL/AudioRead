@@ -100,7 +100,41 @@ describe('KeychainTokenPersistence', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(getSecureItem).mockResolvedValueOnce({ value: 'not json' });
     expect(await new KeychainTokenPersistence(KEY, LABEL).load()).toBeNull();
-    expect(warn).toHaveBeenCalledWith(`[${LABEL}] token load failed`, expect.any(SyntaxError));
+    expect(warn).toHaveBeenCalledWith(
+      `[${LABEL}] token load failed`,
+      'the stored value is not valid JSON',
+    );
+    warn.mockRestore();
+  });
+
+  test('a malformed stored value never reaches the log, not even as a JSON error quote', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(getSecureItem).mockResolvedValueOnce({ value: 'SENTINEL' });
+    expect(await new KeychainTokenPersistence(KEY, LABEL).load()).toBeNull();
+    expect(JSON.stringify(warn.mock.calls.map((call) => call.map(String)))).not.toContain(
+      'SENTINEL',
+    );
+    warn.mockRestore();
+  });
+
+  test('keychain failures are logged without the URL their errors name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failure = () => new Error('failed for url (https://a.example/SENTINEL-ID)');
+    vi.mocked(isTauriAppPlatform).mockReturnValue(true);
+    vi.mocked(getSecureItem).mockRejectedValueOnce(failure());
+    vi.mocked(clearSecureItem).mockRejectedValueOnce(failure());
+    vi.mocked(isSyncKeychainAvailable).mockRejectedValueOnce(failure());
+    const store = new KeychainTokenPersistence(KEY, LABEL);
+    expect(await store.load()).toBeNull();
+    await store.clear();
+    expect(await createKeychainTokenPersistence(KEY, LABEL)).toBeNull();
+    const clean = 'Error: failed for url (<url>)';
+    expect(warn.mock.calls).toEqual([
+      [`[${LABEL}] token load failed`, clean],
+      [`[${LABEL}] token clear failed`, clean],
+      [`[${LABEL}] keychain probe threw`, clean],
+    ]);
+    warn.mockRestore();
   });
 
   test('clear delegates to the keyed secure-KV', async () => {

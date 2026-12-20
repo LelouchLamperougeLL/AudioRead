@@ -93,6 +93,18 @@ describe('openDriveEpub', () => {
     expect(fake.saved.at(-1)).toEqual(library);
   });
 
+  test('a failed cover copy is logged without the URL its error names', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(fake.appService, 'copyFile').mockRejectedValueOnce(
+      new Error('failed for url (https://a.example/SENTINEL-ID)'),
+    );
+    await openDriveEpub(fake.appService, stub, 'e1');
+    expect(warn.mock.calls).toEqual([
+      ['[DriveLibrary] copy cover failed', 'Error: failed for url (<url>)'],
+    ]);
+    warn.mockRestore();
+  });
+
   test('reuses a current copy without downloading', async () => {
     const first = await openDriveEpub(fake.appService, stub, 'e1');
     download.mockClear();

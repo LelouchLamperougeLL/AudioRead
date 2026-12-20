@@ -581,7 +581,7 @@ export class TTSController extends EventTarget {
           if (range) this.#lastSetMark = { name: mark.name, range };
         }
       } catch (err) {
-        console.warn('[TTS] attachView re-seed failed', err);
+        console.warn('[TTS] attachView re-seed failed', loggableError(err));
       }
     }
     this.#tts = newTts;
@@ -935,7 +935,7 @@ export class TTSController extends EventTarget {
         overlayer?.remove(HIGHLIGHT_KEY);
         overlayer?.add(HIGHLIGHT_KEY, visibleRange, Overlayer[style], { color });
       } catch (e) {
-        console.error('Failed to highlight range', e);
+        console.error('Failed to highlight range', loggableError(e));
       }
     };
   }
@@ -1143,7 +1143,7 @@ export class TTSController extends EventTarget {
     try {
       this.#getTts()?.from(lastRange);
     } catch (err) {
-      console.warn('[TTS] could not carry position across the voice change', err);
+      console.warn('[TTS] could not carry position across the voice change', loggableError(err));
     }
   }
 
@@ -1312,7 +1312,11 @@ export class TTSController extends EventTarget {
           }
           return out;
         } catch (err) {
-          console.warn('TTS download enumeration failed for section', sectionIndex, err);
+          console.warn(
+            'TTS download enumeration failed for section',
+            sectionIndex,
+            loggableError(err),
+          );
           return null;
         }
       },
@@ -1953,7 +1957,7 @@ export class TTSController extends EventTarget {
       }
       return ssmls;
     } catch (err) {
-      console.warn('TTS preload of an upcoming opening failed', sectionIndex, err);
+      console.warn('TTS preload of an upcoming opening failed', sectionIndex, loggableError(err));
       return [];
     }
   }
@@ -1970,7 +1974,7 @@ export class TTSController extends EventTarget {
       const doc = await this.#createSectionDoc(section);
       return await this.#loadNarrationSection(this.view, index, doc);
     } catch (err) {
-      console.warn('[TTS] loading the next narrated section failed', index, err);
+      console.warn('[TTS] loading the next narrated section failed', index, loggableError(err));
       return null;
     }
   }
@@ -1981,7 +1985,7 @@ export class TTSController extends EventTarget {
     try {
       await this.ttsMediaOverlayClient.preloadSection(narration);
     } catch (err) {
-      console.warn('[TTS] queueing the next narrated section failed', err);
+      console.warn('[TTS] queueing the next narrated section failed', loggableError(err));
     }
   }
 
@@ -2891,7 +2895,7 @@ export class TTSController extends EventTarget {
       if (!visibleRange) return;
       overlayer?.add(SENTENCE_KEY, visibleRange, drawSentenceTint, { color: this.options.color });
     } catch (e) {
-      console.error('Failed to tint sentence', e);
+      console.error('Failed to tint sentence', loggableError(e));
     }
   }
 
@@ -3076,7 +3080,7 @@ export class TTSController extends EventTarget {
     if (e instanceof Error && (e.name === 'AbortError' || e.message === 'Aborted')) {
       return;
     }
-    console.error(e);
+    console.error(loggableError(e));
     this.#terminate('error');
     this.state = 'stopped';
   }

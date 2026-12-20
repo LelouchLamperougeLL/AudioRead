@@ -31,15 +31,25 @@ export class DriveApiError extends Error {
   }
 }
 
+/** A URL up to the next space, less the quotes, brackets and punctuation that close it. */
+const URL_IN_TEXT = /https?:\/\/\S*[^\s)\]}"'>.,;:]/gi;
+
+const errorText = (error: unknown): string => {
+  if (error instanceof DriveApiError) {
+    return `${error.message}${error.rateLimited ? ' (rate limited)' : ''}`;
+  }
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+};
+
 /**
  * What to pass to console.* for a caught error. A DriveApiError carries up to 300
  * characters of the Drive response body in `detail`, which devtools and logcat
- * expand and which can name the Vault folder: log its message only.
+ * expand, and a request that fails in transport names its URL. Both can name the
+ * Vault folder: log the message only, without its URLs. The stack repeats the
+ * message, so it stays out too.
  */
-export const loggableError = (error: unknown): unknown =>
-  error instanceof DriveApiError
-    ? `${error.message}${error.rateLimited ? ' (rate limited)' : ''}`
-    : error;
+export const loggableError = (error: unknown): string =>
+  errorText(error).replace(URL_IN_TEXT, '<url>');
 
 const DEFAULT_BASE_URL = 'https://www.googleapis.com';
 const FILE_FIELDS =

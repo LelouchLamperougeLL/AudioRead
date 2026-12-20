@@ -86,6 +86,24 @@ describe('runDesktopDeepLinkOAuth', () => {
     expect(await result).toMatch(/did not complete in time/);
   });
 
+  test('logs a failed cold-browser fallback without the consent URL', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const deps = baseDeps({
+      spawnFreshBrowser: vi.fn(async (url: string) => {
+        throw new Error(`could not open ${url}`);
+      }),
+      fallbackDelayMs: 10,
+      connectDeadlineMs: 50,
+    });
+    await expect(runDesktopDeepLinkOAuth(CONFIG, exchangeFetch(), deps)).rejects.toThrow(
+      /did not complete in time/,
+    );
+    expect(warn.mock.calls).toEqual([
+      ['Drive sync: cold-browser fallback failed', 'Error: could not open <url>'],
+    ]);
+    warn.mockRestore();
+  });
+
   test('rejects when no redirect arrives before the hard deadline', async () => {
     const deps = baseDeps({
       subscribeRedirects: vi.fn(async () => () => {}),

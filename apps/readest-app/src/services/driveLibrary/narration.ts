@@ -262,7 +262,7 @@ export const driveNarrationUrl = async (
   if (!edition) return null;
   // A Drive narration plays its edition's one file; the gnp names it by basename.
   if (edition.track.name !== href) {
-    console.warn('[DriveNarration] audio name differs from the edition file', href);
+    console.warn('[DriveNarration] audio name differs from the edition file');
   }
   const { grantDriveMediaProxy } = await import('./openDriveAudiobook');
   const base = await grantDriveMediaProxy();

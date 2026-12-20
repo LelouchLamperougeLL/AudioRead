@@ -130,7 +130,9 @@ export const getGoogleAuth = (): PersistedOAuth => {
         const current = (await loadSettingsStore()).getState().settings.googleDrive?.needsReconnect;
         if (!!current === needsReconnect) return;
         await saveGoogleDriveSettings({ needsReconnect: needsReconnect || undefined });
-      })().catch((e) => console.warn('[gdrive] could not save the reconnect state', e));
+      })().catch((e) =>
+        console.warn('[gdrive] could not save the reconnect state', loggableError(e)),
+      );
     },
   });
   return googleAuth;

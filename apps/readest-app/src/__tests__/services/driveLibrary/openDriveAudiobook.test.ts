@@ -605,6 +605,28 @@ describe('openDriveAudiobookSession', () => {
     expect(row()?.progress).toEqual([3600, 3600]);
   });
 
+  it('logs a failed save without the URL its error names', async () => {
+    const failure = () => new Error('failed for url (https://a.example/SENTINEL-ID)');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const saveLibraryBooks = vi.mocked(appService.saveLibraryBooks);
+    const { write } = mocks.store!;
+    writeCache([m4bEdition('m4b-a')]);
+    saveLibraryBooks.mockRejectedValueOnce(failure()); // the duration
+    mocks.store!.write = async () => {
+      throw failure();
+    };
+    const { hooks } = await open();
+    mocks.store!.write = write;
+    saveLibraryBooks.mockRejectedValueOnce(failure()); // the progress on the row
+    mocks.saveAudioPosition.mockRejectedValueOnce(failure());
+    hooks?.onPause?.(25);
+
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(4));
+    for (const call of warn.mock.calls) {
+      expect(call).toEqual([expect.any(String), 'Error: failed for url (<url>)']);
+    }
+  });
+
   it('claims the session for the stub', async () => {
     writeCache([m4bEdition('m4b-a')]);
 

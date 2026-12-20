@@ -10,6 +10,7 @@ import type { AppService } from '@/types/system';
 import { getCoverFilename, getLocalBookFilename } from '@/utils/book';
 import { driveCopyHash, parseDriveBookFilePath } from '@/utils/drive';
 import { createDriveApi } from './client';
+import { loggableError } from './driveApi';
 import { findCurrentCopy } from './editions';
 import { appTextStore, loadScanCache } from './scanCache';
 import { getDriveBookState, setCopyStamp, setLastEdition } from './state';
@@ -22,7 +23,7 @@ const copyStubCover = async (appService: AppService, stub: Book, copy: Book): Pr
     copy.coverHash = await appService.computeCoverHash(copy);
     copy.coverImageUrl = await appService.generateCoverImageUrl(copy);
   } catch (error) {
-    console.warn('[DriveLibrary] copy cover failed', error);
+    console.warn('[DriveLibrary] copy cover failed', loggableError(error));
   }
 };
 

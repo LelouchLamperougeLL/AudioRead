@@ -728,6 +728,11 @@ describe('TTSController', () => {
       expect(controller.state).toBe('stopped');
     });
 
+    test('error logs the message without the URL it names', () => {
+      controller.error(new Error('failed for url (https://a.example/SENTINEL-ID)'));
+      expect(console.error).toHaveBeenLastCalledWith('Error: failed for url (<url>)');
+    });
+
     test('error preserves state for AbortError (DOMException-style)', () => {
       // iOS audio.play() and AbortSignal-aware fetches reject with a DOMException
       // whose name is 'AbortError'. Treating it as a real error desyncs the state

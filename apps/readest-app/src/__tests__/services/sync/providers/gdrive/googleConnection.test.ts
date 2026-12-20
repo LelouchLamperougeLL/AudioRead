@@ -1095,6 +1095,29 @@ describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
     expect(h.settings.googleDrive['needsReconnect']).toBeUndefined();
   });
 
+  test('a reconnect state that cannot be saved is logged without the URL its error names', async () => {
+    await disconnectGoogle(); // a fresh token source for this test
+    stored = { refreshToken: 'RT-DEAD', clientId: CLIENT_ID, scope: GRANTED_ALL };
+    h.settings = { googleDrive: { enabled: true, accountLabel: MEMBER } };
+    h.tauriFetch.mockImplementation(async () => json({ error: 'invalid_grant' }, 400));
+    h.saveSettings.mockRejectedValueOnce(
+      new Error('failed for url (https://a.example/SENTINEL-ID)'),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(getGoogleAuth().getAccessToken()).rejects.toMatchObject({ code: 'AUTH_FAILED' });
+      await vi.waitFor(() =>
+        expect(warn).toHaveBeenCalledWith(
+          '[gdrive] could not save the reconnect state',
+          'Error: failed for url (<url>)',
+        ),
+      );
+    } finally {
+      warn.mockRestore();
+      await disconnectGoogle();
+    }
+  });
+
   test('a gate outcome that revoked the stored grant forgets the connection on this device', async () => {
     stored = { refreshToken: 'RT-OLD', clientId: CLIENT_ID, scope: FILE };
     h.settings = {
@@ -1140,7 +1163,7 @@ describe('runGoogleConnect and disconnectGoogle (real wiring)', () => {
       expect(h.hideDriveLibrary).toHaveBeenCalledWith('disconnected');
       expect(warn).toHaveBeenCalledWith(
         '[gdrive] could not hide the Drive library',
-        expect.any(Error),
+        'Error: TTS stop failed',
       );
     } finally {
       warn.mockRestore();

@@ -233,6 +233,17 @@ describe('getMediaProxyBase (#6216)', () => {
     expect(mocks.invoke).toHaveBeenCalledTimes(2);
   });
 
+  it('logs a failure without the URL its error names', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    mocks.invoke.mockRejectedValue('failed for url (https://a.example/SENTINEL-ID)');
+
+    await expect(getMediaProxyBase()).resolves.toBeNull();
+    await expect(getMediaFileUrl('/books/book.epub', 0, 1, 'audio/mp4')).resolves.toBeNull();
+    const clean = 'failed for url (<url>)';
+    expect(warn.mock.calls.map((call) => call[1])).toEqual([clean, clean]);
+  });
+
   it('exports the same function the openAudiobook path imports', () => {
     expect(typeof getMediaProxyBase).toBe('function');
   });

@@ -217,11 +217,33 @@ describe('loggableError', () => {
     expect(String(loggableError(limited))).not.toContain('SENTINEL');
   });
 
-  it('passes any other value through unchanged', () => {
-    const other = new Error('boom');
-    expect(loggableError(other)).toBe(other);
+  // How the HTTP plugin words a request that failed in transport.
+  const TRANSPORT =
+    "error sending request for url (https://www.googleapis.com/drive/v3/files?q='SENTINEL-ID'+in+parents&pageSize=1000)";
+
+  it('keeps the message of a string and drops its URL', () => {
+    expect(loggableError(TRANSPORT)).toBe('error sending request for url (<url>)');
     expect(loggableError('text')).toBe('text');
-    expect(loggableError(undefined)).toBeUndefined();
+  });
+
+  it('reduces an Error to its name and message, without the URL or the stack', () => {
+    const error = new TypeError(TRANSPORT);
+    expect(error.stack).toContain('SENTINEL-ID');
+    expect(loggableError(error)).toBe('TypeError: error sending request for url (<url>)');
+  });
+
+  it('replaces every http and https URL, whatever follows it', () => {
+    expect(
+      loggableError('HTTP://127.0.0.1:5/s/media?u=SENTINEL, then "https://a.example/SENTINEL".'),
+    ).toBe('<url>, then "<url>".');
+    expect(loggableError(new DriveApiError(0, 'failed at https://a.example/SENTINEL'))).toBe(
+      'failed at <url>',
+    );
+  });
+
+  it('returns a string for any other value', () => {
+    expect(loggableError(undefined)).toBe('undefined');
+    expect(loggableError({ toString: () => 'at https://a.example/SENTINEL' })).toBe('at <url>');
   });
 });
 

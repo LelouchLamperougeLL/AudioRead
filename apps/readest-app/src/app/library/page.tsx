@@ -27,6 +27,7 @@ import type { LibrarySearchTarget } from '@/types/book';
 import { navigateToLibrary, navigateToReader } from '@/utils/nav';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
 import { isDriveBook, isOffShelfDriveRecord } from '@/utils/drive';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { hideVaultBook } from '@/services/driveLibrary/hiddenBooks';
 import { listFormater, markBookDeleted } from '@/utils/book';
 import { getImportErrorMessage } from '@/services/errors';
@@ -587,7 +588,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       const settings = await appService.loadSettings();
       const bookIds: string[] = [];
       for (const file of openWithFiles) {
-        console.log('Open with book:', file);
+        console.log('Open with book');
         try {
           // An Android VIEW intent hands over a content:// URI with no extension.
           if (isReadestPackFile(await resolveTauriFileName(file, appService))) {
@@ -617,11 +618,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
                     bookIds.push(book.hash);
                   }
                 } catch (err) {
-                  console.warn(
-                    'Failed to import pack entry during open-with:',
-                    innerFile.name,
-                    err,
-                  );
+                  console.warn('Failed to import pack entry during open-with:', loggableError(err));
                 }
               }
               continue;
@@ -645,7 +642,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
             bookIds.push(book.hash);
           }
         } catch (error) {
-          console.log('Failed to import book:', file, error);
+          console.log('Failed to import book:', loggableError(error));
         }
       }
       setLibrary(libraryBooks);
@@ -796,10 +793,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         // A readable library remains usable while an interrupted move waits for
         // write access. Its recovery journal is retained for the next load.
         if (error instanceof BookshelfGroupRecoveryError) library = error.library;
-        console.error(
-          'Failed to recover bookshelf group changes:',
-          error instanceof BookshelfGroupRecoveryError ? error.cause : error,
-        );
+        const cause = error instanceof BookshelfGroupRecoveryError ? error.cause : error;
+        console.error('Failed to recover bookshelf group changes:', loggableError(cause));
         eventDispatcher.dispatch('toast', {
           type: 'error',
           message: _('Failed to save bookshelves.'),
@@ -846,7 +841,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // inside `loadLibraryBooks` rejected with nothing to catch it. Always
     // release the render gates, then say what actually broke.
     const recoverFromInitFailure = (error: unknown) => {
-      console.error('Failed to initialize library:', error);
+      console.error('Failed to initialize library:', loggableError(error));
       setCheckOpenWithBooks(false);
       setCheckLastOpenBooks(false);
       // A launch link waiting on the library would otherwise hold the page blank for good.
@@ -1026,7 +1021,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
             continue;
           }
         } catch (err) {
-          console.warn('Failed to unpack archive during import:', err);
+          console.warn('Failed to unpack archive during import:', loggableError(err));
         }
       }
       effectiveFiles.push(selectedFile);
@@ -1088,7 +1083,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         const baseFilename = getFilename(filename);
         const errorMessage = error instanceof Error ? _(getImportErrorMessage(error.message)) : '';
         failedImports.push({ filename: baseFilename, errorMessage });
-        console.error('Failed to import book:', filename, error);
+        console.error('Failed to import book:', loggableError(error));
         return null;
       }
     };
@@ -1207,7 +1202,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       } catch (e) {
         // One unreadable/temporarily-missing folder must not abort the others
         // or nag the user (unlike the manual path, which nudges a re-pick).
-        console.error('Auto-import: failed to scan folder', folder, e);
+        console.error('Auto-import: failed to scan folder', loggableError(e));
       }
     }
     if (newFiles.length > 0) {
@@ -1399,7 +1394,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       // or process while the picker is in the foreground (#1217). Open the
       // native-bridge picker fire-and-forget instead; results arrive through
       // the replayable `file-picker-result` event consumed below.
-      showFilePicker().catch((err) => console.error('Failed to open file picker:', err));
+      showFilePicker().catch((err) =>
+        console.error('Failed to open file picker:', loggableError(err)),
+      );
       return;
     }
     selectFiles({ type: 'books', multiple: true }).then((result) => {
@@ -1665,7 +1662,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     try {
       await saveSettings(envConfig, nextSettings);
     } catch (e) {
-      console.error('Failed to persist externalLibraryFolders update:', e);
+      console.error('Failed to persist externalLibraryFolders update:', loggableError(e));
     }
   };
 
@@ -1691,7 +1688,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     try {
       await saveSettings(envConfig, nextSettings);
     } catch (e) {
-      console.error('Failed to persist externalLibraryFolders update:', e);
+      console.error('Failed to persist externalLibraryFolders update:', loggableError(e));
     }
   };
 
@@ -1738,7 +1735,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     try {
       await saveSettings(envConfig, nextSettings);
     } catch (e) {
-      console.error('Failed to persist autoImportFolders update:', e);
+      console.error('Failed to persist autoImportFolders update:', loggableError(e));
     }
   };
 
@@ -1826,8 +1823,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       // Swallow the rejection (otherwise it bubbles up as an
       // unhandledRejection through Next.js) and surface a friendly
       // message that nudges the user to re-pick.
-      const detail = e instanceof Error ? e.message : String(e);
-      console.error('Folder import: readDirectory failed', detail);
+      console.error('Folder import: readDirectory failed', loggableError(e));
       const isIOS = !!appService.isIOSApp;
       eventDispatcher.dispatch('toast', {
         type: 'error',

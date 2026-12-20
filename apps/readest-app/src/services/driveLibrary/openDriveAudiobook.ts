@@ -148,6 +148,9 @@ const toPlayerChapter = (chapter: DriveChapter): ABSChapter => ({
   title: chapter.title,
 });
 
+const warnNotSaved = (what: string) => (error: unknown) =>
+  console.warn(`[Drive] could not save the ${what}:`, loggableError(error));
+
 /** Record the book's length on its row: the shelf reads `book.duration` (see the BookOrbit opener). */
 const recordDuration = (appService: AppService, bookHash: string, duration: number): void => {
   const { library, setLibrary } = useLibraryStore.getState();
@@ -156,7 +159,7 @@ const recordDuration = (appService: AppService, bookHash: string, duration: numb
   const newLibrary = library.slice();
   newLibrary[idx] = { ...library[idx]!, duration };
   setLibrary(newLibrary);
-  Promise.resolve(appService.saveLibraryBooks(newLibrary)).catch(console.warn);
+  Promise.resolve(appService.saveLibraryBooks(newLibrary)).catch(warnNotSaved('library'));
 };
 
 /** Writes the edition's position to the Drive state and mirrors it on the stub row. */
@@ -178,11 +181,11 @@ const makeProgressSaver = (
     setLibrary(newLibrary);
     if (force || now - lastPersistAt >= PERSIST_THROTTLE_MS) {
       lastPersistAt = now;
-      Promise.resolve(appService.saveLibraryBooks(newLibrary)).catch(console.warn);
+      Promise.resolve(appService.saveLibraryBooks(newLibrary)).catch(warnNotSaved('library'));
       saveAudioPosition(appService, bookHash, editionKey, {
         positionSec: progress[0],
         durationSec: progress[1],
-      }).catch(console.warn);
+      }).catch(warnNotSaved('position'));
     }
   };
 };
@@ -300,7 +303,7 @@ const openSession = async (
     let latest = await loadScanCache(store).catch(() => null);
     if (latest) {
       for (const [file, facts] of learned.values()) latest = withMp4Facts(latest, file, facts);
-      await saveScanCache(store, latest).catch(console.warn);
+      await saveScanCache(store, latest).catch(warnNotSaved('scan cache'));
     }
   }
 

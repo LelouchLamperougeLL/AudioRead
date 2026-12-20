@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import React, { useEffect, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import {
   GOOGLE_CUSTOM_CLIENT_SECRET_KEY,
   getGoogleConnectionState,
@@ -92,7 +93,7 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
       });
       await refreshConnection();
     } catch (e) {
-      console.warn('[gdrive] could not save the custom client', e);
+      console.warn('[gdrive] could not save the custom client', loggableError(e));
       eventDispatcher.dispatch('toast', { type: 'error', message: _('Failed to save') });
     } finally {
       setBusy(false);
@@ -104,7 +105,7 @@ const GoogleClientIdPage: React.FC<GoogleClientIdPageProps> = ({ onBack }) => {
     setBusy(true);
     try {
       await clearSecureItem({ key: GOOGLE_CUSTOM_CLIENT_SECRET_KEY }).catch((e) =>
-        console.warn('[gdrive] could not clear the custom client secret', e),
+        console.warn('[gdrive] could not clear the custom client secret', loggableError(e)),
       );
       await persistClientId(undefined);
       setClientId('');

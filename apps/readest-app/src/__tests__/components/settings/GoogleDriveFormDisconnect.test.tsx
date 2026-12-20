@@ -33,6 +33,7 @@ vi.mock('@/context/EnvContext', () => ({
 vi.mock('@/services/driveLibrary/library', () => ({
   hideDriveLibrary: vi.fn(async () => {}),
   removeDriveLibrary: vi.fn(async () => {}),
+  saveLibrary: vi.fn(async () => {}),
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -64,7 +65,7 @@ vi.mock('@/services/sync/providers/gdrive/googleConnection', async (importOrigin
 
 import GoogleDriveForm from '@/components/settings/integrations/GoogleDriveForm';
 import { runGoogleDriveDisconnect } from '@/services/sync/providers/gdrive/googleDriveConnect';
-import { hideDriveLibrary, removeDriveLibrary } from '@/services/driveLibrary/library';
+import { hideDriveLibrary, removeDriveLibrary, saveLibrary } from '@/services/driveLibrary/library';
 import { eventDispatcher } from '@/utils/event';
 
 const bothEnabled = {
@@ -131,9 +132,11 @@ describe('GoogleDriveForm account row (VAULT-02)', () => {
 
 describe('GoogleDriveForm disconnect failure', () => {
   test('a failing disconnect shows an error toast and keeps the account', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
-    vi.mocked(runGoogleDriveDisconnect).mockRejectedValueOnce(new Error('revoke failed'));
+    vi.mocked(runGoogleDriveDisconnect).mockRejectedValueOnce(
+      new Error('revoke failed for url (https://a.example/SENTINEL-ID)'),
+    );
     render(<GoogleDriveForm />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
@@ -151,6 +154,10 @@ describe('GoogleDriveForm disconnect failure', () => {
       }),
     );
     expect(useSettingsStore.getState().settings.googleDrive.accountLabel).toBe('alice@example.com');
+    expect(warn).toHaveBeenCalledWith(
+      '[gdrive] disconnect failed',
+      'Error: revoke failed for url (<url>)',
+    );
   });
 });
 
@@ -210,6 +217,29 @@ describe('GoogleDriveForm keeps Drive data on Disconnect (VAULT-03)', () => {
       expect(removeDriveLibrary).toHaveBeenCalledTimes(1);
     });
     expect(removeDriveLibrary).toHaveBeenCalledWith(env.appService);
+  });
+
+  test('failures are logged without the URL their errors name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    const failure = () => new Error('failed for url (https://a.example/SENTINEL-ID)');
+    vi.mocked(removeDriveLibrary).mockRejectedValueOnce(failure());
+    vi.mocked(saveLibrary).mockRejectedValueOnce(failure());
+    vi.mocked(hideDriveLibrary).mockRejectedValueOnce(failure());
+    env.appService = { id: 'app-service' };
+    const hidden = { ...driveStub, hash: 'drive-2', author: 'A', deletedAt: 5 };
+    useLibraryStore.setState({ library: [driveStub, hidden], libraryLoaded: true } as never);
+    render(<GoogleDriveForm />);
+    const logged = (message: string) =>
+      waitFor(() => expect(warn).toHaveBeenCalledWith(message, 'Error: failed for url (<url>)'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show' }));
+    await logged('[drive-library] could not show the Vault book');
+    fireEvent.click(screen.getByRole('button', { name: REMOVE_LABEL }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await logged('[drive-library] could not remove the Drive library');
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    await logged('[drive-library] could not hide the Drive library');
   });
 
   test('the Remove row stays offered while the Drive shelf is hidden', () => {

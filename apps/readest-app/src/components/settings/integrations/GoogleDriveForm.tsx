@@ -171,7 +171,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
       try {
         await hideDriveLibrary('disconnected');
       } catch (e) {
-        console.warn('[drive-library] could not hide the Drive library', e);
+        console.warn('[drive-library] could not hide the Drive library', loggableError(e));
       }
       // Switch Drive sync off and forget the account and library folder (a full
       // teardown). Other providers keep syncing.
@@ -184,7 +184,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
         message: _('Disconnected. Your Drive books are hidden, not deleted.'),
       });
     } catch (e) {
-      console.warn('[gdrive] disconnect failed', e);
+      console.warn('[gdrive] disconnect failed', loggableError(e));
       eventDispatcher.dispatch('toast', { type: 'error', message: _('Failed to disconnect') });
     }
   };
@@ -193,7 +193,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
     try {
       if (appService) await removeDriveLibrary(appService);
     } catch (e) {
-      console.warn('[drive-library] could not remove the Drive library', e);
+      console.warn('[drive-library] could not remove the Drive library', loggableError(e));
       eventDispatcher.dispatch('toast', {
         type: 'error',
         message: _('Failed to remove the Drive books'),
@@ -207,7 +207,7 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
     try {
       if (appService) await showVaultBook(appService, hash);
     } catch (e) {
-      console.warn('[drive-library] could not show the Vault book', e);
+      console.warn('[drive-library] could not show the Vault book', loggableError(e));
       eventDispatcher.dispatch('toast', {
         type: 'error',
         message: _('Failed to show the book'),

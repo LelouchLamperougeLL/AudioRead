@@ -536,18 +536,22 @@ describe('useTTSControl a start that fails', () => {
       useTTSControl({ bookKey: 'book-1', onRequestHidePanel });
       return null;
     };
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    logged.mockClear();
     render(<FailingHarness />);
     await act(async () => {
       const started = eventDispatcher.dispatch('tts-speak', { bookKey: 'book-1' });
       for (let i = 0; i < 10; i++) await Promise.resolve();
       (
         ttsControllerInstances[0] as { initViewTTS: ReturnType<typeof vi.fn> }
-      ).initViewTTS.mockRejectedValueOnce(new Error('no text on this page'));
+      ).initViewTTS.mockRejectedValueOnce(
+        new Error('failed for url (https://a.example/SENTINEL-ID)'),
+      );
       while (pendingInitResolvers.length > 0) pendingInitResolvers.shift()!();
       await started;
     });
     expect(onRequestHidePanel).toHaveBeenCalled();
+    expect(logged.mock.calls).toEqual([['Error: failed for url (<url>)']]);
   });
 });
 
@@ -1753,6 +1757,28 @@ describe('useTTSControl background session lifecycle', () => {
       expect.objectContaining({ bookKey: 'book-1' }),
     );
     expect(liveController.setSkipInlineAnnotations).toHaveBeenCalledWith(false);
+  });
+
+  it('logs a failed adoption without the URL its error names', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const liveController = makeLiveController();
+    liveController.attachView.mockRejectedValueOnce(
+      new Error('failed for url (https://a.example/SENTINEL-ID)'),
+    );
+    mockSessionManager.getSessionByHash.mockReturnValue({
+      bookHash: 'book',
+      bookKey: 'book-old',
+      controller: liveController,
+    });
+    render(<Harness />);
+    await act(async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(warn).toHaveBeenCalledWith(
+      'TTS session adoption failed:',
+      'Error: failed for url (<url>)',
+    );
+    warn.mockRestore();
   });
 
   // #7787: the engine resolves its voice on the first utterance, after the

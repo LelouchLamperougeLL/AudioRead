@@ -125,7 +125,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
         setModel(next);
         setConnectRow(drivePickerConnectRow(state));
       } catch (e) {
-        console.warn('[drive-library] picker model failed', e);
+        console.warn('[drive-library] picker model failed', loggableError(e));
         setLoadError(true);
       }
     },
@@ -160,7 +160,7 @@ const DriveEditionPicker: React.FC<DriveEditionPickerProps> = ({ onConnect }) =>
     try {
       await setLastEdition(appService, stub.hash, edition);
     } catch (e) {
-      console.warn('[drive-library] could not save the last edition', e);
+      console.warn('[drive-library] could not save the last edition', loggableError(e));
     }
   };
 

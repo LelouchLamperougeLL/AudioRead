@@ -27,6 +27,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { createPkcePair } from './pkce';
 import { runOAuthFlow, type OAuthClientConfig } from './oauthFlow';
 import { exchangeCode, type FetchFn, type TokenSet } from './tokenEndpoint';
@@ -185,7 +186,9 @@ const awaitRedirectWithFallback = (
       setTimeout(() => {
         authUrlReady
           .then((authUrl) => deps.spawnFreshBrowser(authUrl))
-          .catch((error) => console.warn('Drive sync: cold-browser fallback failed', error));
+          .catch((error) =>
+            console.warn('Drive sync: cold-browser fallback failed', loggableError(error)),
+          );
       }, deps.fallbackDelayMs),
     );
 

@@ -10,6 +10,7 @@
  * persist). No ephemeral fallback for the refresh token — a provider is simply
  * unavailable where secure storage is.
  */
+import { loggableError } from '@/services/driveLibrary/driveApi';
 import { isTauriAppPlatform } from '@/services/environment';
 import {
   clearSecureItem,
@@ -50,7 +51,10 @@ export class KeychainTokenPersistence implements TokenPersistence {
         ...(typeof scope === 'string' ? { scope } : {}),
       };
     } catch (err) {
-      console.warn(`[${this.label}] token load failed`, err);
+      // A JSON.parse error quotes the text it stopped at, which can be the token.
+      const reason =
+        err instanceof SyntaxError ? 'the stored value is not valid JSON' : loggableError(err);
+      console.warn(`[${this.label}] token load failed`, reason);
       return null;
     }
   }
@@ -84,7 +88,7 @@ export class KeychainTokenPersistence implements TokenPersistence {
     try {
       await clearSecureItem({ key: this.key });
     } catch (err) {
-      console.warn(`[${this.label}] token clear failed`, err);
+      console.warn(`[${this.label}] token clear failed`, loggableError(err));
     }
   }
 }
@@ -98,7 +102,7 @@ export const createKeychainTokenPersistence = async (
     const res = await isSyncKeychainAvailable();
     if (res.available) return new KeychainTokenPersistence(key, label);
   } catch (err) {
-    console.warn(`[${label}] keychain probe threw`, err);
+    console.warn(`[${label}] keychain probe threw`, loggableError(err));
   }
   return null;
 };

@@ -355,4 +355,35 @@ describe('Google OAuth Client ID page', () => {
       }),
     );
   });
+
+  it('logs a keychain failure without the URL its error names', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failure = () => new Error('failed for url (https://a.example/SENTINEL-ID)');
+    setGoogleDrive({ customClientId: '123-abc.apps.googleusercontent.com' });
+    render(<GoogleClientIdPage onBack={vi.fn()} />);
+
+    setSecureItem.mockRejectedValueOnce(failure());
+    fireEvent.change(screen.getByLabelText('Client Secret'), {
+      target: { value: 'GOCSPX-secret' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        '[gdrive] could not save the custom client',
+        'Error: failed for url (<url>)',
+      ),
+    );
+
+    clearSecureItem.mockRejectedValueOnce(failure());
+    const reset = screen.getByRole('button', { name: 'Use the built-in client' });
+    await waitFor(() => expect((reset as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(reset);
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        '[gdrive] could not clear the custom client secret',
+        'Error: failed for url (<url>)',
+      ),
+    );
+    warn.mockRestore();
+  });
 });

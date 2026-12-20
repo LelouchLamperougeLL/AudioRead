@@ -444,7 +444,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         if (speakingLang) setTtsLang(speakingLang);
         syncClientCapabilities();
       } catch (err) {
-        console.warn('TTS session adoption failed:', err);
+        console.warn('TTS session adoption failed:', loggableError(err));
       } finally {
         isStartingTTSRef.current = false;
       }
@@ -1201,7 +1201,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
           message: _('TTS not available for this page'),
           type: 'error',
         });
-        console.error(error);
+        console.error(loggableError(error));
       }
     } finally {
       if (startGenerationRef.current === generation) isStartingTTSRef.current = false;
