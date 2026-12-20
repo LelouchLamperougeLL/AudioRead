@@ -948,8 +948,9 @@ describe('Drive library service', () => {
     expect(await savedStamp()).toBe(NEW_STAMP);
   });
 
-  test('a scan cancelled after saving a stand-in still lets the next scan fetch the image', async () => {
-    await seedReplacedCover({ f1: NEW_STAMP }, withM4b);
+  /** A stub with no cover and this previous stamp gets a stand-in from a scan then cancelled. */
+  const cancelAfterStandIn = async (previousStamp: string) => {
+    await seedReplacedCover({ f1: previousStamp }, withM4b);
     useLibraryStore.getState().setLibrary([stub('f1')]);
     fake.files.delete(coverKey());
     fetchMock.mockRejectedValue(new Error('offline'));
@@ -968,10 +969,31 @@ describe('Drive library service', () => {
     expect(find(useLibraryStore.getState().library, 'f1').coverHash).toBeTruthy();
 
     fake.appService.saveLibraryBooks = saveLibraryBooks;
+  };
+
+  test('a scan cancelled after saving a stand-in still lets the next scan fetch the image', async () => {
+    await cancelAfterStandIn(NEW_STAMP);
+
     api.download.mockResolvedValue(NEW_PNG);
     await syncDriveLibrary(fake.appService, { force: true });
 
     expect(coverBytes()).toEqual(NEW_PNG);
+    expect(await savedStamp()).toBe(NEW_STAMP);
+  });
+
+  test('a scan cancelled after a stand-in for a replaced image leaves its thumbnail unused', async () => {
+    await cancelAfterStandIn(OLD_STAMP);
+
+    // Drive still serves the thumbnail of the old image.
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => PNG.slice().buffer });
+    api.download.mockClear();
+    api.download.mockResolvedValue(NEW_PNG);
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(coverBytes()).toEqual(NEW_PNG);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(api.download).toHaveBeenCalledWith('c1');
     expect(await savedStamp()).toBe(NEW_STAMP);
   });
 
