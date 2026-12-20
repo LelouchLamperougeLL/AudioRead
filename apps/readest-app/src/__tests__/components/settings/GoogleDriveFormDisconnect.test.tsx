@@ -226,7 +226,8 @@ describe('GoogleDriveForm keeps Drive data on Disconnect (VAULT-03)', () => {
     vi.mocked(removeDriveLibrary).mockRejectedValueOnce(failure());
     vi.mocked(saveLibrary).mockRejectedValueOnce(failure());
     vi.mocked(hideDriveLibrary).mockRejectedValueOnce(failure());
-    env.appService = { id: 'app-service' };
+    // Show looks for changes.json before it saves the library.
+    env.appService = { id: 'app-service', exists: async () => false };
     const hidden = { ...driveStub, hash: 'drive-2', author: 'A', deletedAt: 5 };
     useLibraryStore.setState({ library: [driveStub, hidden], libraryLoaded: true } as never);
     render(<GoogleDriveForm />);

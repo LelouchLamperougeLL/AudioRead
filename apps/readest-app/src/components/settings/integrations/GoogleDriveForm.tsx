@@ -17,7 +17,11 @@ import {
   type GoogleConnectionState,
 } from '@/services/sync/providers/gdrive/googleConnection';
 import { driveScanErrorMessage } from '@/services/driveLibrary/errors';
-import { hideDriveLibrary, removeDriveLibrary } from '@/services/driveLibrary/library';
+import {
+  cancelDriveScan,
+  hideDriveLibrary,
+  removeDriveLibrary,
+} from '@/services/driveLibrary/library';
 import { listHiddenVaultBooks, showVaultBook } from '@/services/driveLibrary/hiddenBooks';
 import { appTextStore, loadScanCache } from '@/services/driveLibrary/scanCache';
 import { isDriveBook, isDriveRecord } from '@/utils/drive';
@@ -239,7 +243,12 @@ const GoogleDriveForm: React.FC<GoogleDriveFormProps> = ({ onOpenClientId }) => 
         });
         return;
       }
-      await persistGDrive({ library: { folderId: effectiveId(file), folderName: file.name } });
+      const pickedId = effectiveId(file);
+      // A scan of the old folder must not put its books on the shelf, nor be joined by a Rescan.
+      if (pickedId !== useSettingsStore.getState().settings.googleDrive?.library?.folderId) {
+        cancelDriveScan();
+      }
+      await persistGDrive({ library: { folderId: pickedId, folderName: file.name } });
       setFolderInput('');
       eventDispatcher.dispatch('toast', {
         type: 'info',

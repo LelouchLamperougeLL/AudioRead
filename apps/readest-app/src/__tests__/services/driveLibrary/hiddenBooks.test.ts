@@ -15,14 +15,21 @@ vi.mock('@/services/driveLibrary/client', () => ({ createDriveApi: vi.fn() }));
 vi.mock('@/services/driveLibrary/scanner', () => ({ scanDriveLibrary: vi.fn() }));
 
 import {
+  DRIVE_SCANNER_VERSION,
+  loadDriveChanges,
+  saveDriveChanges,
+} from '@/services/driveLibrary/changes';
+import {
   hideVaultBook,
   listHiddenVaultBooks,
   showVaultBook,
 } from '@/services/driveLibrary/hiddenBooks';
 import { applyDriveScan } from '@/services/driveLibrary/library';
+import { appTextStore } from '@/services/driveLibrary/scanCache';
+import type { DriveChangesFile } from '@/services/driveLibrary/types';
 import { useLibraryStore } from '@/store/libraryStore';
 import { driveBookHash } from '@/utils/drive';
-import { book, cacheOf, createFakeAppService, driveBook, scanOf } from './driveTestUtils';
+import { book, cacheOf, createFakeAppService, driveBook, scanOf, watchOf } from './driveTestUtils';
 
 const stubOf = (folderId: string) =>
   applyDriveScan(scanOf([driveBook(folderId, `Title ${folderId}`)]), [], 10).books[0]!;
@@ -83,6 +90,38 @@ describe('showVaultBook', () => {
     );
     const stub = next.books.find((b) => b.hash === driveBookHash('f0'))!;
     expect(stub.deletedAt).toBeFalsy();
+  });
+
+  test('showVaultBook clears the changes token, so the next automatic run scans', async () => {
+    const { appService } = createFakeAppService();
+    const store = appTextStore(appService);
+    const file: DriveChangesFile = {
+      version: 1,
+      token: 't1',
+      accountKey: 'a',
+      rootKey: 'root',
+      scannerVersion: DRIVE_SCANNER_VERSION,
+      scannedAt: 5,
+      fullScanAt: 5,
+      watch: watchOf(['root']),
+      checksOff: true,
+    };
+    await saveDriveChanges(store, file);
+    useLibraryStore.getState().setLibrary([hideVaultBook(stubOf('f0'), 20)]);
+
+    await showVaultBook(appService, driveBookHash('f0'));
+
+    expect(await loadDriveChanges(store)).toEqual({ ...file, token: null });
+    expect(useLibraryStore.getState().library[0]!.deletedAt).toBeFalsy();
+  });
+
+  test('showVaultBook writes no changes.json when there is none', async () => {
+    const { appService, files } = createFakeAppService();
+    useLibraryStore.getState().setLibrary([hideVaultBook(stubOf('f0'), 20)]);
+
+    await showVaultBook(appService, driveBookHash('f0'));
+
+    expect([...files.keys()]).toEqual([]);
   });
 
   test('showVaultBook leaves other books alone and ignores an unknown hash', async () => {

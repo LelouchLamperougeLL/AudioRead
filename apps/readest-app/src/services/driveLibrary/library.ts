@@ -751,6 +751,9 @@ export const removeDriveLibrary = async (appService: AppService): Promise<void> 
   for (const book of drive) {
     await appService.deleteDir(getDir(book), 'Books', true).catch(() => {});
   }
+  // Again: a run started since the first abort would write the cache and the token back after
+  // these deletes, and an empty shelf with a valid token shows nothing until the daily scan.
+  cancelDriveScan();
   for (const base of [SCAN_CACHE_PATH, DRIVE_STATE_PATH, DRIVE_CHANGES_PATH]) {
     for (const suffix of ['', '.bak', '.corrupt']) {
       const path = `${base}${suffix}`;

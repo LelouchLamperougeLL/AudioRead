@@ -1623,6 +1623,24 @@ describe('Drive library service', () => {
       expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
     });
 
+    test('an automatic call right after Cancel is throttled and leaves the last outcome', async () => {
+      await seedChanges();
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      const first = syncDriveLibrary(fake.appService, { force: true });
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+
+      cancelDriveScan();
+      const automatic = syncDriveLibrary(fake.appService);
+      finishScan(scanOf([oldBook], { watch: watchOf(['root']) }));
+
+      const cancelled = await first;
+      expect(cancelled).toEqual({ status: 'cancelled' });
+      expect(await automatic).toEqual({ status: 'ok', books: 1, hadErrors: false });
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect(api.listChanges).not.toHaveBeenCalled();
+      expect(useDriveLibraryStore.getState().lastOutcome).toBe(cancelled);
+    });
+
     test('a Rescan after Cancel does not join a cancelled one still waiting behind a check', async () => {
       await seedChanges();
       const release = hold(api.listChanges);
@@ -1754,6 +1772,23 @@ describe('Drive library service', () => {
       await outcome;
       expect(libraryState()).toEqual({ folderId: 'other', folderName: 'Other' });
       expect(await storedChanges()).toEqual(file);
+    });
+
+    test('a run started while a removal deletes the books writes nothing after it', async () => {
+      await seedChanges();
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      let outcome: ReturnType<typeof syncDriveLibrary> | undefined;
+      fake.appService.deleteDir = async () => {
+        outcome = syncDriveLibrary(fake.appService, { force: true });
+        await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+      };
+
+      await removeDriveLibrary(fake.appService);
+      finishScan(scanOf([oldBook], { watch: watchOf(['root']) }));
+
+      expect(await outcome).toEqual({ status: 'cancelled' });
+      expect([...fake.files.keys()]).toEqual([]);
+      expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
     });
 
     test('removeDriveLibrary deletes changes.json and its backups', async () => {

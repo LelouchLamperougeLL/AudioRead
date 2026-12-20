@@ -12,6 +12,8 @@ const saveSettings = vi.hoisted(() => vi.fn(async () => {}));
 const runGoogleDriveDisconnect = vi.hoisted(() => vi.fn(async () => {}));
 const removeDriveLibrary = vi.hoisted(() => vi.fn(async () => {}));
 const hideDriveLibrary = vi.hoisted(() => vi.fn(async () => {}));
+const cancelDriveScan = vi.hoisted(() => vi.fn());
+const getFile = vi.hoisted(() => vi.fn());
 const syncDriveLibrary = vi.hoisted(() => vi.fn());
 const setSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
 const clearSecureItem = vi.hoisted(() => vi.fn(async () => ({ success: true })));
@@ -62,7 +64,10 @@ vi.mock('@/services/driveLibrary/library', () => ({
   syncDriveLibrary,
   hideDriveLibrary,
   removeDriveLibrary,
+  cancelDriveScan,
 }));
+
+vi.mock('@/services/driveLibrary/client', () => ({ createDriveApi: () => ({ getFile }) }));
 
 vi.mock('@/utils/bridge', () => ({ setSecureItem, clearSecureItem }));
 
@@ -198,6 +203,48 @@ describe('Google Drive settings page', () => {
     await waitFor(() =>
       expect(useSettingsStore.getState().settings.googleDrive.enabled).toBe(false),
     );
+  });
+
+  describe('setting the library folder', () => {
+    /** Sets the folder in the form; gives the folder that was saved when a scan was cancelled. */
+    const setFolder = async (folderId: string) => {
+      let folderAtCancel: string | undefined;
+      cancelDriveScan.mockImplementation(() => {
+        folderAtCancel = useSettingsStore.getState().settings.googleDrive.library?.folderId;
+      });
+      getFile.mockResolvedValue({
+        id: folderId,
+        name: 'Picked',
+        mimeType: 'application/vnd.google-apps.folder',
+      });
+      setGoogleDrive({
+        accountLabel: 'reader@gmail.com',
+        customClientId: '123-abc',
+        library: { folderId: 'current_folder', folderName: 'Audiobooks' },
+      });
+      render(<GoogleDriveForm onOpenClientId={vi.fn()} />);
+      fireEvent.change(screen.getByLabelText('Folder link or ID'), {
+        target: { value: folderId },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Set' }));
+      await waitFor(() =>
+        expect(useSettingsStore.getState().settings.googleDrive.library).toEqual({
+          folderId,
+          folderName: 'Picked',
+        }),
+      );
+      return folderAtCancel;
+    };
+
+    it('cancels the running scan before it saves a different folder', async () => {
+      expect(await setFolder('another_folder')).toBe('current_folder');
+      expect(cancelDriveScan).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the running scan alone when the folder is the same', async () => {
+      await setFolder('current_folder');
+      expect(cancelDriveScan).not.toHaveBeenCalled();
+    });
   });
 });
 
