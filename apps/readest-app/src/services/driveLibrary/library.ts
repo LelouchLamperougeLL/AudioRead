@@ -304,7 +304,8 @@ const loadCoverBytes = async (
 
 /**
  * Best effort: write each queued cover to Books/<hash>/cover.png and set its cover fields.
- * Returns, per folder id it wrote, the stamp to save: none for a stand-in.
+ * Returns, per folder id it wrote, the stamp to save. A stand-in gets none, or keeps the old one
+ * if the image was replaced, so the next scan still knows to skip the thumbnail.
  */
 const fetchCovers = async (
   appService: AppService,
@@ -336,7 +337,8 @@ const fetchCovers = async (
           coverHash: await appService.computeCoverHash(stub),
           coverImageUrl: await appService.generateCoverImageUrl(stub),
         });
-        written.set(driveBook.folderId, cover.standIn ? null : coverStampFor(driveBook));
+        const standInStamp = replaced ? previous : null;
+        written.set(driveBook.folderId, cover.standIn ? standInStamp : coverStampFor(driveBook));
       } catch (error) {
         console.warn('[DriveLibrary] cover fetch failed', loggableError(error));
       }

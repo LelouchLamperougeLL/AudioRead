@@ -926,14 +926,19 @@ describe('Drive library service', () => {
     expect(await savedStamp()).toBe(OLD_STAMP);
   });
 
-  test('M4B art stands in for a missing cover, unstamped, until the image can be fetched', async () => {
-    // A stamp left over from a cover the stub no longer has must not survive the stand-in.
-    await seedReplacedCover({ f1: NEW_STAMP }, withM4b);
+  /** A stub with no cover and this previous stamp, whose image can't be fetched: only M4B art can. */
+  const seedStandIn = async (previousStamp: string) => {
+    await seedReplacedCover({ f1: previousStamp }, withM4b);
     useLibraryStore.getState().setLibrary([stub('f1')]);
     fake.files.delete(coverKey());
     fetchMock.mockRejectedValue(new Error('offline'));
     api.download.mockRejectedValue(new Error('offline'));
     vi.mocked(extractCoverArt).mockResolvedValue(M4B_ART);
+  };
+
+  test('M4B art stands in for a missing cover, unstamped, until the image can be fetched', async () => {
+    // A stamp left over from a cover the stub no longer has must not survive the stand-in.
+    await seedStandIn(NEW_STAMP);
 
     await syncDriveLibrary(fake.appService, { force: true });
 
@@ -948,14 +953,32 @@ describe('Drive library service', () => {
     expect(await savedStamp()).toBe(NEW_STAMP);
   });
 
+  test('a stand-in for a replaced image keeps the old stamp, so its thumbnail stays unused', async () => {
+    await seedStandIn(OLD_STAMP);
+
+    expect(await syncDriveLibrary(fake.appService, { force: true })).toMatchObject({
+      status: 'ok',
+    });
+
+    expect(coverBytes()).toEqual(M4B_ART);
+    expect(await savedStamp()).toBe(OLD_STAMP);
+
+    // Drive still serves the thumbnail of the old image.
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => PNG.slice().buffer });
+    api.download.mockClear();
+    api.download.mockResolvedValue(NEW_PNG);
+    await syncDriveLibrary(fake.appService, { force: true });
+
+    expect(coverBytes()).toEqual(NEW_PNG);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(api.download).toHaveBeenCalledWith('c1');
+    expect(await savedStamp()).toBe(NEW_STAMP);
+  });
+
   /** A stub with no cover and this previous stamp gets a stand-in from a scan then cancelled. */
   const cancelAfterStandIn = async (previousStamp: string) => {
-    await seedReplacedCover({ f1: previousStamp }, withM4b);
-    useLibraryStore.getState().setLibrary([stub('f1')]);
-    fake.files.delete(coverKey());
-    fetchMock.mockRejectedValue(new Error('offline'));
-    api.download.mockRejectedValue(new Error('offline'));
-    vi.mocked(extractCoverArt).mockResolvedValue(M4B_ART);
+    await seedStandIn(previousStamp);
     const { saveLibraryBooks } = fake.appService;
     fake.appService.saveLibraryBooks = async (books) => {
       // The save of the covers, not the shelf's: the scan stops before its second cache save.
