@@ -271,6 +271,49 @@ describe('DriveApi auth', () => {
   });
 });
 
+describe('DriveApi changes', () => {
+  it('getStartPageToken asks for the start token', async () => {
+    const { api, calls, auth } = setup([json({ startPageToken: 'start-1' })]);
+    expect(await api.getStartPageToken()).toBe('start-1');
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://www.googleapis.com/drive/v3/changes/startPageToken?supportsAllDrives=true',
+    ]);
+    expect(auth(0)).toBe('Bearer old_token');
+  });
+
+  it('listChanges sends the changes query', async () => {
+    const change = { changeType: 'file', removed: false, fileId: 'f', file: { parents: ['p'] } };
+    const { api, calls, auth } = setup([
+      json({ changes: [change], nextPageToken: 'p2' }),
+      json({ newStartPageToken: 't2' }),
+    ]);
+    expect(await api.listChanges('t1')).toEqual({ changes: [change], nextPageToken: 'p2' });
+    expect(await api.listChanges('p2')).toEqual({ changes: [], newStartPageToken: 't2' });
+
+    const url = new URL(calls[0]!.url);
+    expect(url.origin + url.pathname).toBe('https://www.googleapis.com/drive/v3/changes');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      pageToken: 't1',
+      pageSize: '1000',
+      spaces: 'drive',
+      includeRemoved: 'true',
+      restrictToMyDrive: 'false',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields:
+        'nextPageToken,newStartPageToken,changes(changeType,removed,fileId,file(parents,shortcutDetails/targetId))',
+    });
+    expect(new URL(calls[1]!.url).searchParams.get('pageToken')).toBe('p2');
+    expect(auth(0)).toBe('Bearer old_token');
+  });
+
+  it('getFile asks for ownedByMe', async () => {
+    const { api, calls } = setup([json({ id: 'f', name: 'F', mimeType: 'x', ownedByMe: true })]);
+    expect((await api.getFile('f')).ownedByMe).toBe(true);
+    expect(new URL(calls[0]!.url).searchParams.get('fields')).toMatch(/,ownedByMe$/);
+  });
+});
+
 describe('DriveApi media', () => {
   it('builds the media URL', () => {
     const { api } = setup([]);

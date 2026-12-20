@@ -5,7 +5,15 @@ import { DriveApiError, type DriveApi } from '@/services/driveLibrary/driveApi';
 import { FileSyncError } from '@/services/sync/file/provider';
 import { md5Fingerprint } from '@/utils/md5';
 import { driveBookHash, driveCopyHash } from '@/utils/drive';
-import { book, cacheOf, createFakeAppService, driveBook, media, scanOf } from './driveTestUtils';
+import {
+  book,
+  cacheOf,
+  createFakeAppService,
+  driveBook,
+  media,
+  scanOf,
+  watchOf,
+} from './driveTestUtils';
 
 const h = vi.hoisted(() => {
   const state = { settings: {} as { googleDrive?: Record<string, unknown> } };
@@ -63,10 +71,17 @@ import {
   syncDriveLibrary,
   _resetDriveLaunchScan,
 } from '@/services/driveLibrary/library';
-import type { DriveSyncFile } from '@/services/driveLibrary/types';
+import {
+  DRIVE_CHANGES_PATH,
+  DRIVE_SCANNER_VERSION,
+  loadDriveChanges,
+  saveDriveChanges,
+} from '@/services/driveLibrary/changes';
+import type { DriveChangesFile, DriveSyncFile } from '@/services/driveLibrary/types';
 import {
   appTextStore,
   cachedMp4Facts,
+  DRIVE_LIBRARY_BASE_DIR,
   loadScanCache,
   saveScanCache,
   withMp4Facts,
@@ -359,12 +374,18 @@ describe('Drive library service', () => {
     accountLabel: 'member@example.com',
     needsReconnect: false,
   };
-  const api = { download: vi.fn(), readRange: vi.fn() };
+  const api = {
+    download: vi.fn(),
+    readRange: vi.fn(),
+    getStartPageToken: vi.fn(async () => 'start-1'),
+    listChanges: vi.fn(),
+  };
   const fetchMock = vi.fn();
   let fake: ReturnType<typeof createFakeAppService>;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    api.listChanges.mockReset();
     _resetDriveLaunchScan();
     fake = createFakeAppService();
     useLibraryStore.getState().setDriveShelfHidden(false);
@@ -761,7 +782,8 @@ describe('Drive library service', () => {
       status: 'cancelled',
     });
 
-    expect([...fake.files.keys()]).toEqual([]);
+    // changes.json was there first: its token is cleared before the shelf changes.
+    expect([...fake.files.keys()].filter((k) => !k.includes(DRIVE_CHANGES_PATH))).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -1057,6 +1079,594 @@ describe('Drive library service', () => {
     await syncDriveLibrary(fake.appService, { force: true });
 
     expect((await loadScanCache(store))!.scan.books[0]!.syncFiles).toEqual(syncFiles);
+  });
+
+  describe('the changes check', () => {
+    const DAY = 24 * 60 * MINUTE;
+    const NOTHING = { changes: [], newStartPageToken: 't2' };
+    const RELEVANT = {
+      changes: [{ changeType: 'file', fileId: 'new', file: { parents: ['root'] } }],
+      newStartPageToken: 't2',
+    };
+    const MISSED = '[drive-library] the changes list missed a change; full scans from now on';
+    const oldBook = driveBook('f0', 'Old');
+
+    const storedChanges = () => loadDriveChanges(appTextStore(fake.appService));
+
+    /** A library scanned before, with a token to check from and an automatic run due. */
+    const seedChanges = async (
+      overrides: Partial<DriveChangesFile> = {},
+    ): Promise<DriveChangesFile> => {
+      const store = appTextStore(fake.appService);
+      await saveScanCache(store, cacheOf(scanOf([oldBook]), { scannedAt: 5 }));
+      const file: DriveChangesFile = {
+        version: 1,
+        token: 't1',
+        accountKey: md5Fingerprint('member@example.com'),
+        rootKey: 'root',
+        scannerVersion: DRIVE_SCANNER_VERSION,
+        scannedAt: 5,
+        fullScanAt: Date.now(),
+        watch: watchOf(['root']),
+        ...overrides,
+      };
+      await saveDriveChanges(store, file);
+      useLibraryStore.getState().setLibrary([book('n1'), stub('f0')]);
+      vi.mocked(scanDriveLibrary).mockResolvedValue(
+        scanOf([oldBook], { watch: watchOf(['root']) }),
+      );
+      scannedAgo(31 * MINUTE);
+      return file;
+    };
+
+    /** As after a restart half an hour later. */
+    const laterAutomaticRun = () => {
+      _resetDriveLaunchScan();
+      scannedAgo(31 * MINUTE);
+      return syncDriveLibrary(fake.appService);
+    };
+
+    /** Runs `before(n)` ahead of the nth write of changes.json itself (not its backup). */
+    const onChangesWrite = (before: (n: number) => Promise<void>) => {
+      const { writeFile } = fake.appService;
+      let n = 0;
+      fake.appService.writeFile = async (path, base, content) => {
+        if (path === DRIVE_CHANGES_PATH) await before(++n);
+        await writeFile(path, base, content);
+      };
+    };
+
+    /** Holds the next call of the mock until the returned function gives it a value. */
+    const hold = <T>(mock: { mockReturnValueOnce: (value: Promise<T>) => unknown }) => {
+      let release: (value: T) => void = () => {};
+      mock.mockReturnValueOnce(new Promise<T>((resolve) => (release = resolve)));
+      return (value: T) => release(value);
+    };
+
+    const replaceFolder = () => {
+      h.state.settings = { googleDrive: { library: { folderId: 'other', folderName: 'Other' } } };
+    };
+
+    test("an automatic run with no relevant change doesn't scan", async () => {
+      const file = await seedChanges();
+      api.listChanges.mockResolvedValue(NOTHING);
+      const scanning: boolean[] = [];
+      const unsubscribe = useDriveLibraryStore.subscribe((s) => scanning.push(s.scanning));
+      const before = Date.now();
+
+      const outcome = await syncDriveLibrary(fake.appService);
+      unsubscribe();
+
+      expect(outcome).toEqual({ status: 'ok', books: 1, hadErrors: false });
+      expect(useDriveLibraryStore.getState().lastOutcome).toBe(outcome);
+      expect(api.listChanges.mock.calls).toEqual([['t1']]);
+      expect(scanDriveLibrary).not.toHaveBeenCalled();
+      expect(scanning).not.toContain(true);
+      expect(await storedChanges()).toEqual({ ...file, token: 't2' });
+      expect(libraryState()['lastScanAt']).toBeGreaterThanOrEqual(before);
+      expect(fake.saved).toEqual([]);
+    });
+
+    test('a launch run checks instead of scanning', async () => {
+      await seedChanges();
+      scannedAgo(MINUTE);
+      api.listChanges.mockResolvedValue(NOTHING);
+      expect(await syncDriveLibrary(fake.appService, { launch: true })).toMatchObject({
+        status: 'ok',
+      });
+      expect(api.listChanges).toHaveBeenCalledTimes(1);
+      expect(scanDriveLibrary).not.toHaveBeenCalled();
+    });
+
+    test('a relevant change runs the full scan and stores the token read before it', async () => {
+      await seedChanges();
+      api.listChanges.mockResolvedValue(RELEVANT);
+      const watch = watchOf(['root'], { new: 'New' });
+      vi.mocked(scanDriveLibrary).mockResolvedValue(scanOf([oldBook], { watch }));
+      const before = Date.now();
+
+      await syncDriveLibrary(fake.appService);
+
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect(api.getStartPageToken.mock.invocationCallOrder[0]!).toBeLessThan(
+        vi.mocked(scanDriveLibrary).mock.invocationCallOrder[0]!,
+      );
+      const cache = (await loadScanCache(appTextStore(fake.appService)))!;
+      const stored = (await storedChanges())!;
+      expect(stored).toMatchObject({ token: 'start-1', scannedAt: cache.scannedAt, watch });
+      expect(stored.fullScanAt).toBeGreaterThanOrEqual(before);
+      expect(cache.scan).not.toHaveProperty('watch');
+    });
+
+    test('a first scan stores a token that the next automatic run checks from', async () => {
+      vi.mocked(scanDriveLibrary).mockResolvedValue(
+        scanOf([oldBook], { watch: watchOf(['root']) }),
+      );
+      api.listChanges.mockResolvedValue(NOTHING);
+      await syncDriveLibrary(fake.appService);
+      await laterAutomaticRun();
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect(api.listChanges.mock.calls).toEqual([['start-1']]);
+    });
+
+    test('a forced run always scans', async () => {
+      await seedChanges();
+      await syncDriveLibrary(fake.appService, { force: true });
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect(api.listChanges).not.toHaveBeenCalled();
+    });
+
+    test('a forced scan keeps checksOff', async () => {
+      await seedChanges({ checksOff: true });
+      await syncDriveLibrary(fake.appService, { force: true });
+      expect(await storedChanges()).toMatchObject({ token: 'start-1', checksOff: true });
+
+      await laterAutomaticRun();
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+      expect(api.listChanges).not.toHaveBeenCalled();
+    });
+
+    test('a new scanner version drops checksOff', async () => {
+      await seedChanges({ checksOff: true, scannerVersion: DRIVE_SCANNER_VERSION - 1 });
+      await syncDriveLibrary(fake.appService);
+      const stored = (await storedChanges())!;
+      expect(stored).toMatchObject({ token: 'start-1', scannerVersion: DRIVE_SCANNER_VERSION });
+      expect(stored.checksOff).toBeUndefined();
+    });
+
+    test('a failed save on the unchanged path runs the full scan', async () => {
+      await seedChanges();
+      api.listChanges.mockResolvedValue(NOTHING);
+      onChangesWrite(async (n) => {
+        if (n === 1) throw new Error('disk full');
+      });
+      expect(await syncDriveLibrary(fake.appService)).toMatchObject({ status: 'ok' });
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    test('any check failure runs the full scan', async () => {
+      await seedChanges();
+      api.listChanges.mockRejectedValue(new DriveApiError(400, 'Drive changes failed (400)'));
+      expect(await syncDriveLibrary(fake.appService)).toMatchObject({ status: 'ok' });
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect((await storedChanges())?.token).toBe('start-1');
+    });
+
+    test.each<[string, Partial<DriveChangesFile>]>([
+      ['accountKey', { accountKey: 'other' }],
+      ['rootKey', { rootKey: 'other' }],
+      ['scannerVersion', { scannerVersion: DRIVE_SCANNER_VERSION + 1 }],
+      ['scannedAt', { scannedAt: 4 }],
+    ])("a key that doesn't match runs the full scan (%s)", async (_key, overrides) => {
+      await seedChanges(overrides);
+      await syncDriveLibrary(fake.appService);
+      expect(api.listChanges).not.toHaveBeenCalled();
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    test('an account without a label never checks and stores no token', async () => {
+      await seedChanges({ accountKey: '' });
+      vi.mocked(getGoogleConnectionState).mockResolvedValue({
+        ...CONNECTED,
+        accountLabel: undefined,
+      });
+      await syncDriveLibrary(fake.appService);
+      expect(api.listChanges).not.toHaveBeenCalled();
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect((await storedChanges())?.token).toBeNull();
+    });
+
+    test("members don't check unless CHANGES_FOR_MEMBERS is on", async () => {
+      await seedChanges({ watch: watchOf(['root'], {}, false) });
+      await syncDriveLibrary(fake.appService);
+      expect(api.listChanges).not.toHaveBeenCalled();
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    const DAILY = { fullScanAt: Date.now() - 25 * 60 * MINUTE };
+    const scanWithOneMoreItem = (failedFolderIds: string[] = []) =>
+      vi
+        .mocked(scanDriveLibrary)
+        .mockResolvedValue(
+          scanOf([oldBook], { watch: watchOf(['root'], { x: 'X' }), failedFolderIds }),
+        );
+
+    test('the daily scan turns checks off when it finds a change the check missed', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await seedChanges(DAILY);
+      scanWithOneMoreItem();
+      api.listChanges
+        .mockResolvedValueOnce(NOTHING)
+        .mockResolvedValueOnce({ changes: [], newStartPageToken: 't3' });
+
+      await syncDriveLibrary(fake.appService);
+
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect(api.listChanges.mock.calls).toEqual([['t1'], ['t2']]);
+      expect(await storedChanges()).toMatchObject({ token: 'start-1', checksOff: true });
+      expect(warn.mock.calls).toEqual([[MISSED]]);
+
+      await laterAutomaticRun();
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+      expect(api.listChanges).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+      [
+        'finds it',
+        () =>
+          api.listChanges.mockResolvedValueOnce({
+            changes: [{ changeType: 'file', fileId: 'x' }],
+            newStartPageToken: 't3',
+          }),
+      ],
+      ['fails', () => api.listChanges.mockRejectedValueOnce(new Error('offline'))],
+    ])("a change between the daily check and its scan doesn't turn checks off (the second check %s)", async (_label, secondCheck) => {
+      await seedChanges(DAILY);
+      scanWithOneMoreItem();
+      api.listChanges.mockResolvedValueOnce(NOTHING);
+      secondCheck();
+
+      expect(await syncDriveLibrary(fake.appService)).toMatchObject({ status: 'ok' });
+
+      expect(api.listChanges).toHaveBeenCalledTimes(2);
+      const stored = (await storedChanges())!;
+      expect(stored.token).toBe('start-1');
+      expect(stored.checksOff).toBeUndefined();
+    });
+
+    test("a partial daily scan doesn't turn checks off", async () => {
+      await seedChanges(DAILY);
+      scanWithOneMoreItem(['bad']);
+      api.listChanges.mockResolvedValue(NOTHING);
+
+      await syncDriveLibrary(fake.appService);
+
+      expect(api.listChanges).toHaveBeenCalledTimes(1);
+      const stored = (await storedChanges())!;
+      expect(stored.token).toBeNull();
+      expect(stored.checksOff).toBeUndefined();
+    });
+
+    test('a hide during the second daily check saves no token and no checksOff', async () => {
+      await seedChanges(DAILY);
+      scanWithOneMoreItem();
+      api.listChanges.mockResolvedValueOnce(NOTHING);
+      const release = hold(api.listChanges);
+      const outcome = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalledTimes(2));
+
+      await hideDriveLibrary('disconnected');
+      release(NOTHING);
+
+      expect(await outcome).toEqual({ status: 'cancelled' });
+      const stored = (await storedChanges())!;
+      expect(stored.token).toBeNull();
+      expect(stored.checksOff).toBeUndefined();
+    });
+
+    test('a daily scan with no change keeps checks on', async () => {
+      await seedChanges(DAILY);
+      api.listChanges.mockResolvedValue(NOTHING);
+
+      await syncDriveLibrary(fake.appService);
+
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect(api.listChanges).toHaveBeenCalledTimes(1);
+      const stored = (await storedChanges())!;
+      expect(stored.token).toBe('start-1');
+      expect(stored.checksOff).toBeUndefined();
+      expect(Date.now() - stored.fullScanAt).toBeLessThan(DAY);
+    });
+
+    test('a scan that fails before the shelf changes keeps changes.json', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const file = await seedChanges();
+      api.listChanges.mockResolvedValue(RELEVANT);
+      vi.mocked(scanDriveLibrary).mockRejectedValue(new Error('Drive root unreachable'));
+      expect(await syncDriveLibrary(fake.appService)).toMatchObject({ status: 'error' });
+      expect(await storedChanges()).toEqual(file);
+    });
+
+    test('a partial scan stores no token', async () => {
+      await seedChanges();
+      vi.mocked(scanDriveLibrary).mockResolvedValue(
+        scanOf([oldBook], { watch: watchOf(['root']), failedFolderIds: ['bad'] }),
+      );
+      await syncDriveLibrary(fake.appService, { force: true });
+      expect((await storedChanges())?.token).toBeNull();
+    });
+
+    test('a start token that could not be read stores none and does not stop the scan', async () => {
+      await seedChanges();
+      api.getStartPageToken.mockRejectedValueOnce(new Error('offline'));
+      expect(await syncDriveLibrary(fake.appService, { force: true })).toMatchObject({
+        status: 'ok',
+      });
+      expect((await storedChanges())?.token).toBeNull();
+    });
+
+    test("a cover that wasn't written doesn't stop the token", async () => {
+      await seedChanges();
+      fetchMock.mockRejectedValue(new Error('offline'));
+      api.download.mockRejectedValue(new Error('offline'));
+      vi.mocked(scanDriveLibrary).mockResolvedValue(
+        scanOf([coveredBook()], { watch: watchOf(['root']) }),
+      );
+      await syncDriveLibrary(fake.appService, { force: true });
+      expect(fetchMock).toHaveBeenCalled();
+      expect((await storedChanges())?.token).toBe('start-1');
+    });
+
+    test('the token is cleared before the shelf changes', async () => {
+      const file = await seedChanges();
+      const atSave: (DriveChangesFile | null)[] = [];
+      fake.appService.saveLibraryBooks = async () => {
+        atSave.push(await storedChanges());
+      };
+      await syncDriveLibrary(fake.appService, { force: true });
+      expect(atSave[0]).toEqual({ ...file, token: null });
+    });
+
+    test('a token that cannot be cleared stops the scan before the shelf changes', async () => {
+      const file = await seedChanges();
+      const shelf = useLibraryStore.getState().library;
+      vi.mocked(scanDriveLibrary).mockResolvedValue(
+        scanOf([driveBook('f9', 'New')], { watch: watchOf(['root']) }),
+      );
+      onChangesWrite(async () => {
+        throw new Error('disk full');
+      });
+      expect(await syncDriveLibrary(fake.appService, { force: true })).toMatchObject({
+        status: 'error',
+      });
+      expect(useLibraryStore.getState().library).toBe(shelf);
+      expect(fake.saved).toEqual([]);
+      expect(await storedChanges()).toEqual(file);
+    });
+
+    test('a cancel during the covers stores no token', async () => {
+      await seedChanges();
+      const release = holdThumbnails();
+      vi.mocked(scanDriveLibrary).mockResolvedValue(
+        scanOf([coveredBook()], { watch: watchOf(['root']) }),
+      );
+      const outcome = syncDriveLibrary(fake.appService, { force: true });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      cancelDriveScan();
+      release();
+      expect(await outcome).toEqual({ status: 'cancelled' });
+      expect((await storedChanges())?.token).toBeNull();
+    });
+
+    test('a removal during the token-clearing write puts no Drive book back', async () => {
+      await seedChanges();
+      let release = () => {};
+      const reached = new Promise<void>((resolveReached) => {
+        onChangesWrite((n) => {
+          if (n > 1) return Promise.resolve();
+          resolveReached();
+          return new Promise((resolve) => (release = resolve));
+        });
+      });
+      const outcome = syncDriveLibrary(fake.appService, { force: true });
+      await reached;
+
+      await removeDriveLibrary(fake.appService);
+      release();
+
+      expect(await outcome).toEqual({ status: 'cancelled' });
+      expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
+      expect(fake.saved.at(-1)!.map((b) => b.hash)).toEqual(['n1']);
+    });
+
+    test('a failed final save keeps the outcome ok and logs no response body', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await seedChanges();
+      onChangesWrite(async (n) => {
+        if (n === 2) throw new DriveApiError(500, 'Drive failed (500)', { detail: 'SENTINEL' });
+      });
+      expect(await syncDriveLibrary(fake.appService, { force: true })).toMatchObject({
+        status: 'ok',
+      });
+      expect((await storedChanges())?.token).toBeNull();
+      expect(warn.mock.calls).toEqual([
+        ['[drive-library] changes.json not saved', 'Drive failed (500)'],
+      ]);
+    });
+
+    test('a check saves nothing after the library was hidden', async () => {
+      const file = await seedChanges();
+      const lastScanAt = libraryState()['lastScanAt'];
+      const release = hold(api.listChanges);
+      const outcome = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalled());
+
+      await hideDriveLibrary('disconnected');
+      release(NOTHING);
+
+      expect(await outcome).toEqual({ status: 'cancelled' });
+      expect(await storedChanges()).toEqual(file);
+      expect(libraryState()['lastScanAt']).toBe(lastScanAt);
+      expect(scanDriveLibrary).not.toHaveBeenCalled();
+    });
+
+    test('a Rescan during a check still scans', async () => {
+      await seedChanges();
+      const release = hold(api.listChanges);
+      const automatic = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalled());
+
+      const rescan = syncDriveLibrary(fake.appService, { force: true });
+      release(NOTHING);
+      await Promise.all([automatic, rescan]);
+
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    test('a second Rescan and an automatic run join the chained scan', async () => {
+      await seedChanges();
+      const releaseCheck = hold(api.listChanges);
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      const automatic = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalled());
+
+      const rescan = syncDriveLibrary(fake.appService, { force: true });
+      releaseCheck(NOTHING);
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+      const second = syncDriveLibrary(fake.appService, { force: true });
+      const joined = syncDriveLibrary(fake.appService);
+      finishScan(scanOf([oldBook, driveBook('f1', 'New')], { watch: watchOf(['root']) }));
+
+      const outcome = await rescan;
+      expect(outcome).toEqual({ status: 'ok', books: 2, hadErrors: false });
+      expect(await second).toBe(outcome);
+      expect(await joined).toBe(outcome);
+      expect(await automatic).toEqual({ status: 'ok', books: 1, hadErrors: false });
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    test('a Rescan during an automatic full scan joins it', async () => {
+      await seedChanges();
+      api.listChanges.mockResolvedValue(RELEVANT);
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      const automatic = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+
+      const rescan = syncDriveLibrary(fake.appService, { force: true });
+      finishScan(scanOf([oldBook], { watch: watchOf(['root']) }));
+
+      expect(await rescan).toBe(await automatic);
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+    });
+
+    test('a Rescan waiting behind a check does not run after the library was removed', async () => {
+      await seedChanges();
+      const release = hold(api.listChanges);
+      const automatic = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalled());
+      const rescan = syncDriveLibrary(fake.appService, { force: true });
+
+      await removeDriveLibrary(fake.appService);
+      release(NOTHING);
+
+      expect(await automatic).toEqual({ status: 'cancelled' });
+      expect(await rescan).toEqual({ status: 'cancelled' });
+      expect(scanDriveLibrary).not.toHaveBeenCalled();
+      expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual(['n1']);
+    });
+
+    test('a launch call during a throttled automatic run runs its own check', async () => {
+      await seedChanges();
+      scannedAgo(MINUTE);
+      api.listChanges.mockResolvedValue(NOTHING);
+
+      const automatic = syncDriveLibrary(fake.appService);
+      const launch = syncDriveLibrary(fake.appService, { launch: true });
+
+      expect(await automatic).toMatchObject({ status: 'ok' });
+      expect(await launch).toMatchObject({ status: 'ok' });
+      expect(api.listChanges).toHaveBeenCalledTimes(1);
+      expect(scanDriveLibrary).not.toHaveBeenCalled();
+    });
+
+    test('a launch call that joins a running full scan leaves no second scan for the next mount', async () => {
+      await seedChanges();
+      api.listChanges.mockResolvedValue(RELEVANT);
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      const automatic = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+      const launch = syncDriveLibrary(fake.appService, { launch: true });
+      finishScan(scanOf([oldBook], { watch: watchOf(['root']) }));
+      expect(await launch).toBe(await automatic);
+
+      await syncDriveLibrary(fake.appService, { launch: true });
+
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(1);
+      expect(api.listChanges).toHaveBeenCalledTimes(1);
+    });
+
+    test('a folder picked during a scan is scanned by the next automatic run', async () => {
+      await seedChanges();
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      const outcome = syncDriveLibrary(fake.appService, { force: true });
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+
+      replaceFolder();
+      finishScan(scanOf([oldBook], { watch: watchOf(['root']), failedFolderIds: ['bad'] }));
+      await outcome;
+
+      expect(libraryState()).toEqual({ folderId: 'other', folderName: 'Other' });
+      expect((await storedChanges())?.token).toBeNull();
+
+      await syncDriveLibrary(fake.appService);
+      expect(scanDriveLibrary).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(scanDriveLibrary).mock.calls[1]![1]).toBe('other');
+    });
+
+    test('a complete scan of a folder replaced meanwhile stores no token', async () => {
+      await seedChanges();
+      const finishScan = hold(vi.mocked(scanDriveLibrary));
+      const outcome = syncDriveLibrary(fake.appService, { force: true });
+      await vi.waitFor(() => expect(scanDriveLibrary).toHaveBeenCalled());
+      replaceFolder();
+      finishScan(scanOf([oldBook], { watch: watchOf(['root']) }));
+      await outcome;
+      expect(libraryState()).toEqual({ folderId: 'other', folderName: 'Other' });
+      expect((await storedChanges())?.token).toBeNull();
+    });
+
+    test('a failed scan of a folder replaced meanwhile saves no error', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await seedChanges();
+      vi.mocked(scanDriveLibrary).mockImplementation(async () => {
+        replaceFolder();
+        throw new Error('Drive root unreachable');
+      });
+      await syncDriveLibrary(fake.appService, { force: true });
+      expect(libraryState()).toEqual({ folderId: 'other', folderName: 'Other' });
+    });
+
+    test('a check of a folder replaced meanwhile saves nothing', async () => {
+      const file = await seedChanges();
+      const release = hold(api.listChanges);
+      const outcome = syncDriveLibrary(fake.appService);
+      await vi.waitFor(() => expect(api.listChanges).toHaveBeenCalled());
+      replaceFolder();
+      release(NOTHING);
+      await outcome;
+      expect(libraryState()).toEqual({ folderId: 'other', folderName: 'Other' });
+      expect(await storedChanges()).toEqual(file);
+    });
+
+    test('removeDriveLibrary deletes changes.json and its backups', async () => {
+      await seedChanges();
+      fake.files.set(fake.key(`${DRIVE_CHANGES_PATH}.corrupt`, DRIVE_LIBRARY_BASE_DIR), '{');
+      const names = () => [...fake.files.keys()].filter((k) => k.includes(DRIVE_CHANGES_PATH));
+      expect(names()).toHaveLength(3);
+      await removeDriveLibrary(fake.appService);
+      expect(names()).toEqual([]);
+    });
   });
 
   test('mirrorDriveProgress copies the last edition progress onto each stub', async () => {

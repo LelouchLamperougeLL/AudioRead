@@ -76,6 +76,12 @@ const toCover = (file: DriveFile): DriveCover => ({
   md5Checksum: file.md5Checksum,
 });
 
+/** An item's version in the scan's watch set (DriveWatchSet). */
+const watchStamp = (file: DriveFile): string =>
+  isDriveFolder(file)
+    ? file.name
+    : `${file.name}|${file.modifiedTime ?? ''}|${file.md5Checksum ?? ''}|${file.size ?? ''}`;
+
 const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 const bracketTag = (stem: string) => /\[([^\]]*)\]/.exec(stem)?.[1]?.trim().toLowerCase();
@@ -217,8 +223,8 @@ export const scanDriveLibrary = async (
   // Unlike 1.x, a root that cannot be resolved or listed fails the whole scan.
   const rootMeta = await api.getFile(rootId);
   const resolvedRootId = effectiveId(rootMeta);
-  const rootName =
-    resolvedRootId === rootMeta.id ? rootMeta.name : (await api.getFile(resolvedRootId)).name;
+  const root = resolvedRootId === rootMeta.id ? rootMeta : await api.getFile(resolvedRootId);
+  const rootName = root.name;
 
   // Listings are prefetched with bounded concurrency; the walk itself stays a
   // sequential DFS so the visited set (and so every book's series path) matches
@@ -251,6 +257,21 @@ export const scanDriveLibrary = async (
   const errorMessages: string[] = [];
   let foldersVisited = 0;
 
+  const watchedFolders = new Set<string>();
+  const watchedItems: Record<string, string> = {
+    [rootMeta.id]: watchStamp(rootMeta),
+    [resolvedRootId]: rootName,
+  };
+  const watchFolder = (id: string, children: DriveFile[]) => {
+    watchedFolders.add(id);
+    for (const child of children) {
+      watchedItems[child.id] = watchStamp(child);
+      const targetId = child.shortcutDetails?.targetId;
+      // A target that is also listed itself keeps its own stamp.
+      if (targetId) watchedItems[targetId] ??= '';
+    }
+  };
+
   // Only Drive refusing this one folder is a per-folder failure. A sign-in
   // failure, a 401, a lost connection or an abort stops the whole scan, and so
   // does the root, which has no healthy remainder to keep.
@@ -275,6 +296,7 @@ export const scanDriveLibrary = async (
       recordFolderFailure(e, id, name);
       return;
     }
+    watchFolder(id, children);
 
     const subFolders = children.filter(isDriveFolder);
     const files = children.filter((c) => !isDriveFolder(c));
@@ -293,7 +315,9 @@ export const scanDriveLibrary = async (
       if (syncFolder) {
         const syncId = effectiveId(syncFolder);
         try {
-          book.syncFiles = toSyncFiles(await list(syncId));
+          const syncChildren = await list(syncId);
+          watchFolder(syncId, syncChildren);
+          book.syncFiles = toSyncFiles(syncChildren);
         } catch (e) {
           recordFolderFailure(e, syncId, syncFolder.name);
           book.syncListingFailed = true;
@@ -328,5 +352,10 @@ export const scanDriveLibrary = async (
     failedFolderIds,
     errorMessages,
     foldersVisited,
+    watch: {
+      folders: [...watchedFolders],
+      items: watchedItems,
+      rootOwnedByMe: root.ownedByMe === true,
+    },
   };
 };

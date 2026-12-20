@@ -23,6 +23,8 @@ export interface DriveFile {
   parents?: string[];
   shortcutDetails?: { targetId?: string; targetMimeType?: string };
   thumbnailLink?: string;
+  /** Asked for by `getFile` only; unset in a shared drive. */
+  ownedByMe?: boolean;
 }
 
 /** The id a shortcut points at, else the file's own id. */
@@ -119,6 +121,47 @@ export interface DriveScanResult {
   failedFolderIds: string[];
   errorMessages: string[];
   foldersVisited: number;
+  /** For `changes.json`; never saved with the scan cache. */
+  watch?: DriveWatchSet;
+}
+
+/** What a scan saw, to tell which Drive changes matter to it. */
+export interface DriveWatchSet {
+  /** Every folder the scan listed (walked folders and Sync folders), by effective ID. */
+  folders: string[];
+  /**
+   * Every child of those folders, both root IDs, and each shortcut's target, with a stamp:
+   * a folder's is its name; a file's is `${name}|${modifiedTime ?? ''}|${md5Checksum ?? ''}|${size ?? ''}`;
+   * a shortcut's target's is ''.
+   */
+  items: Record<string, string>;
+  /** The resolved root's `ownedByMe`. */
+  rootOwnedByMe: boolean;
+}
+
+/** One entry of Drive's changes list, with the fields the library requests. */
+export interface DriveChange {
+  changeType?: string;
+  removed?: boolean;
+  fileId?: string;
+  file?: { parents?: string[]; shortcutDetails?: { targetId?: string } };
+}
+
+/** Where the next changes check starts (`drive-library/changes.json`). */
+export interface DriveChangesFile {
+  version: 1;
+  /** Null when only a full scan can tell what changed. */
+  token: string | null;
+  accountKey: string;
+  rootKey: string;
+  scannerVersion: number;
+  /** The `scannedAt` of the scan cache this token belongs to. */
+  scannedAt: number;
+  /** When the last full scan finished. */
+  fullScanAt: number;
+  watch: DriveWatchSet;
+  /** The changes list missed a change on this device: every automatic run scans. */
+  checksOff?: true;
 }
 
 export interface DriveChapter {

@@ -28,6 +28,18 @@ import {
   parseDriveBookFilePath,
 } from '@/utils/drive';
 import { md5Fingerprint } from '@/utils/md5';
+import {
+  CHANGES_FOR_MEMBERS,
+  type ChangeCheck,
+  checkDriveChanges,
+  DRIVE_CHANGES_PATH,
+  DRIVE_SCANNER_VERSION,
+  FULL_SCAN_MAX_AGE_MS,
+  loadDriveChanges,
+  mergeWatchSets,
+  sameWatchSet,
+  saveDriveChanges,
+} from './changes';
 import { createDriveApi } from './client';
 import { loggableError, type DriveApi } from './driveApi';
 import { classifyDriveError, type DriveErrorKind } from './errors';
@@ -43,7 +55,7 @@ import {
 } from './scanCache';
 import { scanDriveLibrary } from './scanner';
 import { DRIVE_STATE_PATH, loadDriveBookStates } from './state';
-import type { DriveBook, DriveScanCache, DriveScanResult } from './types';
+import type { DriveBook, DriveChangesFile, DriveScanCache, DriveScanResult } from './types';
 
 export type DriveSyncOutcome =
   | { status: 'ok'; books: number; hadErrors: boolean }
@@ -231,12 +243,17 @@ export const saveLibrary = async (
   await appService.saveLibraryBooks(books, options);
 };
 
+const isLibraryFolder = (folderId: string): boolean =>
+  useSettingsStore.getState().settings.googleDrive?.library?.folderId === folderId;
+
+/** Saves a run's result; does nothing when the user picked another folder while it ran. */
 const saveLibrarySettings = async (
+  folderId: string,
   patch: Partial<NonNullable<GoogleDriveSettings['library']>>,
 ): Promise<void> => {
   const { settings, setSettings, saveSettings } = useSettingsStore.getState();
   const library = settings.googleDrive?.library;
-  if (!library) return;
+  if (library?.folderId !== folderId) return;
   const next = {
     ...settings,
     googleDrive: { ...settings.googleDrive, library: { ...library, ...patch } },
@@ -337,9 +354,9 @@ const fetchCovers = async (
 };
 
 /** Saves the failure's kind and turns it into an outcome. */
-const scanFailed = async (error: unknown): Promise<DriveSyncOutcome> => {
+const scanFailed = async (folderId: string, error: unknown): Promise<DriveSyncOutcome> => {
   const kind = classifyDriveError(error);
-  await saveLibrarySettings({ lastScanError: kind });
+  await saveLibrarySettings(folderId, { lastScanError: kind });
   return kind === 'needs-reconnect' ? { status: 'needs-reconnect' } : { status: 'error', kind };
 };
 
@@ -349,12 +366,18 @@ const scanFailed = async (error: unknown): Promise<DriveSyncOutcome> => {
  */
 let generation = new AbortController();
 
+/** The run in flight got past the changes check, so whoever joins it gets a full scan. */
+let fullScanRunning = false;
+
+const shelfCount = (): number =>
+  useLibraryStore.getState().library.filter((b) => isDriveBook(b) && !b.deletedAt).length;
+
 const runDriveSync = async (
   appService: AppService,
   force: boolean,
   launch: boolean,
+  signal: AbortSignal,
 ): Promise<DriveSyncOutcome> => {
-  const { signal } = generation;
   const status = useDriveLibraryStore.getState();
   const finish = (outcome: DriveSyncOutcome): DriveSyncOutcome => {
     status.setLastOutcome(outcome);
@@ -373,6 +396,8 @@ const runDriveSync = async (
     }
     return finish({ status: 'not-member' });
   }
+  // Hidden, removed or cancelled before this run began or at the gates: don't show the shelf again.
+  if (signal.aborted) return finish({ status: 'cancelled' });
   await showDriveLibrary();
   const folder = useSettingsStore.getState().settings.googleDrive?.library;
   if (!folder?.folderId) return finish({ status: 'no-folder' });
@@ -381,21 +406,69 @@ const runDriveSync = async (
   const lastRunAt = Math.max(folder.lastScanAt ?? 0, attemptedAt);
   const launchScan = launch && !launchScanDone;
   if (!force && !launchScan && Date.now() - lastRunAt < AUTO_RESCAN_MS) {
-    const books = useLibraryStore
-      .getState()
-      .library.filter((b) => isDriveBook(b) && !b.deletedAt).length;
     // Not through finish: a throttled run must not replace the last real outcome.
-    return { status: 'ok', books, hadErrors: !!folder.lastScanError };
+    return { status: 'ok', books: shelfCount(), hadErrors: !!folder.lastScanError };
   }
-  if (launch) launchScanDone = true;
+  launchScanDone = true;
   lastAttempt = { folderId: folder.folderId, at: Date.now() };
 
+  const textStore = appTextStore(appService);
+  const api = createDriveApi();
+  const accountKey = connection.accountLabel ? md5Fingerprint(connection.accountLabel) : '';
+  let stored: DriveChangesFile | null = null;
+  let checked: ChangeCheck | null = null;
+  let daily = false;
+  try {
+    // A forced run doesn't check, but it clears this file's token and keeps its checksOff.
+    stored = await loadDriveChanges(textStore);
+    const cache = stored ? await loadScanCache(textStore) : null;
+    if (
+      !force &&
+      stored?.token &&
+      !stored.checksOff &&
+      accountKey &&
+      stored.accountKey === accountKey &&
+      stored.rootKey === folder.folderId &&
+      stored.scannerVersion === DRIVE_SCANNER_VERSION &&
+      stored.scannedAt === cache?.scannedAt &&
+      (CHANGES_FOR_MEMBERS || stored.watch.rootOwnedByMe)
+    ) {
+      daily = Date.now() - stored.fullScanAt > FULL_SCAN_MAX_AGE_MS;
+      checked = await checkDriveChanges(api, stored.token, stored.watch);
+    }
+    if (signal.aborted) return finish({ status: 'cancelled' });
+    if (stored && checked?.kind === 'unchanged' && !daily) {
+      if (isLibraryFolder(folder.folderId)) {
+        await saveDriveChanges(textStore, { ...stored, token: checked.token });
+        if (signal.aborted) return finish({ status: 'cancelled' });
+        await saveLibrarySettings(folder.folderId, {
+          lastScanAt: Date.now(),
+          lastScanError: undefined,
+        });
+        if (signal.aborted) return finish({ status: 'cancelled' });
+      }
+      return finish({ status: 'ok', books: shelfCount(), hadErrors: false });
+    }
+  } catch {
+    // A failed load, check or save: the full scan runs, and reports its own errors.
+    if (signal.aborted) return finish({ status: 'cancelled' });
+    checked = null;
+  }
+
+  fullScanRunning = true;
   status.setScanning(true);
   try {
-    const api = createDriveApi();
-    let scan: DriveScanResult;
+    // Before the scan, so a change made while it runs shows up in the next check.
+    let startToken: string | null = null;
     try {
-      scan = await scanDriveLibrary(api, folder.folderId, {
+      startToken = await api.getStartPageToken();
+    } catch {
+      // No token: the next automatic run scans again.
+    }
+    signal.throwIfAborted();
+    let scanned: DriveScanResult;
+    try {
+      scanned = await scanDriveLibrary(api, folder.folderId, {
         signal,
         onProgress: (count) => status.setFoldersVisited(count),
       });
@@ -403,13 +476,32 @@ const runDriveSync = async (
       signal.throwIfAborted();
       // The root or the token failed: the shelf is left exactly as it was.
       console.warn('[drive-library] scan failed', loggableError(error));
-      return finish(await scanFailed(error));
+      return finish(await scanFailed(folder.folderId, error));
     }
-    const textStore = appTextStore(appService);
     signal.throwIfAborted();
     const prev = await loadScanCache(textStore);
     signal.throwIfAborted();
-    scan = keepPreviousSyncFiles(scan, prev);
+    // The watch set goes into changes.json, not into the scan cache.
+    const { watch, ...unwatched } = scanned;
+    const scan = keepPreviousSyncFiles(unwatched, prev);
+    // From here the shelf moves on from the stored token. Until this scan has saved everything,
+    // there must be no token to check from, so a scan that stops halfway is followed by another.
+    await saveDriveChanges(
+      textStore,
+      stored
+        ? { ...stored, token: null }
+        : {
+            version: 1,
+            token: null,
+            accountKey,
+            rootKey: folder.folderId,
+            scannerVersion: DRIVE_SCANNER_VERSION,
+            scannedAt: 0,
+            fullScanAt: 0,
+            watch: watch ?? { folders: [], items: {}, rootOwnedByMe: false },
+          },
+    );
+    signal.throwIfAborted();
     const now = Date.now();
     const applied = applyDriveScan(scan, useLibraryStore.getState().library, now, prev);
     // Stamps stay for the folders in the scan and for live stubs it couldn't reach. A cover
@@ -460,35 +552,90 @@ const runDriveSync = async (
     );
     await saveCache(written);
     const hadErrors = scan.failedFolderIds.length > 0;
-    await saveLibrarySettings({
+    await saveLibrarySettings(folder.folderId, {
       lastScanAt: now,
       lastScanError: hadErrors ? 'partial' : undefined,
     });
+    signal.throwIfAborted();
+
+    let checksOff = stored?.scannerVersion === DRIVE_SCANNER_VERSION && !!stored.checksOff;
+    if (
+      stored &&
+      watch &&
+      daily &&
+      checked?.kind === 'unchanged' &&
+      !hadErrors &&
+      !sameWatchSet(stored.watch, watch)
+    ) {
+      // The check saw nothing, yet the scan differs. Ask again from where the check ended: a
+      // change made since then shows up now; if none does, the check missed one.
+      const again = await checkDriveChanges(
+        api,
+        checked.token,
+        mergeWatchSets(stored.watch, watch),
+      ).catch(() => null);
+      signal.throwIfAborted();
+      if (again?.kind === 'unchanged') {
+        checksOff = true;
+        console.warn('[drive-library] the changes list missed a change; full scans from now on');
+      }
+    }
+    if (watch && accountKey && isLibraryFolder(folder.folderId)) {
+      try {
+        await saveDriveChanges(textStore, {
+          version: 1,
+          token: hadErrors ? null : startToken,
+          accountKey,
+          rootKey: folder.folderId,
+          scannerVersion: DRIVE_SCANNER_VERSION,
+          scannedAt: now,
+          fullScanAt: now,
+          watch,
+          ...(checksOff ? { checksOff } : {}),
+        });
+      } catch (e) {
+        // The stored token is still cleared, so the next automatic run scans.
+        console.warn('[drive-library] changes.json not saved', loggableError(e));
+      }
+    }
     return finish({ status: 'ok', books: scan.books.length, hadErrors });
   } catch (error) {
     // Cancelled, or the Drive library was hidden or removed, while this scan ran.
     if (signal.aborted) return finish({ status: 'cancelled' });
     return finish({ status: 'error', kind: classifyDriveError(error) });
   } finally {
+    fullScanRunning = false;
     status.setScanning(false);
   }
 };
 
-let inflight: Promise<DriveSyncOutcome> | null = null;
+let inflight: { promise: Promise<DriveSyncOutcome>; forced: boolean } | null = null;
 
 /**
- * Scan the library folder and update the shelf, covers and scan cache.
+ * Scan the library folder and update the shelf, covers and scan cache. An automatic run asks
+ * Drive's changes list first and skips the scan when nothing changed; `force` always scans.
  * Single-flight; updates useDriveLibraryStore while it runs. `force` skips the
- * auto-rescan throttle, and so does the first `launch` call of an app run.
+ * auto-rescan throttle, and so does the first `launch` call of an app run. Neither may join a
+ * run that could end without its scan or check: they wait for that run, then start their own.
  */
 export const syncDriveLibrary = (
   appService: AppService,
   opts?: { force?: boolean; launch?: boolean },
 ): Promise<DriveSyncOutcome> => {
-  inflight ??= runDriveSync(appService, !!opts?.force, !!opts?.launch).finally(() => {
-    inflight = null;
+  const force = !!opts?.force;
+  const launch = !!opts?.launch;
+  const needsOwnRun = force || (launch && !launchScanDone);
+  if (inflight && (!needsOwnRun || inflight.forced || fullScanRunning)) return inflight.promise;
+  // Taken now, not when a waiting run starts: a hide, remove or cancel meanwhile stops it too.
+  const { signal } = generation;
+  const run = () => runDriveSync(appService, force, launch, signal);
+  const before = inflight?.promise.catch(() => undefined);
+  const promise = (before ? before.then(run) : run()).finally(() => {
+    // A run that waits behind this one has already replaced it.
+    if (inflight?.promise === promise) inflight = null;
   });
-  return inflight;
+  inflight = { promise, forced: force };
+  return promise;
 };
 
 /**
@@ -580,7 +727,7 @@ export const removeDriveLibrary = async (appService: AppService): Promise<void> 
   for (const book of drive) {
     await appService.deleteDir(getDir(book), 'Books', true).catch(() => {});
   }
-  for (const base of [SCAN_CACHE_PATH, DRIVE_STATE_PATH]) {
+  for (const base of [SCAN_CACHE_PATH, DRIVE_STATE_PATH, DRIVE_CHANGES_PATH]) {
     for (const suffix of ['', '.bak', '.corrupt']) {
       const path = `${base}${suffix}`;
       if (await appService.exists(path, DRIVE_LIBRARY_BASE_DIR)) {

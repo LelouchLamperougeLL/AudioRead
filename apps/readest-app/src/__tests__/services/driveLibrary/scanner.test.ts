@@ -88,6 +88,107 @@ const vaultChildren: Record<string, DriveFile[]> = {
   ],
 };
 
+describe('the watch set', () => {
+  const metadata = {
+    link_root: { ...shortcut('link_root', 'My Vault', 'real_root'), ownedByMe: true },
+    real_root: { ...folder('real_root', 'Audiobooks'), ownedByMe: false },
+  };
+  const children = {
+    real_root: [
+      folder('series', 'Series'),
+      folder('maps', 'Maps'),
+      shortcut('sc_book', 'Linked Book', 'linked_book'),
+    ],
+    series: [folder('book', 'Book')],
+    book: [file('ep', 'Book.epub', 10), folder('sync_book', 'Sync')],
+    sync_book: [file('gnp', 'Book.gnp', 20)],
+    maps: [file('map_img', 'Map.jpg')],
+    linked_book: [file('ep2', 'Linked Book.epub', 30)],
+  };
+
+  it('the scan returns its watch set', async () => {
+    const { watch } = await scanDriveLibrary(fakeApi(metadata, children), 'link_root');
+
+    expect([...watch!.folders].sort()).toEqual([
+      'book',
+      'linked_book',
+      'real_root',
+      'series',
+      'sync_book',
+    ]);
+    expect(watch!.items).toEqual({
+      link_root: 'My Vault',
+      real_root: 'Audiobooks',
+      series: 'Series',
+      maps: 'Maps',
+      sc_book: 'Linked Book',
+      linked_book: '',
+      book: 'Book',
+      ep: 'Book.epub|||10',
+      sync_book: 'Sync',
+      gnp: 'Book.gnp|||20',
+      ep2: 'Linked Book.epub|||30',
+    });
+    expect(watch!.rootOwnedByMe).toBe(false);
+  });
+
+  it('rootOwnedByMe is the ownedByMe of a root that is no shortcut', async () => {
+    const scanOwned = async (ownedByMe?: boolean) => {
+      const root = { ...folder('root', 'Audiobooks'), ownedByMe };
+      return (await scanDriveLibrary(fakeApi({ root }, {}), 'root')).watch!.rootOwnedByMe;
+    };
+    expect(await scanOwned(true)).toBe(true);
+    expect(await scanOwned(false)).toBe(false);
+    expect(await scanOwned()).toBe(false);
+  });
+
+  it("a folder's stamp is its name, a file's has its modifiedTime, md5 and size", async () => {
+    const version = { modifiedTime: '2026-02-02T00:00:00Z', md5Checksum: 'md5-e' };
+    const { watch } = await scanDriveLibrary(
+      fakeApi(
+        { root: folder('root', 'Audiobooks') },
+        {
+          root: [
+            { ...folder('b', 'Book'), modifiedTime: '2026-03-03T00:00:00Z' },
+            { ...file('e', 'Loose.epub', 42), ...version },
+          ],
+        },
+      ),
+      'root',
+    );
+    expect(watch!.items['b']).toBe('Book');
+    expect(watch!.items['e']).toBe('Loose.epub|2026-02-02T00:00:00Z|md5-e|42');
+  });
+
+  it.each([
+    ['before', ['sc', 'b']],
+    ['after', ['b', 'sc']],
+  ])('a shortcut listed %s its target leaves the target its own stamp', async (_label, order) => {
+    const entries: Record<string, DriveFile> = {
+      sc: shortcut('sc', 'Link', 'b'),
+      b: folder('b', 'Book'),
+    };
+    const { watch } = await scanDriveLibrary(
+      fakeApi({ root: folder('root', 'Audiobooks') }, { root: order.map((id) => entries[id]!) }),
+      'root',
+    );
+    expect(watch!.items['b']).toBe('Book');
+  });
+
+  it('a folder that failed to list is no watched folder and adds no children', async () => {
+    const denied = new DriveApiError(403, 'Drive list failed (403)');
+    const { watch, failedFolderIds } = await scanDriveLibrary(
+      fakeApi(metadata, children, { failing: { sync_book: denied, linked_book: denied } }),
+      'link_root',
+    );
+    expect(failedFolderIds).toEqual(['sync_book', 'linked_book']);
+    expect([...watch!.folders].sort()).toEqual(['book', 'real_root', 'series']);
+    expect(watch!.items).toHaveProperty('sync_book');
+    expect(watch!.items).not.toHaveProperty('gnp');
+    expect(watch!.items).not.toHaveProperty('ep2');
+  });
+});
+
 describe('scanDriveLibrary', () => {
   it("carries the cover image's modifiedTime and md5Checksum on the book's cover", async () => {
     const version = { modifiedTime: '2026-02-02T00:00:00Z', md5Checksum: 'md5-c' };

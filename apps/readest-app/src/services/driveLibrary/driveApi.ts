@@ -2,7 +2,7 @@
  * Google Drive v3 REST client for the Drive library, ported from AudioRead 1.x
  * DriveApiClient + its auth interceptor. Transport and tokens are injected.
  */
-import type { DriveFile } from './types';
+import type { DriveChange, DriveFile } from './types';
 
 export interface DriveApiDeps {
   fetchFn: (input: string, init: RequestInit) => Promise<Response>;
@@ -45,6 +45,8 @@ const DEFAULT_BASE_URL = 'https://www.googleapis.com';
 const FILE_FIELDS =
   'id,name,mimeType,size,modifiedTime,md5Checksum,parents,shortcutDetails,thumbnailLink';
 const LIST_FIELDS = `nextPageToken,files(${FILE_FIELDS})`;
+const CHANGE_FIELDS =
+  'nextPageToken,newStartPageToken,changes(changeType,removed,fileId,file(parents,shortcutDetails/targetId))';
 const MAX_ATTEMPTS = 4;
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
 // Only the Drive API host gets the token: googleusercontent.com serves arbitrary user content.
@@ -132,10 +134,12 @@ export const parseFolderIdFromInput = (input: string): string | null => {
 export class DriveApi {
   private readonly deps: DriveApiDeps;
   private readonly filesUrl: string;
+  private readonly changesUrl: string;
 
   constructor(deps: DriveApiDeps) {
     this.deps = deps;
     this.filesUrl = `${deps.baseUrl ?? DEFAULT_BASE_URL}/drive/v3/files`;
+    this.changesUrl = `${deps.baseUrl ?? DEFAULT_BASE_URL}/drive/v3/changes`;
   }
 
   async listChildren(folderId: string): Promise<DriveFile[]> {
@@ -163,11 +167,47 @@ export class DriveApi {
   }
 
   getFile(fileId: string): Promise<DriveFile> {
-    const params = new URLSearchParams({ supportsAllDrives: 'true', fields: FILE_FIELDS });
+    const params = new URLSearchParams({
+      supportsAllDrives: 'true',
+      fields: `${FILE_FIELDS},ownedByMe`,
+    });
     return this.getJson<DriveFile>(
       `${this.filesUrl}/${encodeURIComponent(fileId)}?${params}`,
       'Drive metadata failed',
     );
+  }
+
+  /** The token that `listChanges` takes to list everything that changes from now on. */
+  async getStartPageToken(): Promise<string> {
+    const { startPageToken } = await this.getJson<{ startPageToken: string }>(
+      `${this.changesUrl}/startPageToken?supportsAllDrives=true`,
+      'Drive changes failed',
+    );
+    return startPageToken;
+  }
+
+  /** One page of changes; the last page carries `newStartPageToken`. */
+  async listChanges(pageToken: string): Promise<{
+    changes: DriveChange[];
+    nextPageToken?: string;
+    newStartPageToken?: string;
+  }> {
+    const params = new URLSearchParams({
+      pageToken,
+      pageSize: '1000',
+      spaces: 'drive',
+      includeRemoved: 'true',
+      restrictToMyDrive: 'false',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields: CHANGE_FIELDS,
+    });
+    const page = await this.getJson<{
+      changes?: DriveChange[];
+      nextPageToken?: string;
+      newStartPageToken?: string;
+    }>(`${this.changesUrl}?${params}`, 'Drive changes failed');
+    return { ...page, changes: page.changes ?? [] };
   }
 
   mediaUrl(fileId: string): string {

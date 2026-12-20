@@ -5,6 +5,7 @@ import type {
   DriveMediaFile,
   DriveScanCache,
   DriveScanResult,
+  DriveWatchSet,
 } from '@/services/driveLibrary/types';
 
 /** An in-memory AppService covering the file and library calls the Drive library makes. */
@@ -97,6 +98,13 @@ export const scanOf = (
   foldersVisited: books.length + 1,
   ...overrides,
 });
+
+/** A watch set; a scan that should store a change token carries one. */
+export const watchOf = (
+  folders: string[],
+  items: Record<string, string> = {},
+  rootOwnedByMe = true,
+): DriveWatchSet => ({ folders, items, rootOwnedByMe });
 
 export const cacheOf = (
   scan: DriveScanResult,
